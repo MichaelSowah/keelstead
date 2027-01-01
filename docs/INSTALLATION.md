@@ -117,11 +117,11 @@ The default flow lets your workstation pull an encrypted file over SSH. The VPS 
 
 ## 2. Build and transfer the CLI
 
-**With a release package**, compare its SHA-256 with the [release record](milestones/v0.7.1.md#package-identity) and use it instead of building. It also holds the agent, the API and their units.
+**With a release package**, compare its SHA-256 with the [release record](milestones/v0.8.1.md#package-identity) and use it instead of building. It also holds the agent, the API and their units.
 
 ```bash
 TARGET=keelstead-test
-PACKAGE=keelstead-v0.7.1-linux-amd64.tar.gz
+PACKAGE=keelstead-v0.8.1-linux-amd64.tar.gz
 shasum -a 256 "$PACKAGE"
 ssh "$TARGET" 'umask 077 && mkdir keelstead-package && tar -xzf - -C keelstead-package' < "$PACKAGE"
 ssh "$TARGET" 'cd keelstead-package && sha256sum -c SHA256SUMS && test ! -e /usr/local/bin/keelstead && install -m 0755 keelstead /usr/local/bin/keelstead'
@@ -169,7 +169,7 @@ Paste the public recipient, review the proposed changes and confirm. The install
 | Services | Enable and start Docker, Caddy and PostgreSQL through systemd. Verify Docker responds, Caddy is active and PostgreSQL accepts connections before initialization. Turn on [one Linux setting](#upgrading-to-v042) so visitors are not dropped when routes change. |
 | Initialization | Create the inventory, local encryption key and encrypted recovery export. |
 
-Keelstead leaves SSH and UFW configuration alone. The installer also installs `iproute2` and `nftables` and enables `keelstead-network.service` before Docker at boot. [Bridge policy](SECURITY.md#private-container-settings) applies to new application bridges. Docker manages [bridge networking and firewall rules](https://docs.docker.com/engine/network/packet-filtering-firewalls/). Keep a second working SSH session during testing. The installer opens no dashboard and deploys no sites. Public activation is a separate command.
+Keelstead leaves SSH and UFW configuration alone until you turn on the [firewall](SECURITY.md#the-firewall-of-the-server) in the dashboard. The installer also installs `iproute2` and `nftables` and enables `keelstead-network.service` before Docker at boot. [Bridge policy](SECURITY.md#private-container-settings) applies to new application bridges. Docker manages [bridge networking and firewall rules](https://docs.docker.com/engine/network/packet-filtering-firewalls/). Keep a second working SSH session during testing. The installer opens no dashboard and deploys no sites. Public activation is a separate command.
 
 Exit code **3** means recovery confirmation is pending. Continue with the download. Exit code **1** means a check or operation failed. Read the output and fix the reported problem before retrying.
 
@@ -198,10 +198,10 @@ Before confirmation, interrupted transfers can be retried and return the same ci
 
 ## The inventory of a new server
 
-A new installation starts at the current inventory, 39. [WordPress](DEPLOYMENT.md#wordpress), Node.js sites, [Python sites](DEPLOYMENT.md#python-http-service), [Go sites from a finished program](DEPLOYMENT.md#a-go-site-from-a-finished-program), [release folders](CLI.md#release-folders), the [one-form site setup](CLI.md#inventory-schema-29), [several databases for one site](CLI.md#inventory-schema-30), [two-factor login](SECURITY.md#two-factor-login), [cron jobs](CLI.md#cron-jobs), [PHP sites from files](CLI.md#inventory-schema-33), [CI set up in the dashboard](CLI.md#inventory-schema-34), [Node.js sites from a finished build](DEPLOYMENT.md#a-nodejs-site-from-a-finished-build) and [static sites from finished files](DEPLOYMENT.md#a-static-site-from-finished-files) work at once. No upgrade or backup is needed first.
+A new installation starts at the current inventory, 40. [WordPress](DEPLOYMENT.md#wordpress), Node.js sites, [Python sites](DEPLOYMENT.md#python-http-service), [Go sites from a finished program](DEPLOYMENT.md#a-go-site-from-a-finished-program), [release folders](CLI.md#release-folders), the [one-form site setup](CLI.md#inventory-schema-29), [several databases for one site](CLI.md#inventory-schema-30), [two-factor login](SECURITY.md#two-factor-login), [cron jobs](CLI.md#cron-jobs), [PHP sites from files](CLI.md#inventory-schema-33), [CI set up in the dashboard](CLI.md#inventory-schema-34), [Node.js sites from a finished build](DEPLOYMENT.md#a-nodejs-site-from-a-finished-build) and [static sites from finished files](DEPLOYMENT.md#a-static-site-from-finished-files) work at once. No upgrade or backup is needed first.
 
-- **A new server cannot run a release older than v0.7.1.** Older programs refuse inventory 39. There is no earlier state to go back to.
-- **An existing server keeps its version.** Installing newer programs or running `keelstead init` again changes nothing. Follow the upgrade guide [to v0.4.1](UPGRADE-v0.4.1.md), then [to v0.4.2](UPGRADE-v0.4.2.md), then [to v0.4.3](UPGRADE-v0.4.3.md), then [to v0.4.4](UPGRADE-v0.4.4.md), then [to v0.4.5](UPGRADE-v0.4.5.md), then [to v0.4.6](UPGRADE-v0.4.6.md), then [to v0.4.7](UPGRADE-v0.4.7.md), then [to v0.4.8](UPGRADE-v0.4.8.md), then [to v0.5.1](UPGRADE-v0.5.1.md), then [to v0.5.2](UPGRADE-v0.5.2.md), then [to v0.6.1](UPGRADE-v0.6.1.md) and then [to v0.7.1](UPGRADE-v0.7.1.md).
+- **A new server cannot run a release older than v0.8.1.** Older programs refuse inventory 40 and queue 8. There is no earlier state to go back to.
+- **An existing server keeps its version.** Installing newer programs or running `keelstead init` again changes nothing. Follow the upgrade guide [to v0.4.1](UPGRADE-v0.4.1.md), then [to v0.4.2](UPGRADE-v0.4.2.md), then [to v0.4.3](UPGRADE-v0.4.3.md), then [to v0.4.4](UPGRADE-v0.4.4.md), then [to v0.4.5](UPGRADE-v0.4.5.md), then [to v0.4.6](UPGRADE-v0.4.6.md), then [to v0.4.7](UPGRADE-v0.4.7.md), then [to v0.4.8](UPGRADE-v0.4.8.md), then [to v0.5.1](UPGRADE-v0.5.1.md), then [to v0.5.2](UPGRADE-v0.5.2.md), then [to v0.6.1](UPGRADE-v0.6.1.md), then [to v0.7.1](UPGRADE-v0.7.1.md) and then [to v0.8.1](UPGRADE-v0.8.1.md).
 - **To receive a [whole-host restore](BACKUP-RECOVERY.md#run-the-private-restore),** stop here. Add no site, take no backup and submit no job first.
 
 ## Unattended setup
@@ -254,6 +254,7 @@ install -m 0644 keelstead-password.socket keelstead-password@.service /etc/syste
 install -m 0644 keelstead-archive.socket keelstead-archive@.service /etc/systemd/system/
 install -m 0644 keelstead-files.socket keelstead-files@.service /etc/systemd/system/
 install -m 0644 keelstead-sftp.service /etc/systemd/system/
+install -m 0644 keelstead-firewall-undo.service keelstead-firewall-undo.timer /etc/systemd/system/
 systemctl daemon-reload
 systemctl enable --now keelstead-password.socket keelstead-archive.socket keelstead-files.socket
 keelstead agent status
@@ -263,7 +264,18 @@ keelstead operator create
 keelstead api enable
 ```
 
-Use [operator reset or revoke](CLI.md#management-probe) for an existing account. The password socket serves root and stays available for offline recovery. Its isolated helper runs once per password. The archive socket, from v0.4.5, starts a helper of its own for each ZIP or GitHub archive. systemd gives that helper a user of its own for as long as it runs, so there is no account to create. Without it every site keeps working, but no PHP files can be unpacked, and `keelstead doctor` says so. The file socket, from v0.4.7, starts a helper for each work with the files of a site. Its user `keelstead-files` comes from the same sysusers file as the user of the API service, so install that file again when you upgrade. Without the helper only the page **Files** does not open. Do not enable `keelstead-sftp.service`: the agent starts it with the first [SFTP account](SECURITY.md#sftp-accounts) and after each restart of the server, once the folders are in place. It uses the OpenSSH server that Ubuntu already has, at port 2222. If your provider has a firewall, or you use UFW, open that port yourself. Keep the two runtime directories owned by root. Do not start the service directly or edit the Caddyfile. Caddy connects to a systemd socket. The API service can only use Unix sockets. The main agent has a separate bounded listener for this channel. If the account or runtime directories are wrong, repair the dedicated account and reapply the tmpfiles definition. The CLI and jobs remain available.
+Use [operator reset or revoke](CLI.md#management-probe) for an existing account. The password socket serves root and stays available for offline recovery. Its isolated helper runs once per password. The archive socket, from v0.4.5, starts a helper of its own for each ZIP or GitHub archive. systemd gives that helper a user of its own for as long as it runs, so there is no account to create. Without it every site keeps working, but no PHP files can be unpacked, and `keelstead doctor` says so. The file socket, from v0.4.7, starts a helper for each work with the files of a site. Its user `keelstead-files` comes from the same sysusers file as the user of the API service, so install that file again when you upgrade. Without the helper only the page **Files** does not open. Do not enable `keelstead-sftp.service`: the agent starts it with the first [SFTP account](SECURITY.md#sftp-accounts) and after each restart of the server, once the folders are in place. It uses the OpenSSH server that Ubuntu already has, at port 2222. If your provider has a firewall, or you use UFW, open that port yourself. Do not enable the two `keelstead-firewall-undo` units, from v0.8.1, either: the agent does that with the first [firewall change](SECURITY.md#the-firewall-of-the-server) that could lock you out. Keep the two runtime directories owned by root. Do not start the service directly or edit the Caddyfile. Caddy connects to a systemd socket. The API service can only use Unix sockets. The main agent has a separate bounded listener for this channel. If the account or runtime directories are wrong, repair the dedicated account and reapply the tmpfiles definition. The CLI and jobs remain available.
+
+### Open the dashboard at your own domain
+
+**New in v0.8.1. Recommended, not required.** Create the [first account](SECURITY.md#the-first-account) through the [SSH tunnel](#reach-the-probe-from-a-workstation). Then give the dashboard a name that you can remember, with a certificate that every browser accepts:
+
+1. At your DNS provider, point a domain such as `panel.example.com` to this server. Point `*.panel.example.com` here too if private sites should open without the tunnel.
+2. In the dashboard open **Security → Panel access**, enter it as **Panel domain** and choose **Turn on**. Keelstead gets the certificate and renews it.
+
+From then on everybody can open the sign-in page, and only the password of an account keeps strangers out. Two-factor login, basic authentication and **Only these networks** are there if you want more. A domain does not hide the address of the server, unless a proxy such as Cloudflare is in front of it. [What holds at the public address](SECURITY.md#the-public-address-of-the-dashboard) has the details.
+
+The tunnel always works, also if something is wrong with the domain or the certificate. Without a panel domain it is the only way in.
 
 ### Reach the probe from a workstation
 

@@ -112,7 +112,7 @@ export default { components: { FilePicture, PhpReview, CommandResults, ImageAcce
             </span>
             <Icon name="arrow-right" />
           </UButton>
-          <UButton variant="link" color="neutral" class="guideLink" @click="go('Storage & backups')">
+          <UButton v-if="s.rights?.server!==false" variant="link" color="neutral" class="guideLink" @click="go('Storage & backups')">
             <Icon name="hard-drive" />
             <span>
               Storage &amp; backups
@@ -120,7 +120,7 @@ export default { components: { FilePicture, PhpReview, CommandResults, ImageAcce
             </span>
             <Icon name="arrow-right" />
           </UButton>
-          <UButton variant="link" color="neutral" class="guideLink" @click="go('Activity')">
+          <UButton v-if="s.rights?.audit!==false" variant="link" color="neutral" class="guideLink" @click="go('Activity')">
             <Icon name="activity" />
             <span>
               Activity
@@ -140,7 +140,7 @@ export default { components: { FilePicture, PhpReview, CommandResults, ImageAcce
             @click="
               () => {
                 dismiss()
-                go(issue.page, issue.a)
+                go(issue.page, issue.tab?null:issue.a, issue.tab)
               }
             "
           >
@@ -159,7 +159,7 @@ export default { components: { FilePicture, PhpReview, CommandResults, ImageAcce
           <form v-if="['form', 'confirm'].includes(modal.kind)" @submit.prevent="submit" autocomplete="off">
             <p v-if="modal.text" role="status">{{ modal.text }}</p>
             <p v-if="modal.refreshError" role="alert">The page could not refresh. The job result above is unchanged.</p>
-            <CommandResults v-if="modal.commandResult" :result="modal.commandResult" :ci="!!s.ci" @switch="s.ci.open(modal.commandSite,true)" @migration="go('Deployments',modal.commandSite,'Migrations')"  @backup="go('Backups',modal.commandSite);closePanel()"/>
+            <CommandResults v-if="modal.commandResult" :result="modal.commandResult" :ci="!!s.ci" :denied="s.rights?.manage===false" @switch="s.ci.open(modal.commandSite,true)" @migration="go('Deployments',modal.commandSite,'Migrations')"  @backup="go('Backups',modal.commandSite);closePanel()"/>
             <PhpReview v-if="modal.phpReview" :facts="modal.phpReview"/>
             <dl v-if="modal.facts">
               <div v-for="[key, value] in modal.facts">

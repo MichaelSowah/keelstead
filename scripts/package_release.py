@@ -17,14 +17,15 @@ import urllib.request
 sys.dont_write_bytecode = True
 from dashboard import ROOT, digest, revision, verify
 
-VERSION = "v0.7.1"
+VERSION = "v0.8.1"
 # Pre-dashboard archives have one-line metadata. Only accept known, reviewed
 # hashes for those builds. Current releases always require a dashboard.
 LEGACY = json.loads(Path(__file__).with_name("legacy_packages.json").read_text())
 BINS = ("keelstead", "keelstead-agent", "keelstead-api")
 UNITS = ("keelstead-agent.service", "keelstead-api.service", "keelstead-password@.service",
          "keelstead-archive@.service", "keelstead-api.socket", "keelstead-password.socket", "keelstead-archive.socket",
-         "keelstead-files@.service", "keelstead-files.socket", "keelstead-sftp.service")
+         "keelstead-files@.service", "keelstead-files.socket", "keelstead-sftp.service",
+         "keelstead-firewall-undo.service", "keelstead-firewall-undo.timer")
 COMMON = {*BINS, *UNITS, "keelstead-api.sysusers", "keelstead-api.tmpfiles", "LICENSE", "REVISION", "composer.phar", "composer.LICENSE", "uv", "uv.LICENSE", "wp-cli.phar", "wp-cli.LICENSE"}
 # The one place that names the Composer program. The agent has the same file.
 COMPOSER = json.loads((ROOT / "internal/composer/program.json").read_text())
@@ -90,7 +91,8 @@ def check(archive, arch, rev, expected):
     names = COMMON | {"SHA256SUMS"}
     if rev in LEGACY:
         names -= {"composer.phar", "composer.LICENSE", "uv", "uv.LICENSE", "wp-cli.phar", "wp-cli.LICENSE", "keelstead-archive@.service", "keelstead-archive.socket",
-                  "keelstead-files@.service", "keelstead-files.socket", "keelstead-sftp.service"}
+                  "keelstead-files@.service", "keelstead-files.socket", "keelstead-sftp.service",
+                  "keelstead-firewall-undo.service", "keelstead-firewall-undo.timer"}
         require(expected == LEGACY[rev].get(arch), "unknown legacy package")
     else:
         names.add("dashboard.json")

@@ -48,7 +48,7 @@ func TestRuntimeJobRead(t *testing.T) {
 		must(t, e)
 		_, e = l.s.db.Exec("UPDATE requests SET operation=?,state=?,result=?,finished=?,payload=NULL WHERE id=?", tc.op, tc.out.State, tc.out.Info, now(), id)
 		must(t, e)
-		j, e := l.queue.managementJob(t.Context(), h, id)
+		j, e := l.queue.managementJob(t.Context(), h, everything, id)
 		must(t, e)
 		if j.ResultCode != tc.code || j.CommittedRevision != tc.revision || (len(j.PendingFollowUps) > 0) != (tc.out.State == Switched) || (j.Failure != nil) != (tc.at || tc.needed) {
 			t.Fatal(tc, j, j.Failure)

@@ -235,6 +235,7 @@ var inspectionSlots = make(chan struct{}, 2)
 func (m SiteManager) ManagementEnvironment(ctx context.Context, id string) (out management.Environment, err error) {
 	var s site.Site
 	var ps []site.Process
+	var limits map[string]int64
 	err = m.inventoryContext(ctx, false, func(db *inventory.Store, h inventory.Server) error {
 		var e error
 		s, e = db.ActiveEnvironment(ctx, id)
@@ -250,6 +251,9 @@ func (m SiteManager) ManagementEnvironment(ctx context.Context, id string) (out 
 		if out.CISkipped, e = db.CISkipped(s.Active.ID); e != nil {
 			return e
 		}
+		if limits, e = db.DiskLimits(); e != nil {
+			return e
+		}
 		out.Recovery, e = recoveryState(ctx, db, s)
 		return e
 	})
@@ -257,6 +261,7 @@ func (m SiteManager) ManagementEnvironment(ctx context.Context, id string) (out 
 		return out, err
 	}
 	out.Summary = summary(s)
+	out.Disk = m.diskLimit(s.ID, limits[s.ID])
 	out.PHPVersion, out.Environment = activePHP(s), environmentOf(s)
 	out.State = siteState(s)
 	out.SchedulerState = "disabled"
@@ -451,12 +456,21 @@ func (m SiteManager) migrationsOffered(ctx context.Context, s site.Site, target 
 
 // ManagementRecentReleases lists the newest published revisions of all
 // active sites, newest first.
-func (m SiteManager) ManagementRecentReleases(ctx context.Context, limit int) (out []management.SiteRelease, err error) {
+func (m SiteManager) ManagementRecentReleases(ctx context.Context, limit int) ([]management.SiteRelease, error) {
+	return m.recentReleases(ctx, func(db *inventory.Store) ([]inventory.Release, error) { return db.RecentReleases(ctx, limit) })
+}
+
+// ManagementOwnReleases is the same list for somebody who sees only these sites.
+func (m SiteManager) ManagementOwnReleases(ctx context.Context, own []string, limit int) ([]management.SiteRelease, error) {
+	return m.recentReleases(ctx, func(db *inventory.Store) ([]inventory.Release, error) { return db.RecentReleasesOf(ctx, own, limit) })
+}
+
+func (m SiteManager) recentReleases(ctx context.Context, find func(*inventory.Store) ([]inventory.Release, error)) (out []management.SiteRelease, err error) {
 	var rows []inventory.Release
 	sites := map[string]site.Site{}
 	err = m.inventoryContext(ctx, false, func(db *inventory.Store, h inventory.Server) error {
 		var e error
-		if rows, e = db.RecentReleases(ctx, limit); e != nil {
+		if rows, e = find(db); e != nil {
 			return e
 		}
 		for _, r := range rows {
@@ -506,6 +520,7 @@ func release(r inventory.Release, live int64) management.Release {
 		Live:        r.Revision == live,
 		Folder:      r.Folder,
 		Label:       r.Label,
+		Request:     r.Request,
 	}
 	if v.Action == "" {
 		v.Action = "other"

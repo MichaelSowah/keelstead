@@ -100,9 +100,15 @@ func retirementQueue(ctx context.Context, q inspect.Reader, v int, id string, hi
 		return errors.New("preview requires current queue schema")
 	}
 	rules := map[string]inspect.Rule{}
-	names := []string{"control", "requests", "acknowledgements", "operator", "sessions", "audit", "denials", "api_backups", "api_actions", "dispatch_block"}
-	if v == factorSchemaVersion {
-		names = append(names, "second_factor")
+	names := []string{"control", "requests", "acknowledgements", "sessions", "audit", "denials", "api_backups", "api_actions", "dispatch_block"}
+	switch v {
+	case queueSchemaVersion:
+		names = append(names, "operator")
+	case factorSchemaVersion:
+		names = append(names, "operator", "second_factor")
+	case teamSchemaVersion:
+		names = append(names, "access", "accounts", "account_sites", "former_accounts", "unknown_logins", "finishing", "expiry_owners", "second_factor", "setup_code", "sign_in_waits")
+		names = append(names, alertTableNames...)
 	}
 	for _, table := range names {
 		rules[table] = inspect.Rule{Disposition: "keep"}

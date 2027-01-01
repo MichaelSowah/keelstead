@@ -27,8 +27,11 @@ var version = agent.Version
 var usage = `Keelstead — single-server host management
 
   keelstead api enable|disable
-  keelstead operator create|reset|revoke
-  keelstead operator two-factor --remove
+  keelstead api public --off
+  keelstead operator list
+  keelstead operator setup-code
+  keelstead operator create|reset|revoke [EMAIL]
+  keelstead operator two-factor --remove [EMAIL]
   keelstead audit export [--purge]
   keelstead queue export --to=5 --output=NEW_DIRECTORY
   keelstead agent status|pause|resume
@@ -47,15 +50,15 @@ var usage = `Keelstead — single-server host management
   keelstead recovery confirm --sha256 CHECKSUM
   keelstead doctor
   ` + inventoryUsage + `
-  keelstead site backup DOMAIN [--offsite]
+  keelstead site backup DOMAIN [--offsite[=NAME]]
   keelstead backup cutover PRIVATE_DOMAIN (--check | --confirm=TOKEN)
   keelstead backup history
   keelstead backup prune --keep=N (--check | --confirm=TOKEN)   counts all kinds together
-  keelstead backup create [--offsite]
+  keelstead backup create [--offsite[=NAME]]
   keelstead backup restore ID --to=NEW.test --archive=/absolute/site.tar (--check | --confirm=TOKEN) < SOURCE_KEY
   keelstead backup restore ID --archive=/absolute/host.tar (--check | --confirm=TOKEN) < SOURCE_KEY
-  keelstead backup push ID
-  keelstead backup schedule [DOMAIN] (--hourly=MM | --daily=HH:MM | --weekly=DAY@HH:MM) [--keep=(7|14|30|90|manual)] [--offsite]
+  keelstead backup push ID [--to=NAME]
+  keelstead backup schedule [DOMAIN] (--hourly=MM | --daily=HH:MM | --weekly=DAY@HH:MM) [--keep=(7|14|30|90|manual)] [--offsite[=NAME]]
   keelstead backup unschedule SCHEDULE_ID
   keelstead backup verify ID [--stdin]
   keelstead ci history DOMAIN
@@ -192,8 +195,9 @@ func runAs(euid int, args []string, out, errs io.Writer) int {
 		}
 		return operatorCommand(args, os.Stdin, out, errs)
 	case "api":
-		if len(args) != 2 || args[1] != "enable" && args[1] != "disable" {
-			fmt.Fprintln(errs, "usage: keelstead api enable|disable")
+		public := len(args) == 3 && args[1] == "public" && args[2] == "--off"
+		if !public && (len(args) != 2 || args[1] != "enable" && args[1] != "disable") {
+			fmt.Fprintln(errs, "usage: keelstead api enable|disable\n       keelstead api public --off")
 			return 2
 		}
 		ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM, syscall.SIGHUP)
@@ -201,7 +205,12 @@ func runAs(euid int, args []string, out, errs io.Writer) int {
 		if args[1] == "disable" {
 			ctx = host.WithWaitReporter(ctx, waitReporter(errs, "API disable"))
 		}
-		msg, err := host.ToggleAPI(ctx, args[1] == "enable")
+		work := func() (string, error) { return host.ToggleAPI(ctx, args[1] == "enable") }
+		if public {
+			ctx = host.WithWaitReporter(ctx, waitReporter(errs, "Turning the public address off"))
+			work = func() (string, error) { return host.ClosePublicPanel(ctx) }
+		}
+		msg, err := work()
 		if err != nil {
 			return operationError(errs, err)
 		}
@@ -247,11 +256,12 @@ func runAs(euid int, args []string, out, errs io.Writer) int {
 			return promoteCommand(args[2:], os.Stdin, out, errs, host.Sites())
 		}
 		if len(args) > 1 && args[1] == "backup" {
-			if (len(args) != 3 && (len(args) != 4 || args[3] != "--offsite")) || args[2] == "" {
+			rest, offsite, to := offsiteArg(args[2:])
+			if len(rest) != 1 || rest[0] == "" {
 				fmt.Fprintln(errs, usage)
 				return 2
 			}
-			return createBackup(args[2], "", "", len(args) == 4, out, errs, host.Sites())
+			return createBackup(rest[0], "", "", offsite, to, out, errs, host.Sites())
 		}
 		if len(args) > 1 && args[1] == "migrations" {
 			return migrationsCommand(args[2:], out, errs, host.Sites())
@@ -408,7 +418,7 @@ func report(out io.Writer, checks []host.Check) int {
 	for _, c := range checks {
 		switch {
 		case errors.Is(c.Err, host.ErrPending), errors.Is(c.Err, host.ErrBackupWarning), errors.Is(c.Err, host.ErrProcessWarning), errors.Is(c.Err, host.ErrAPIWarning),
-			errors.Is(c.Err, host.ErrArchiveWarning), errors.Is(c.Err, host.ErrFilesWarning), errors.Is(c.Err, host.ErrSFTPWarning), errors.Is(c.Err, host.ErrPackageWarning), errors.Is(c.Err, host.ErrReloadWarning), errors.Is(c.Err, host.ErrClockWarning):
+			errors.Is(c.Err, host.ErrArchiveWarning), errors.Is(c.Err, host.ErrFilesWarning), errors.Is(c.Err, host.ErrSFTPWarning), errors.Is(c.Err, host.ErrFirewallWarning), errors.Is(c.Err, host.ErrPackageWarning), errors.Is(c.Err, host.ErrReloadWarning), errors.Is(c.Err, host.ErrClockWarning):
 			fmt.Fprintln(out, "WARN ", c.Err)
 			if code == 0 {
 				code = 3

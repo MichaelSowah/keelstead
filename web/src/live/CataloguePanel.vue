@@ -1,8 +1,9 @@
 <script setup>
 import { computed, inject, onBeforeUnmount, ref, watch } from 'vue'
 import { request, validID } from '../api'
+import { copyProblem } from '../storage'
 
-const props = defineProps({ site: Object, disk: Boolean })
+const props = defineProps({ site: Object, disk: Boolean, places: { type: Array, default: () => [] } })
 defineEmits(['retention'])
 const failure = inject('deploymentFailure')
 const archiveAction = inject('archiveAction')
@@ -90,8 +91,8 @@ const bytes = n => n.toLocaleString()+' bytes'
     <template v-else>
       <template v-if="data">
         <p v-if="retention">Keeping {{ retention }} per scope would make {{ data.total }} local archives eligible for removal. Nothing is deleted here. Remote objects and private recovery sets have independent lifetimes.</p>
-        <p v-else>Off-site destination {{ data.destination }}. Past transfers do not prove current availability. Checking ciphertext does not prove a restore.</p>
-        <div v-if="!retention && data.destination==='configured'" class="row">
+        <p v-else>{{ places.length ? 'Destinations: ' + places.map((d) => d.name).join(', ') : 'Off-site destination ' + data.destination }}. Past transfers do not prove current availability. Checking ciphertext does not prove a restore.</p>
+        <div v-if="!retention && places.length" class="row">
           <UButton class="btn" color="neutral" @click="act(site?'site-backup-offsite':'host-backup',undefined,true)">Back up and send off-site</UButton>
         </div>
         <p v-if="site">To see which older archives could be removed, open
@@ -106,11 +107,12 @@ const bytes = n => n.toLocaleString()+' bytes'
             <p v-if="r.skipped">Skipped {{ r.skipped }}</p>
             <div class="row wrap" v-if="!retention && r.kind==='archive' && r.state==='present'">
               <UButton class="btn" color="neutral" @click="act(site?'site-verify':'host-verify',r.id)">Verify ciphertext</UButton>
-              <UButton class="btn" color="neutral" :disabled="data.destination!=='configured'" @click="act(site?'site-push':'host-push',r.id)">Send off-site</UButton>
+              <UButton class="btn" color="neutral" :disabled="!places.length" @click="act(site?'site-push':'host-push',r.id)">Send off-site</UButton>
             </div>
             <p v-if="r.bytes != null">{{ bytes(r.bytes) }}</p>
             <p v-if="r.finished">Finished {{ time(r.finished) }}</p>
             <p v-if="r.archive">Archive {{ r.archive }}</p>
+            <p v-if="r.reason">{{ copyProblem(r.reason) }}</p>
             <p v-if="r.retryOf">Retry of {{ r.retryOf }}</p>
             <p v-if="r.checkedAt">Ciphertext check {{ r.check }} · {{ time(r.checkedAt) }}</p>
             <p v-if="r.sentAt">Off-site copy verified · {{ time(r.sentAt) }}</p>

@@ -8,13 +8,13 @@ import WordPressModes from './WordPressModes.vue'
 import WordPressChanges from './WordPressChanges.vue'
 import OperatorFields from './OperatorFields.vue'
 import TaskDialog from './TaskDialog.vue'
-const props=defineProps({model:Object, info:Object, sample:Boolean})
+const props=defineProps({model:Object, info:Object, sample:Boolean,denied:Boolean})
 const emit=defineEmits(['action','queue','open','review','stage','reset','remove','activate'])
 const m=computed(()=>props.model)
 const mode=ref(props.info.mode)
 const prompt=ref('')
 const password=ref()
-const locked=computed(()=>!m.value || props.info.project || m.value.loading || !!m.value.readError || m.value.busy)
+const locked=computed(()=>props.denied || !m.value || props.info.project || m.value.loading || !!m.value.readError || m.value.busy)
 const automatic='Install security releases automatically'
 const reset='Set a new password'
 function ask(title) {
@@ -50,7 +50,8 @@ function choose(group,item,action) {
         <UButton variant="link" class="btn" :disabled="locked" @click="info.mode==='Standard' ? $emit('review',info) : choose('WordPress',info,'Update')">Update</UButton>
       </div>
     </div>
-    <p v-if="!m">Not connected yet</p>
+    <p v-if="denied">Your role cannot do this.</p>
+    <p v-else-if="!m">Not connected yet</p>
     <p v-else-if="m.loading" role="status">Loading…</p>
     <p v-else-if="m.readError" role="alert" class="red">{{m.readError}}</p>
     <template v-else>

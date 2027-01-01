@@ -24,6 +24,8 @@ import (
 
 // queueSchemaVersion is where every new or older queue starts. See
 // factorSchemaVersion for the next one.
+// Queue 6 is the last one without two-factor login. Every older queue passes
+// through it on its way to teamSchemaVersion.
 const queueSchemaVersion = 6
 
 const schema = `CREATE TABLE IF NOT EXISTS control (
@@ -106,8 +108,8 @@ func prepareQueue(db *sql.DB, keys ...[]byte) error {
 	if err := db.QueryRow("PRAGMA user_version").Scan(&version); err != nil {
 		return err
 	}
-	if version < 0 || version > factorSchemaVersion {
-		return fmt.Errorf("unsupported queue.db schema %d (agent supports up to %d)", version, factorSchemaVersion)
+	if version < 0 || version > teamSchemaVersion {
+		return fmt.Errorf("unsupported queue.db schema %d (agent supports up to %d)", version, teamSchemaVersion)
 	}
 	var mode string
 	if err := db.QueryRow("PRAGMA journal_mode=DELETE").Scan(&mode); err != nil {
@@ -116,7 +118,7 @@ func prepareQueue(db *sql.DB, keys ...[]byte) error {
 	if mode != "delete" {
 		return errors.New("queue requires SQLite DELETE journal mode")
 	}
-	if knownQueue(version) {
+	if version == teamSchemaVersion {
 		return nil
 	}
 	// Version zero covers both new files and unversioned v0.3.1 queues.
@@ -126,7 +128,19 @@ func prepareQueue(db *sql.DB, keys ...[]byte) error {
 		return err
 	}
 	defer tx.Rollback()
-	if err = upgradeQueue(tx, version, keys...); err != nil {
+	pinned := version > 3
+	if version < queueSchemaVersion {
+		if version == 0 {
+			if err = tx.QueryRow("SELECT NOT EXISTS(SELECT 1 FROM sqlite_schema)").Scan(&pinned); err != nil {
+				return err
+			}
+		}
+		if err = upgradeQueue(tx, version, keys...); err != nil {
+			return err
+		}
+		version = queueSchemaVersion
+	}
+	if err = moveToTeam(context.Background(), tx, version, pinned); err != nil {
 		return err
 	}
 	return tx.Commit()

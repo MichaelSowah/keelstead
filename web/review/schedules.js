@@ -12,7 +12,7 @@ export function schedules(s, site) {
     get destinations() {
       return [
         'Local',
-        ...s.destinations.filter((d) => d.Status === 'Connected').map((d) => 'Local + ' + d.Provider)
+        ...s.destinations.filter((d) => d.Status === 'Connected').map((d) => d.Name)
       ]
     },
     get stats() {
@@ -45,7 +45,7 @@ export function schedules(s, site) {
       const wrong = password === 'wrong'
       pending(this, () => {
         if (wrong) {
-          this.error = 'Check your operator password.'
+          this.error = 'Check your password.'
           return
         }
         s.schedules = s.schedules.filter((x) => x.Scope !== this.scope)

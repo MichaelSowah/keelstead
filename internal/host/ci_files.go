@@ -141,6 +141,9 @@ func (m SiteManager) ReceiveCI(ctx context.Context, g Grant, in CIRequest, body 
 	if err = in.source().validate(); err != nil {
 		return nil, err
 	}
+	if err = m.siteRoom(ctx, g.SiteID, in.Size); err != nil {
+		return nil, err
+	}
 	if r, err = m.openSending(ctx, g, in); err != nil {
 		return nil, err
 	}

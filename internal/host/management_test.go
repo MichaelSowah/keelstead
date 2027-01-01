@@ -100,7 +100,7 @@ func TestLoginHealthAdvice(t *testing.T) {
 		must(t, q.Close())
 		db, err := sql.Open("sqlite", path)
 		must(t, err)
-		_, err = db.Exec("INSERT INTO operator(singleton,id,salt,verifier,enabled) VALUES(1,'fixture',zeroblob(16),zeroblob(32),?)", test.enabled)
+		_, err = db.Exec("INSERT INTO accounts(id,role,all_sites,salt,verifier) VALUES('fixture','administrator',1,zeroblob(16),zeroblob(32)); UPDATE access SET enabled=?", test.enabled)
 		must(t, err)
 		must(t, db.Close())
 		a, err := agent.OpenAdmin(path)

@@ -55,10 +55,10 @@ module.exports = async function updates({p,base,site,report,check,sizes,dialog,a
   await migrate.click()
   await p.getByText('Required for migrations').waitFor()
   assert.equal(await p.getByRole('checkbox',{name:/Back up the site/}).count(),0)
-  await p.getByLabel('Operator password').waitFor()
+  await p.getByLabel('Your password').waitFor()
   await sizes('update-migrate',async()=>{})
   await click('Deploy update')
-  assert(await p.getByLabel('Operator password').evaluate(e => !e.checkValidity() && e === document.activeElement))
+  assert(await p.getByLabel('Your password').evaluate(e => !e.checkValidity() && e === document.activeElement))
   assert.equal(sent('update'),0)
   await migrate.click()
   // Only a Laravel application gets the choice. One with its own database
@@ -108,7 +108,10 @@ module.exports = async function updates({p,base,site,report,check,sizes,dialog,a
   // One click: a review and one submission. Progress stays on this page.
   let release = await hold({state:'running',resultCode:'pending',stages:stages('done','running','pending','pending'),next:''})
   await image.fill(repo+'@'+digest)
-  await p.getByRole('button',{name:'Deploy update',exact:true}).evaluate(b => { b.click(); b.click() })
+  // The page reads the saved commands first.
+  const deploy = p.getByRole('button',{name:'Deploy update',exact:true})
+  await deploy.click({trial:true})
+  await deploy.evaluate(b => { b.click(); b.click() })
   await p.getByRole('heading',{name:'Updating northline.app'}).waitFor()
   assert.match(p.url(),/#deploy-update\/[a-f0-9-]{36}$/)
   assert.equal(await dialog().count(),0)
@@ -300,11 +303,11 @@ module.exports = async function updates({p,base,site,report,check,sizes,dialog,a
   await form(0)
   await image.fill(repo+'@'+digest)
   await migrate.click()
-  await p.getByLabel('Operator password').fill('fixture long password')
+  await p.getByLabel('Your password').fill('fixture long password')
   await p.route('**/api/v1'+site+'/update',r=>r.abort(),{times:1})
   await click('Deploy update')
   await p.getByText(/may have accepted this request/).waitFor()
-  assert.equal(await p.getByLabel('Operator password').count(),0)
+  assert.equal(await p.getByLabel('Your password').count(),0)
   await check('update-migrate-lost')
 
   // A second change to a busy site is refused with a reason.

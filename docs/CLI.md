@@ -6,22 +6,29 @@
 
 ## Management probe
 
-The [management setup guide](INSTALLATION.md#optional-management-probe) covers the optional service, certificate and SSH tunnel. The agent and CLI still work without it. The dashboard has one built-in operator. Sign in with the operator password only. There is no username field. Keep dashboard access behind the SSH tunnel.
+The [management setup guide](INSTALLATION.md#optional-management-probe) covers the optional service, certificate and SSH tunnel. The agent and CLI still work without it. Keep dashboard access behind the SSH tunnel.
 
 | Local root command | Effect |
 |---|---|
-| `keelstead operator create` | Create the single operator with hidden terminal input and confirmation. |
-| `keelstead operator reset` | Replace the password and revoke all sessions, even with the agent stopped. [Two-factor login](SECURITY.md#two-factor-login) stays on. |
-| `keelstead operator two-factor --remove` | Turn two-factor login off without a code, for example when the phone is lost. It ends every session, cancels API requests that have not started and is written to the audit. It asks no question. If you are made to wait and did not enter wrong codes yourself, run `keelstead operator reset` first, then this command. If wrong codes were entered with the right password, it prints how many and when the last one was. If that was not you, run `keelstead operator reset` before you sign in again. Saved tokens stay. From v0.4.7 the dashboard goes on using them. Up to v0.4.6 it refused to until two-factor login was on again. |
-| `keelstead operator revoke` | Revoke all sessions and retain the current password. |
+| `keelstead operator create` | Create the first account, an administrator, with hidden terminal input and confirmation. From v0.8.1 you can also [create it in the browser](SECURITY.md#the-first-account). |
+| `keelstead operator setup-code` | **New in v0.8.1.** Print a new setup code for the first account and end the previous one. It works only while there is no account. |
+| `keelstead operator create EMAIL` | **New in v0.8.1.** Add one more account. It asks for the name, the [role](SECURITY.md#accounts-and-roles), whether the person gets all sites, and the password twice. Single sites are chosen in the dashboard. The first account needs a name and an email before this works. |
+| `keelstead operator list` | **New in v0.8.1.** List every account with its role, number of sites, status and two-factor login. |
+| `keelstead operator reset` | Replace the password and revoke all sessions of this account, even with the agent stopped. [Two-factor login](SECURITY.md#two-factor-login) stays on. |
+| `keelstead operator two-factor --remove` | Turn two-factor login off without a code, for example when the phone is lost. It ends every session of this account, cancels its requests that have not started and is written to the audit. It asks no question. If you are made to wait and did not enter wrong codes yourself, run `keelstead operator reset` first, then this command. If wrong codes were entered with the right password, it prints how many and when the last one was. If that was not you, run `keelstead operator reset` before you sign in again. Saved tokens stay. From v0.4.7 the dashboard goes on using them. Up to v0.4.6 it refused to until two-factor login was on again. |
+| `keelstead operator revoke` | Revoke all sessions of this account and retain the current password. |
+| `… reset EMAIL`, `… revoke EMAIL`, `… two-factor --remove EMAIL` | **New in v0.8.1.** The same for the account with this email. With only one account the email can be left out. With several it is needed. |
 | `keelstead audit export` | Write redacted JSON Lines to stdout. Store the export privately off-host. |
-| `keelstead api enable` | Check the account, directories, agent and port before enabling the loopback listener. Print the exact probe URL and CA fingerprint after an end-to-end check. Dashboard builds from v0.3.5-dev.1 onward also print the separate dashboard URL. After an upgrade to v0.4.8 run it once, which adds the preview addresses of existing copies. |
+| `keelstead api enable` | Check the account, directories, agent and port before enabling the loopback listener. Print the exact probe URL and CA fingerprint after an end-to-end check. Dashboard builds from v0.3.5-dev.1 onward also print the separate dashboard URL. After an upgrade to v0.4.8 run it once, which adds the preview addresses of existing copies. From v0.8.1 it also works without an account. It then prints a setup code for the browser. |
+| `keelstead api public --off` | **New in v0.8.1.** Turn the [public address of the dashboard](SECURITY.md#the-public-address-of-the-dashboard) off. It works without the agent and the dashboard, ends every session of that address, frees its name and reloads Caddy once. The tunnel stays as it is. Turning it on is in the dashboard only. |
 | `keelstead api disable` | Stop the API socket and service before waiting for the writer, then remove the management route. Repeat after interruption. For a port clash, [recover Caddy first](INSTALLATION.md#optional-management-probe), then reconcile customer work. |
 | `keelstead doctor` | Warn about a clash, unfinished toggle, unavailable probe or missing optional components. A management warning alone exits 3. |
 
 A successful change normally reloads Caddy once. Repeating the same setting requires no reload. An interrupted toggle returns to off on the next inventory write. `GET /api/v1/` returns `{"status":"inert"}`. The [session API](milestones/v0.3.4-step-b.md#session-contract) supports login and logout without a dashboard. [Environment and job reads](milestones/v0.3.4-step-c.md) require an operator session. CLI job IDs remain private. The [backup API](milestones/v0.3.4-step-d.md) queues one environment at its expected revision. Root revocation, reset and disable cancel unstarted API backups. Logout leaves them queued.
 
 Use 15 or more characters, up to 1,024 UTF-8 bytes. Use an interactive root terminal for create and reset. Keep the password out of flags, environment variables and shell history. First start the matching agent once to upgrade the queue. Leave `keelstead-password.socket` running for offline reset. To recover from a suspected compromise, disable management, revoke sessions, reset the password, inspect queued work, and export audit history before replacing the service and restoring access.
+
+The **firewall** and the **restart** of Keelstead's own services are in the dashboard only. In the terminal use `ufw` and `systemctl` as usual: the dashboard shows [rules from the terminal](SECURITY.md#the-firewall-of-the-server) too. `keelstead-agent firewall-undo` is the work of `keelstead-firewall-undo.service`. It takes back a change that nobody confirmed in time, and does nothing otherwise. **New in v0.8.1.**
 
 ## Local job controls
 
@@ -1233,6 +1240,23 @@ keelstead doctor
 
 The upgrade restarts no site and reloads nothing. A WordPress that already runs from your own code stays a PHP site. An interrupted upgrade leaves 38 or 39 complete. Repeat the command to see which.
 
+## Inventory schema 40
+
+**New in v0.8.1.** Installing v0.8.1 does not change the inventory, but its first start moves the queue to [schema 8](JOBS.md#queue-8-on-v081), which is one-way. Schema 40 adds the settings for alerts, for backups on other storage, for site checks and disk limits, and the public address of the dashboard. It also writes down from which site a restored one was made.
+
+**This upgrade is one-way. v0.7.1 cannot open schema 40.** Returning needs an offline restore of the set taken before the upgrade, which loses all later work.
+
+1. Finish the upgrade to schema 39 first. The command refuses to skip a step, and each step needs a backup of its own.
+2. Follow steps 2 and 3 of the [schema 31 upgrade](#inventory-schema-31) with v0.8.1 installed.
+3. Run the upgrade with the UUID of that new backup, and type `yes` at the terminal.
+
+```bash
+keelstead inventory upgrade --to=40 --backup="$ID"
+keelstead doctor
+```
+
+The upgrade restarts no site, reloads nothing and sends no message. Afterwards email and Slack can be set up under **Server → Settings → Notifications**. They have no command. An interrupted upgrade leaves 39 or 40 complete. Repeat the command to see which.
+
 ### Recover an interrupted SQLite write
 
 Read-only inspection refuses rollback journals, WAL and shared-memory files. A write that is just ending is not a crash. `inventory upgrade` waits up to five seconds for one, at its end since v0.4.3 and also at its start since v0.4.6. If `database sidecar present` still comes at the start, nothing was changed. If the message begins with `schema 35 committed`, the upgrade is done and only the queue needs a look. Let active writers settle before diagnosing a crash. Freeze submissions and timers, preserve the evidence and run the command as local root on the affected host, with the `keelstead` program that is installed there. `keelstead version` must show the same version as the agent. An older program refuses a newer inventory or queue. An already-current `inventory upgrade` can leave an inactive journal in place.
@@ -1243,7 +1267,7 @@ A running agent rolls back an unfinished inventory write itself before its next 
 keelstead inventory recover
 ```
 
-The command takes exclusive host admission and SQLite writer reservations. v0.7.1 accepts the inventory layouts 26 to 39 and queue layouts 6 and 7. v0.6.1 stops at inventory 38, v0.5.2 at 37, v0.5.1 stops at inventory 36, v0.4.7 and v0.4.8 stop at inventory 35, v0.4.6 stops at inventory 34, v0.4.5 at 33, v0.4.4 at 32 and v0.4.3 at 31. [Queue 7](JOBS.md#queue-7-on-v043) follows inventory 31. Queue 6 came with v0.3.10. v0.3.9 needs queue 5, and v0.3.7 and v0.3.8 need queue 4. A CLI-only installation can have no queue. On a managed host investigate a missing queue. Never initialize a replacement to get past recovery.
+The command takes exclusive host admission and SQLite writer reservations. v0.8.1 accepts the inventory layouts 26 to 40 and queue layouts 6 to 8. v0.7.1 stops at inventory 39 and queue 7. v0.6.1 stops at inventory 38, v0.5.2 at 37, v0.5.1 stops at inventory 36, v0.4.7 and v0.4.8 stop at inventory 35, v0.4.6 stops at inventory 34, v0.4.5 at 33, v0.4.4 at 32 and v0.4.3 at 31. [Queue 7](JOBS.md#queue-7-on-v043) follows inventory 31. Queue 6 came with v0.3.10. v0.3.9 needs queue 5, and v0.3.7 and v0.3.8 need queue 4. A CLI-only installation can have no queue. On a managed host investigate a missing queue. Never initialize a replacement to get past recovery.
 
 - SQLite rolls back a hot journal as it opens the committed state. For an empty or zero-prefixed journal the command writes the existing `user_version` back unchanged in one transaction. SQLite removes its own journal. A clean database needs no write.
 - The command checks the committed schema version, layout, integrity and foreign keys and compares the exact purge intent, resource, audit, completion and coverage rows with the state after cleanup. It requires no remaining sidecars. It reports each database separately. The two files commit independently, so a failure can follow successful recovery of one database.
@@ -1311,6 +1335,16 @@ keelstead backup schedule --weekly=Sun@02:00 --keep=90 --offsite
 `--hourly` takes the minute. `--keep` takes 7, 14, 30 or 90 days, or `manual`, which deletes nothing. A weekly schedule starts at 14 days. Without `--keep` the present choice stays, and a new schedule is manual. The command prints it. It refuses a schedule whose backups would not fit, as the dashboard does. The terminal asks for no password here, so read [what a schedule deletes](BACKUP-RECOVERY.md#what-a-schedule-deletes) first. See [timers and cancellation](BACKUP-RECOVERY.md#scheduled-backups) for inspection and `keelstead backup unschedule SCHEDULE_ID`.
 
 Append `--offsite` to capture or schedule commands for [verified HTTPS transfer](BACKUP-RECOVERY.md#off-site-storage). Run `keelstead backup push ID` to transfer or retry an existing local backup.
+
+**New in v0.8.1.** `--offsite=NAME` and `keelstead backup push ID --to=NAME` use a [destination of the dashboard](BACKUP-RECOVERY.md#destinations). Without a name they use `/etc/keelstead/offsite.json`, as before.
+
+```bash
+keelstead backup create --offsite=Hetzner
+keelstead backup schedule orders.example.com --daily=03:30 --keep=30 --offsite=Hetzner
+keelstead backup push "$ID" --to=Hetzner
+```
+
+Destinations are added, changed and removed only in the dashboard. A [disk limit](BACKUP-RECOVERY.md#disk-limits) counts for the dashboard and CI, and never for a command in the terminal.
 
 Run `keelstead backup history` to find failed or partial captures. Check `keelstead doctor` for the age of the last complete local host set. Preview local retention with `keelstead backup prune --keep=2 --check`. It counts all kinds together: backups by hand, before an update or promotion, and from every schedule. Review [retention safeguards](BACKUP-RECOVERY.md#attempts-and-local-retention) before confirming deletion.
 

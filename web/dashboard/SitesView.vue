@@ -27,7 +27,7 @@ export default {
         <h1>Sites</h1>
         <span class="count">{{ active.length }}</span>
       </div>
-      <UButton variant="link" color="neutral" class="primary" v-bind="off('create')" @click="create">
+      <UButton variant="link" color="neutral" class="primary" v-if="s.rights?.add!==false" v-bind="off('create')" @click="create">
         <Icon name="plus" :size="16" />
         Add site
       </UButton>
@@ -150,7 +150,7 @@ export default {
       </div>
     </div>
     <div v-else class="card empty">
-      <h2>{{ active.length ? 'No matching sites' : s.loading ? 'Loading sites…' : 'No sites here.' }}</h2>
+      <h2>{{ active.length ? 'No matching sites' : s.loading ? 'Loading sites…' : s.rights?.server===false?'No sites yet. Ask an administrator for access.':'No sites here.' }}</h2>
       <UButton variant="link" color="neutral" v-if="active.length" class="link gap" @click="resetSites">
         Clear filters
       </UButton>

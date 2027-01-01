@@ -1,4 +1,5 @@
 <script setup>
+import {scheduleStamp} from './team.js'
 import { ref, computed } from 'vue'
 import { line, lineError } from './commands.js'
 import { schedules, nextRuns, fields, runLabel, reasonText } from './cron.js'
@@ -7,7 +8,7 @@ import TaskDialog from './TaskDialog.vue'
 import OperatorFields from './OperatorFields.vue'
 import CommandInput from './CommandInput.vue'
 import CopyCommand from './CopyCommand.vue'
-const props = defineProps({ model: Object, scheduler: Boolean, paused: Boolean, sample: Boolean })
+const props = defineProps({ readOnly:Boolean, model: Object, scheduler: Boolean, paused: Boolean, sample: Boolean })
 const emit = defineEmits(['action', 'close'])
 const draft = ref(),
   kind = ref(''),
@@ -65,7 +66,7 @@ function send(e) {
         ><UButton
           class="btn"
           variant="link"
-          :disabled="model.busy || !!model.locked || model.rows.length >= 20"
+          :disabled="readOnly || model.busy || !!model.locked || model.rows.length >= 20"
           @click="open('add')"
           >Add cron job</UButton
         >
@@ -93,7 +94,7 @@ function send(e) {
               <td data-label="Command">
                 <code>{{ j.command.text }}</code>
               </td>
-              <td data-label="Next run">{{ j.on && !paused ? j.next?.[0] : '—' }}</td>
+              <td data-label="Next run">{{ j.on && !paused ? scheduleStamp(j.next?.[0]) : '—' }}</td>
               <td data-label="Last run">
                 <template v-for="r in j.runs.slice(0, 1)"
                   >{{ r.start
@@ -126,19 +127,19 @@ function send(e) {
                     >{{ j.running ? 'Stop' : 'Run now' }}</UButton
                   >
                   <UButton class="link" variant="link" :aria-label="'Output ' + j.name" @click="open('runs', j)">Output</UButton>
-                  <UButton class="link" variant="link" :disabled="j.running" :aria-label="'Edit ' + j.name" @click="open('edit', j)"
+                  <UButton class="link" variant="link" :disabled="readOnly || j.running" :aria-label="'Edit ' + j.name" @click="open('edit', j)"
                     >Edit</UButton
                   >
                   <UButton
                     class="link"
                     variant="link"
-                    :disabled="model.busy || (!j.on && j.approved === false)"
+                    :disabled="readOnly || model.busy || (!j.on && j.approved === false)"
                     :title="!j.on && j.approved === false ? unapproved : undefined"
                     :aria-label="(j.on ? 'Turn off ' : 'Turn on ') + j.name"
                     @click="emit('action', j.on ? 'pause' : 'resume', { id: j.id })"
                     >{{ j.on ? 'Turn off' : 'Turn on' }}</UButton
                   >
-                  <UButton class="link red" variant="link" :disabled="j.running" :aria-label="'Remove ' + j.name" @click="open('remove', j)"
+                  <UButton class="link red" variant="link" :disabled="readOnly || j.running" :aria-label="'Remove ' + j.name" @click="open('remove', j)"
                     >Remove</UButton
                   >
                 </div>
@@ -183,7 +184,7 @@ function send(e) {
           <p class="red" v-if="next.error" role="alert">{{ next.error }}</p>
           <div v-else class="taskReview">
             Next three runs · All times are UTC.
-            <div v-for="time in next.times">{{ time }}</div>
+            <div v-for="time in next.times">{{ scheduleStamp(time) }}</div>
           </div>
           <CommandInput label="Command" v-model="draft.command" :inspect="model.inspect" :max="1440" />
           <small>One command per line. There is no shell. Put passwords in environment variables.</small>

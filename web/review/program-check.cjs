@@ -67,7 +67,7 @@ async function run(browser, width, colorScheme, kind) {
       await select.selectOption('api')
       await see(/api · Go 1.27.5 · Linux ARM64/)
       await narrow()
-      await p.getByRole('button',{name:/Only me for now/}).press('Enter')
+      await p.getByRole('button',{name:/Private for now/}).press('Enter')
       await click('Create private preview')
       await button('Open preview').waitFor({timeout:16000})
       const id=p.url().split('/site/')[1].split('/')[0]
@@ -141,7 +141,7 @@ async function run(browser, width, colorScheme, kind) {
       await click('Use this command')
       assert.equal(await start.inputValue(),'gunicorn mysite.wsgi --workers 2')
       await narrow()
-      await p.getByRole('button',{name:/Only me for now/}).press('Enter')
+      await p.getByRole('button',{name:/Private for now/}).press('Enter')
       await p.locator('input[name=password]').first().fill('example')
       await click('Create private preview')
       await button('Open preview').waitFor({timeout:16000})

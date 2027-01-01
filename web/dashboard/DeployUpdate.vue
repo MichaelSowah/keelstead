@@ -1,4 +1,5 @@
 <script setup>
+import {overLimit,limitMessage,size as diskSize} from './server.js'
 import ProxyPassword from './ProxyPassword.vue'
 import ProxyCheck from './ProxyCheck.vue'
 import {proxyReady,upstreamHint} from './proxy.js'
@@ -56,7 +57,7 @@ const database = computed(() => s.live ? plan.database : main.value?.name)
 const servingInvalid=computed(()=>Object.entries(plan.serving||{}).some(([k,v])=>runtimeProblem(k,v)))
 function deploy(event){
   if(startInvalid.value || proxyBlocked.value || flow.busy)return
-  if(missing.value || fileBlocked.value || plan.project && !plan.project.result)return
+  if(overLimit(a) || missing.value || fileBlocked.value || plan.project && !plan.project.result)return
   const prepared=plan.project?.result?.id
   if(a.type===3 && plan.kept)plan.kept=plan.kept.map(cleanPath)
   if(a.type!==4 && !plan.commands && !startChanged.value)return flow.deploy(prepared?{prepared}:undefined)
@@ -71,7 +72,7 @@ function include(i,checked){
   if(plan.migrate)plan.backup=true
 }
 function stage(event) {
-  if(missing.value)return
+  if(s.rights?.manage===false || overLimit(a) || missing.value)return
   // It also passes the folder of a static site on.
   // The console checks another command first. The review of the staging copy
   // then asks for the password.
@@ -108,6 +109,7 @@ function stage(event) {
       <Icon name="arrow-left" /> {{ a.name }}
     </UButton>
     <h1>Deploy update</h1>
+    <p class="banner" v-if="overLimit(a)">{{limitMessage(a)}} {{diskSize(a.diskUsed)}}</p>
     <p v-if="s.live && a.stopped">This site is stopped. Start it before you deploy an update.</p>
     <p v-else-if="a.stopped">After private checks pass, the new release will start this site again.</p>
     <p v-else-if="stopFirst">{{stopFirstNotice}}</p>
@@ -165,7 +167,8 @@ function stage(event) {
         </label>
         <label v-else
           >{{ plan.kind === 'proxy' ? 'Upstream URL' : 'Release image' }}
-          <UInput variant="none" class="controlField" v-model.trim="plan.source" :readonly="plan.retry"
+          <small v-if="s.rights?.server===false">Your role cannot do this.</small>
+          <UInput variant="none" class="controlField" v-model.trim="plan.source" :disabled="s.rights?.server===false" :readonly="plan.retry"
             :placeholder="plan.repository && plan.repository + ':1.0'" spellcheck="false" autocapitalize="none" />
         </label>
         <template v-if="a.type===4">
@@ -242,10 +245,10 @@ function stage(event) {
       </template>
       <ProxyPassword v-if="a.type===4"/>
       <div class="row wrap flowButtons">
-        <UButton type="submit" class="primary" variant="link" :disabled="proxyBlocked || missing || startInvalid || fileBlocked || flow.busy || plan.reading || servingInvalid || backupBlocked || (s.live && a.stopped)"
+        <UButton type="submit" class="primary" variant="link" :disabled="overLimit(a) || proxyBlocked || missing || startInvalid || fileBlocked || flow.busy || plan.reading || servingInvalid || backupBlocked || (s.live && a.stopped)"
           ><Icon name="rocket" /> {{ plan.retry ? 'Retry same request' : plan.project?'Deploy':'Deploy update' }}</UButton
         >
-        <UButton v-if="plan.project||['git','image'].includes(plan.kind)" class="btn" variant="link" :disabled="missing || startInvalid || fileBlocked || s.live && !plan.project && (flow.busy || plan.retry) || !!databaseIssue || servingInvalid" :title="databaseIssue || undefined" @click="stage">
+        <UButton v-if="plan.project||['git','image'].includes(plan.kind)" class="btn" variant="link" :disabled="s.rights?.manage===false || overLimit(a) || missing || startInvalid || fileBlocked || s.live && !plan.project && (flow.busy || plan.retry) || !!databaseIssue || servingInvalid" :title="databaseIssue || undefined" @click="stage">
           <Icon name="git-branch" /> Try in staging
         </UButton>
       </div>

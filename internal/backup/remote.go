@@ -70,6 +70,12 @@ func WithSendGuard(ctx context.Context, allow func() bool) context.Context {
 	return context.WithValue(ctx, sendGuardKey{}, allow)
 }
 
+// MaySend asks the guard of WithSendGuard. Without one everything may go.
+func MaySend(ctx context.Context) bool {
+	allow, guarded := ctx.Value(sendGuardKey{}).(func() bool)
+	return !guarded || allow()
+}
+
 func (r *Remote) request(ctx context.Context, method, name string, src io.Reader, size int64) (*http.Response, error) {
 	req, err := http.NewRequestWithContext(ctx, method, r.base+"/"+name, src)
 	if err != nil {
@@ -87,7 +93,7 @@ func (r *Remote) request(ctx context.Context, method, name string, src io.Reader
 	} else {
 		req.Header.Set("Cache-Control", "no-cache")
 	}
-	if allow, ok := ctx.Value(sendGuardKey{}).(func() bool); ok && !allow() {
+	if !MaySend(ctx) {
 		return nil, errors.New("transfer authorization changed")
 	}
 	res, err := r.client.Do(req)

@@ -27,7 +27,7 @@ async function exercise(browser, width) {
   const row = (name) =>
     p.locator('tr').filter({ has: p.locator('td:first-child').getByText(name, { exact: true }) })
   const field = (name) => dialog.getByLabel(name, { exact: true })
-  const password = field('Operator password')
+  const password = field('Your password')
   const fit = async () =>
     assert(
       await p.evaluate(

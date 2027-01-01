@@ -78,14 +78,16 @@ func previewPage(w http.ResponseWriter, status int, text, challenge string) {
 // that one address. Every other host name goes to the dashboard, which knows
 // nothing of the check. The two never share a path, a cookie or an answer.
 func previewHTTP(call func(*Request) Response, next http.Handler) http.Handler {
-	slots := make(chan struct{}, previewChecks)
+	both := newPlaces(previewChecks)
 	ask := func(r *http.Request, req Request) Response {
 		wait := time.NewTimer(previewWait)
 		defer wait.Stop()
+		slots := both.of(r)
 		select {
 		case slots <- struct{}{}:
 			defer func() { <-slots }()
 			req.Host = r.Host
+			describeVisitor(r, &req)
 			return call(&req)
 		case <-wait.C:
 		case <-r.Context().Done():
@@ -101,6 +103,9 @@ func previewHTTP(call func(*Request) Response, next http.Handler) http.Handler {
 	}
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		name, ok := strings.CutSuffix(r.Host, ":"+site.PreviewPort)
+		if !ok {
+			name, ok = belowPublic(r)
+		}
 		if !ok || !site.GuardedHost(name) {
 			next.ServeHTTP(w, r)
 			return

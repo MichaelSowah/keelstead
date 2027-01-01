@@ -319,7 +319,7 @@ func TestSetupJobRead(t *testing.T) {
 		h := &setupHost{readHost: &readHost{binding: queued.Binding, failure: site.ErrMissing}, stages: []management.Stage{online}}
 		read := func() *management.JobStatus {
 			t.Helper()
-			j, e := l.queue.managementJob(t.Context(), h, id)
+			j, e := l.queue.managementJob(t.Context(), h, person(t, l.s), id)
 			must(t, e)
 			if raw, _ := json.Marshal(j); bytes.Contains(raw, []byte("private")) || bytes.Contains(raw, []byte("MAIL")) {
 				t.Fatal("shows a value or its name")

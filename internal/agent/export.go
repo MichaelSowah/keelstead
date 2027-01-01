@@ -150,6 +150,9 @@ func checksum(path string) (string, error) {
 // holds both locks and publishes the entire directory with RENAME_NOREPLACE.
 func ExportFive(ctx context.Context, path, dir, server, inventory string, key []byte) error {
 	return inspect.Snapshot(ctx, path, func(q inspect.Reader, v int) error {
+		if v == teamSchemaVersion {
+			return errors.New("queue 8 has the accounts of a team, which no release with queue 5 can open")
+		}
 		if v == factorSchemaVersion {
 			return errors.New("queue 7 belongs to inventory 31, which no release with queue 5 can open")
 		}

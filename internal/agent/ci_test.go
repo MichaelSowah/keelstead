@@ -95,7 +95,7 @@ func TestCINow(t *testing.T) {
 	l.check(r, "not_found")
 	f.err = errors.New("private text")
 	l.check(r, "unavailable")
-	events, err := l.queue.store.auditEvents(t.Context(), 100)
+	events, err := l.queue.store.auditEvents(t.Context(), everything, auditFilter{}, 100)
 	must(t, err)
 	raw, _ := json.Marshal(events)
 	for _, event := range ciEvents {
@@ -181,7 +181,7 @@ func TestAllowCIEntry(t *testing.T) {
 	r.Body = []byte(`{"keyId":"` + testDigest + `","typedDomain":"one.test","expectedRevision":3,"planDigest":"` + testDigest + `"}`)
 	l.confirm(r, r.Target, management.AllowCI, testDigest)
 	id := l.check(r, "accepted").Submission.JobID
-	events, err := l.queue.store.auditEvents(t.Context(), 100)
+	events, err := l.queue.store.auditEvents(t.Context(), everything, auditFilter{}, 100)
 	must(t, err)
 	found := false
 	for _, e := range events {
@@ -231,7 +231,7 @@ func TestTerminalEvent(t *testing.T) {
 	l, _, r := actionLab(t)
 	a := &Admin{l.s.db}
 	must(t, a.Event(t.Context(), "ci.install", r.Target, testDigest))
-	events, err := l.queue.store.auditEvents(t.Context(), 5)
+	events, err := l.queue.store.auditEvents(t.Context(), everything, auditFilter{}, 5)
 	must(t, err)
 	if len(events) == 0 || events[0].Event != "ci.install" || events[0].Actor != "server" || events[0].Target != r.Target || events[0].Fingerprint != sshkeys.Display(testDigest) {
 		t.Fatalf("%+v", events)

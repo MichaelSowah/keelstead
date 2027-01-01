@@ -164,3 +164,30 @@ module.exports = async function session({ctx,base,site,report}) {
   } finally { await p.close() }
 }
 module.exports.centered = centered
+
+// After a wrong password the server names a wait of up to 30 seconds. Longer ones
+// are about something else, such as wrong codes or the next manual backup.
+let until = 0
+module.exports.wait = ({retryAfterSeconds}) => { if (retryAfterSeconds <= 30) until = Math.max(until,Date.now()+retryAfterSeconds*1000) }
+module.exports.rest = async () => {
+  const pause = ms => new Promise(done => setTimeout(done,ms))
+  await pause(200) // The answer reaches this listener after the page.
+  await pause(Math.max(0,until-Date.now()))
+}
+
+// The account of an older server has no email. The first sign-in asks for a name
+// and an email once, and every later one needs that email.
+let email = 'owner@example.com', named = false
+module.exports.changed = value => { email = value }
+module.exports.email = async p => { if (named) await p.locator('#auth-email').fill(email) }
+module.exports.complete = async (p, check) => {
+  await p.locator('.workSpace,#auth-name').first().waitFor()
+  if (!await p.locator('#auth-name').count()) return
+  assert(!named,'asked for the name again')
+  assert.equal(await p.locator('#auth-password').count(),0)
+  await check?.('complete-account')
+  await p.locator('#auth-name').fill('Esi Owner')
+  await p.locator('#auth-email').fill(email)
+  await p.getByRole('button',{name:'Save',exact:true}).click()
+  named = true
+}

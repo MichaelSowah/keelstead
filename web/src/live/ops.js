@@ -2,6 +2,7 @@
 // jobs and workers. Each part keeps its own state while the site is read again.
 import { reactive, watch } from 'vue'
 import { request } from '../api'
+import { may } from '../rights'
 import { jobResult } from '../presentation'
 import { commandResult, runsCommands } from '../commandResults'
 import { finished } from '../backups'
@@ -106,7 +107,7 @@ export function siteOps({ s, c, curr }) {
       if (accepted) { fail('unread', 'Could not read this change. It may still be running. Check Recent activity.'); c.lookupFailure(e) }
       else if (ask.uncertain) fail('lost', lost)
       else {
-        fail(e.code, e.code === 'review_required' ? 'This change needs the operator password. Try again.' : refusal(e, action), e)
+        fail(e.code, e.code === 'review_required' ? 'This change needs your password. Try again.' : refusal(e, action), e)
         if (e.code === 'stale_plan' && here(site)) await c.refresh()
       }
       return false
@@ -139,6 +140,16 @@ export function siteOps({ s, c, curr }) {
   const parts = { cache: siteCache(tools), logs, ci: siteCi(tools), domains: siteDomains(tools), routing: siteRouting(tools), commands: siteCommands(tools), cron: siteCron(tools), worker: siteWorker(tools), source: siteSource(tools), folders: siteFolders(tools), php: sitePhpSettings(tools), start: siteStart(tools), staticSettings: siteStatic(tools), schedule: siteSchedule(tools), sftp: siteSftp(tools), docker: siteDocker(tools), proxy: siteProxy(tools), wordpress: siteWordPress(tools), ...siteProtection(tools) }
   serverSchedule(tools)
   cloudflareNetworks(tools)
+  // A part that the role cannot read is not asked for. Its page says so.
+  const needs = { logs: 'logs.read', ci: 'sites.configure', sftp: 'sites.configure', domains: 'sites.publish', routing: 'sites.publish', traffic: 'sites.publish', trafficRules: 'sites.publish',
+    wordpress: 'wordpress.manage', cache: 'sites.operate', commands: 'sites.operate', cron: 'sites.operate', source: 'sites.operate', folders: 'sites.operate', docker: 'sites.operate' }
+  const load = (name, site) => {
+    const model = states[site.id][name]
+    if (may(needs[name] || '')) return parts[name].load(site, model)
+    model.loading = false
+    // Both are one read.
+    if (name === 'traffic' && states[site.id].trafficRules) states[site.id].trafficRules.loading = false
+  }
 
   watch(() => s.login, (login) => {
     if (!login) return
@@ -171,17 +182,17 @@ export function siteOps({ s, c, curr }) {
       for (const model of Object.values(states[site?.id] || {})) if (model.done && !model.busy) model.done = ''
     if (s.login || !site?.detailLoaded || s.sid !== site.id) return
     for (const [name, part] of Object.entries(parts))
-      if (states[site.id]?.[name] && part.on?.(s.area, s.page)) void part.load(site, states[site.id][name])
+      if (states[site.id]?.[name] && part.on?.(s.area, s.page)) void load(name, site)
   }, { immediate: true })
   // The configuration under the domains names them.
   watch(() => states[curr.value?.id]?.domains?.done, (done) => {
     const site = curr.value, routing = states[site?.id]?.routing
-    if (done && routing && !s.login && parts.routing.on(s.area, s.page)) void parts.routing.load(site, routing)
+    if (done && routing && !s.login && parts.routing.on(s.area, s.page)) void load('routing', site)
   })
   // A new version can have other files or another PHP version.
   watch([() => curr.value?.id, () => curr.value?.rev], ([id], [before]) => {
     const site = curr.value, source = states[id]?.source
-    if (!s.login && id === before && source && site.detailLoaded && parts.source.on(s.area)) void parts.source.load(site, source)
+    if (!s.login && id === before && source && site.detailLoaded && parts.source.on(s.area)) void load('source', site)
   })
   // The commands of the newest deployment, for Overview and Deployments.
   watch([() => s.login, () => s.area, () => s.page, () => s.sid, () => s.update?.recent], async () => {

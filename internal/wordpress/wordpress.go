@@ -7,6 +7,7 @@
 package wordpress
 
 import (
+	"bytes"
 	_ "embed"
 	"encoding/json"
 )
@@ -40,6 +41,12 @@ var Program = func() (p struct {
 //
 //go:embed config.php
 var Config []byte
+
+// Moves reports whether a private site with this wp-config.php also opens below the
+// public address of the dashboard. The files of v0.7.1 know only one address.
+func Moves(config []byte) bool {
+	return bytes.Contains(config, []byte("\n// A private site opens below the panel domain too"))
+}
 
 // Guard is the one plugin that Keelstead adds, in the locked part.
 //

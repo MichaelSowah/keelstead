@@ -239,7 +239,7 @@ func TestDeploymentRollbackWithdrawnBeforeYield(t *testing.T) {
 		if !CanYieldToRollback(ctx) {
 			t.Fatal("authorized rollback not recognized")
 		}
-		must(t, l.admin.Control(ctx, "operator.revoke"))
+		must(t, l.admin.Revoke(ctx, ""))
 		if CanYieldToRollback(ctx) || start() {
 			t.Fatal("withdrawn rollback")
 		}
@@ -478,7 +478,7 @@ func TestSettingDraftWithdrawn(t *testing.T) {
 		if reset {
 			must(t, l.admin.password(t.Context(), true, []byte(testPassword), testHash))
 		} else {
-			must(t, l.admin.Control(t.Context(), "operator.revoke"))
+			must(t, l.admin.Revoke(t.Context(), ""))
 		}
 		deadline := time.Now().Add(4 * time.Second)
 		for {

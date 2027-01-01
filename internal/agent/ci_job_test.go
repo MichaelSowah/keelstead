@@ -120,7 +120,7 @@ func updateImageOf(name string) string {
 
 func (q *Queue) id(t *testing.T) (id string) {
 	t.Helper()
-	must(t, q.store.db.QueryRow("SELECT id FROM operator").Scan(&id))
+	must(t, q.store.db.QueryRow("SELECT id FROM accounts").Scan(&id))
 	return id
 }
 
@@ -191,7 +191,7 @@ func TestCIJobBesideTheDashboard(t *testing.T) {
 	next.Key = uuid.NewString()
 	id = l.check(next, "accepted").Submission.JobID
 	// It waits for the ones before it, and they do not wait for it.
-	j, err := l.queue.managementJob(t.Context(), l.queue.host.(managementReader), id)
+	j, err := l.queue.managementJob(t.Context(), l.queue.host.(managementReader), everything, id)
 	must(t, err)
 	if j.State != "queued" {
 		t.Fatal(j)
@@ -209,12 +209,12 @@ func TestCIJobBesideTheDashboard(t *testing.T) {
 func TestCIJobRead(t *testing.T) {
 	l, h, r, in := ciJobLab(t)
 	id := l.pushed(in).ID
-	j, err := l.queue.managementJob(t.Context(), h, id)
+	j, err := l.queue.managementJob(t.Context(), h, everything, id)
 	must(t, err)
 	if j.Source != "ci" || j.Operation != "update" || j.CanCancel || !j.BlocksLaterChanges {
 		t.Fatalf("%+v", j)
 	}
-	events, err := l.queue.store.auditEvents(t.Context(), 100)
+	events, err := l.queue.store.auditEvents(t.Context(), everything, auditFilter{}, 100)
 	must(t, err)
 	at := slices.IndexFunc(events, func(e management.AuditEvent) bool { return e.Event == "update.accepted" })
 	if at < 0 || events[at].Actor != "ci" || events[at].Fingerprint == "" || events[at].Job != id || events[at].Target != r.Target {
@@ -226,14 +226,14 @@ func TestCIJobRead(t *testing.T) {
 		t.Fatal(out.String())
 	}
 	must(t, l.s.finish(id, Result{Failed, "commands_finished"}))
-	if j, err = l.queue.managementJob(t.Context(), h, id); err != nil || j.ResultCode != "commands_finished" {
+	if j, err = l.queue.managementJob(t.Context(), h, everything, id); err != nil || j.ResultCode != "commands_finished" {
 		t.Fatal(j, err)
 	}
 	// The page names every other reason of such a job too.
 	for _, code := range []string{"stopped_key", "commands_off", "backup_missing", "copy_not_ready", "migration_doubt"} {
 		id = l.pushed(in).ID
 		must(t, l.s.finish(id, Result{Failed, code}))
-		if j, err = l.queue.managementJob(t.Context(), h, id); err != nil || j.ResultCode != code {
+		if j, err = l.queue.managementJob(t.Context(), h, everything, id); err != nil || j.ResultCode != code {
 			t.Error(code, j.ResultCode, err)
 		}
 	}

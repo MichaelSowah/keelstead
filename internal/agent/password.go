@@ -6,6 +6,7 @@ package agent
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"net"
 	"os"
@@ -17,7 +18,10 @@ import (
 
 const passwordSocket = "/run/keelstead-password.sock"
 
-var errHash = errors.New("password helper unavailable or busy, check keelstead-password.socket")
+var (
+	errHash = errors.New("password helper unavailable or busy, check keelstead-password.socket")
+	errBusy = fmt.Errorf("%w. If strangers keep it busy, run keelstead api public --off first", errHash)
+)
 
 // systemd accepts only one connection at a time, even across a CLI reset
 // and a daemon login. Neither credentials nor verifiers enter argv or logs.
@@ -30,22 +34,22 @@ func isolatedHash(ctx context.Context, salt, password []byte) ([]byte, error) {
 	defer cancel()
 	c, err := (&net.Dialer{}).DialContext(ctx, "unix", passwordSocket)
 	if err != nil {
-		return nil, errHash
+		return nil, errBusy
 	}
 	defer c.Close()
 	until, _ := ctx.Deadline()
 	if c.SetDeadline(until) != nil {
-		return nil, errHash
+		return nil, errBusy
 	}
 	if _, err = c.Write(salt); err != nil {
-		return nil, errHash
+		return nil, errBusy
 	}
 	if _, err = c.Write(password); err != nil || c.(*net.UnixConn).CloseWrite() != nil {
-		return nil, errHash
+		return nil, errBusy
 	}
 	out, err := io.ReadAll(io.LimitReader(c, 33))
 	if err != nil || len(out) != 32 {
-		return nil, errHash
+		return nil, errBusy
 	}
 	return out, nil
 }

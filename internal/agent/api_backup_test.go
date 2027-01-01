@@ -129,8 +129,8 @@ func TestBrowserBackupParallelRetry(t *testing.T) {
 	}
 	db := l.s.db
 	assertCount(t, db, 1, "api_backups")
-	assertCount(t, db, 1, "audit WHERE actor=(SELECT id FROM operator) AND event='backup.accepted' AND job=?", id)
-	assertCount(t, db, 3, "audit WHERE actor=(SELECT id FROM operator) AND event='backup.transition' AND job=?", id)
+	assertCount(t, db, 1, "audit WHERE actor=(SELECT id FROM accounts) AND event='backup.accepted' AND job=?", id)
+	assertCount(t, db, 3, "audit WHERE actor=(SELECT id FROM accounts) AND event='backup.transition' AND job=?", id)
 	assertCount(t, db, 0, "audit WHERE job=? AND actor='local-root'", id)
 	_, err := db.Exec("DELETE FROM requests WHERE id=?", id)
 	must(t, err)
@@ -274,6 +274,8 @@ func TestBrowserBackupRevocation(t *testing.T) {
 						l.check(out, "logout_ok")
 					case "expiry":
 						l.at = l.at.Add(idleLife)
+					case "operator.revoke":
+						must(t, l.admin.Revoke(t.Context(), ""))
 					default:
 						must(t, l.admin.Control(t.Context(), op))
 					}
@@ -391,17 +393,16 @@ func TestBrowserBackupSchemaUpgrade(t *testing.T) {
 	defer db.Close()
 	_, err = db.Exec(schema + accountSchema + "PRAGMA user_version=3;UPDATE control SET paused=1;")
 	must(t, err)
-	admin := &Admin{db}
-	must(t, admin.password(t.Context(), false, []byte(testPassword), testHash))
-	must(t, admin.Control(t.Context(), "api.enable"))
+	_, err = db.Exec("INSERT INTO operator(singleton,id,salt,verifier,enabled) VALUES(1,'first',zeroblob(16),zeroblob(32),1); INSERT INTO sessions VALUES(zeroblob(32),1,2)")
+	must(t, err)
 	must(t, DisableAccess(t.Context(), path))
-	if admin.Enabled(t.Context()) {
-		t.Fatal("schema 3 disable failed")
-	}
+	assertCount(t, db, 1, "operator WHERE enabled=0 AND generation=2")
+	assertCount(t, db, 0, "sessions")
 	must(t, prepareQueue(db))
-	assertCount(t, db, 1, "pragma_user_version WHERE user_version=6")
+	assertCount(t, db, 1, "pragma_user_version WHERE user_version=8")
 	assertCount(t, db, 1, "control WHERE paused=1")
-	assertCount(t, db, 1, "operator WHERE enabled=0")
+	assertCount(t, db, 1, "accounts WHERE id='first' AND enabled=1")
+	assertCount(t, db, 0, "active_accounts")
 	assertCount(t, db, 0, "api_backups")
 }
 
@@ -462,7 +463,7 @@ func TestBrowserBackupGenerationGate(t *testing.T) {
 	other, err := OpenAdmin(path)
 	must(t, err)
 	defer other.Close()
-	must(t, other.Control(t.Context(), "operator.revoke"))
+	must(t, other.Revoke(t.Context(), ""))
 	ok, err := l.s.startJob(j)
 	must(t, err)
 	if ok {

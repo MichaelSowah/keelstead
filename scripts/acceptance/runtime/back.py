@@ -1,12 +1,13 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 # Runs as root inside the disposable guest of ../folder/sites.sh, which run.sh
 # starts. A server of v0.4.3 on inventory 31 and queue 7 gets the current
-# programs, uses them, and goes back to v0.4.3 as docs/UPGRADE-v0.4.4.md says.
-# The packaged v0.4.3 must read and use everything. After the one-way upgrade
-# to 32 it must refuse, and change nothing.
+# programs and goes back to v0.4.3 with its queue, as docs/UPGRADE-v0.8.1.md
+# says. The packaged v0.4.3 must read and use everything. Then the current
+# programs work there for a day. After that v0.4.3 must refuse, and change
+# nothing.
 from common import *
 import return_
-from return_ import NEW, OLD, STATE, Copy, arrange, facts, files_now, installed, opened, same, unsettled
+from return_ import NEW, OLD, STATE, Copy, Kept, arrange, facts, files_now, installed, opened, same, started, unsettled
 from upgrade import programs, schemas
 
 # The layouts of v0.4.3. A return needs both unchanged.
@@ -37,16 +38,21 @@ def signed_in(web):
 
 
 def swap(web, kept):
-    """Install the other programs, then compare every record."""
+    """Install the other programs, for a return with the queue from before the
+    current ones, then compare every record."""
     before = everything(web)
     ks('agent', 'pause')
     assert not opened(), opened()
     ks('api', 'disable')
     run('systemctl', 'stop', *return_.UNITS)
-    why = unsettled()
+    why = unsettled(kept)
     assert not why, why
     with Copy() as c:
         rows = c.rows()
+    if kept == NEW:
+        web.queue = Kept(rows)
+    else:
+        rows = web.queue.put_back(rows)
     programs(kept)
     run('systemctl', 'start', *return_.UNITS)
     web.ready()
@@ -54,8 +60,8 @@ def swap(web, kept):
     assert not opened(), opened()
     with Copy() as c:
         now = c.rows()
-    assert now == rows, ('rows changed by the start', [k for k in rows if rows[k] != now.get(k)])
-    assert schemas() == [31, 7], schemas()
+    started(rows, now, kept)
+    assert schemas() == [31, 8 if kept == NEW else 7], schemas()
     if kept == NEW:
         # As docs/UPGRADE-v0.4.5.md says: one new warning, until this command.
         first = not os.path.exists('/etc/keelstead-composer.nft')
@@ -110,7 +116,11 @@ def main():
     ok('a server of v0.4.3 on inventory 31 and queue 7: a private image, a port and limits of its own, two-factor login')
 
     swap(web, NEW)
-    ok('the current programs read the same, and neither the inventory nor the queue moves')
+    ok('the current programs read the same, and only the accounts in the queue move')
+    swap(web, OLD)
+    used(web, env, 'v3', serving)
+    ok('returned to v0.4.3 with its queue: every site, job, worker, credential and limit reads the same, and an ordinary day works')
+    swap(web, NEW)
     status, page = web.call('GET', 'environments/%s/routing' % env)
     assert status == 200 and page['refusal'] == 'needs_32', (status, page)
     for path, body in [('commands-save', {'commandSet': {'migration': None, 'commands': [{'text': 'php artisan view:clear', 'limit': 5}]}}),
@@ -119,15 +129,12 @@ def main():
                        ('worker-save', {'group': 'mail', 'replicas': 1, 'definitionId': 'own', 'command': 'php artisan mail', 'drainSeconds': 5})]:
         status, reply = web.call('POST', 'environments/%s/%s/preview' % (env, path), body)
         assert (status, reply['code']) == (409, 'needs_32'), (path, status, reply)
-    used(web, env, 'v3', serving)
+    used(web, env, 'v2', serving)
     web.act('worker-save', env, {'group': 'mail', 'replicas': 1, 'definitionId': 'laravel-queue-v1', 'queues': 'mail', 'drainSeconds': 5})
-    launch(web, staged(web, env, 'stage.test', 'v3'), 'stage.test', digest=tags['v4'])
+    launch(web, staged(web, env, 'stage.test', 'v2'), 'stage.test', digest=tags['v4'])
     alone, whole = field(ks('site', 'backup', SHOP), 'Backup'), field(ks('backup', 'create'), 'Backup')
-    assert schemas() == [31, 7], schemas()
-    ok('there they do an ordinary day, a staging copy and two backups, and everything new names the upgrade')
-
-    swap(web, OLD)
-    ok('returned to v0.4.3: every site, job, worker, credential and limit reads the same')
+    assert schemas() == [31, 8], schemas()
+    ok('the current programs do an ordinary day, a staging copy and two backups, and everything new names the upgrade')
     web.act('stage-promote', env, more={'schemaUnchanged': True})
     one_story(web, SHOP, serving)
     assert port(SHOP) == (9000, 4)
@@ -135,20 +142,16 @@ def main():
     for bid in (alone, whole):
         ks('backup', 'verify', bid)
     restored(Site(SHOP), 'copy.test', [], bid=alone)
-    assert port('copy.test') == (9000, 3)
+    assert port('copy.test') == (9000, 2)
     calm(visitors)
     web.act('stop', env)
     web.act('start', env)
     one_story(web, SHOP, serving)
-    ok('v0.4.3 promotes the version that the current programs tested, goes on with the site, and restores a backup of the current programs')
-
-    swap(web, NEW)
-    used(web, env, 'v2', serving)
-    ok('the current programs again')
+    ok('they promote the tested version, go on with the site, and restore a backup of it')
     ks('agent', 'pause')
     saved_data(32)
     ks('agent', 'resume')
-    assert schemas() == [32, 7], schemas()
+    assert schemas() == [32, 8], schemas()
     one_story(web, SHOP, serving)
 
     # A person installs v0.4.3 again, against the guide.
@@ -156,22 +159,25 @@ def main():
     ks('api', 'disable')
     programs(OLD)
     before = files_now()
-    # Its agent knows queue 7, so it starts. Everything about a site refuses.
-    run('systemctl', 'start', *return_.UNITS)
-    web.ready()
-    backup = json.dumps({'ID': str(uuid.uuid4()), 'Operation': 'backup'})
-    for args in [('doctor',), ('site', 'list'), ('site', 'reconcile'), ('api', 'enable'), ('job', 'submit')]:
-        r = run('keelstead', *args, ok=False, input=backup if args[0] == 'job' else '')
+    # Its agent knows queues up to 7, so it does not start.
+    run('systemctl', 'start', *return_.UNITS, ok=False)
+    time.sleep(3)
+    assert run('keelstead', 'agent', 'status', ok=False).returncode
+    said = run('journalctl', '-u', 'keelstead-agent', '-n', '20', '--no-pager', '-o', 'cat').stdout
+    assert 'unsupported' in said, said
+    for args in [('doctor',), ('site', 'list'), ('site', 'reconcile'), ('api', 'enable')]:
+        r = run('keelstead', *args, ok=False)
         assert r.returncode and 'unsupported inventory schema 32' in r.stdout, (args, r.stdout)
     assert files_now() == before, 'v0.4.3 changed something'
     programs(NEW)
+    run('systemctl', 'reset-failed', ok=False)
     run('systemctl', 'start', *return_.UNITS)
     web.ready()
-    assert files_now().keys() == before.keys() and schemas() == [32, 7]
+    assert files_now().keys() == before.keys() and schemas() == [32, 8]
     ks('agent', 'resume')
     signed_in(web)
     one_story(web, SHOP, serving)
-    ok('on inventory 32 the agent of v0.4.3 starts, but doctor and every change refuse and nothing is written, while the site stays online')
+    ok('on inventory 32 and queue 8 the agent of v0.4.3 does not start, doctor and every change refuse and nothing is written, while the site stays online')
     calm(neighbors)
     ks('site', 'reconcile')
     assert 'WARN' not in ks('doctor')

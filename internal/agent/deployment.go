@@ -156,7 +156,7 @@ func (a *authenticator) handleDeployment(ctx context.Context, r management.Reque
 	}
 	p.Requires = management.Requires(p)
 	if management.CodeWhileOn(op) {
-		f, e := a.s.factor(ctx, a.s.db)
+		f, e := a.s.factor(ctx, a.s.db, actor)
 		if e != nil {
 			return empty, e
 		}
@@ -165,7 +165,7 @@ func (a *authenticator) handleDeployment(ctx context.Context, r management.Reque
 		}
 	}
 	current, _, e := a.authenticated(ctx, d, false)
-	if errors.Is(e, sql.ErrNoRows) || current != actor || a.authority() != r.Host {
+	if errors.Is(e, sql.ErrNoRows) || current != actor || !a.serves(r.Host) {
 		return a.deny(ctx, "session"), nil
 	}
 	if e != nil {
@@ -211,6 +211,9 @@ func (a *authenticator) handleDeployment(ctx context.Context, r management.Reque
 	if preview {
 		res := a.deny(ctx, refusal)
 		res.Field, res.Problem = field, management.ProblemOf(err)
+		if refusal == management.SiteLimit {
+			errors.As(err, &res.Refusal) // It names the limit.
+		}
 		return res, nil
 	}
 	if management.ScheduleAction(op) {

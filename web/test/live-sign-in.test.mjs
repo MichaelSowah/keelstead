@@ -7,13 +7,13 @@ import { createSignIn } from '../src/live/signIn.js'
 beforeEach(() => mock.timers.enable({ apis: ['setTimeout', 'Date'] }))
 afterEach(() => mock.timers.reset())
 
-function setup(twoFactor = true) {
+function setup(twoFactor = true, emailLogin = false) {
   const sent = [], s = reactive({ login: true, codeStep: false })
   const c = {
     session: ref(false), canLogin: ref(true), busy: ref(false), twoFactor: ref(twoFactor),
-    refused: ref(''), notice: ref(''), password: ref(''), code: ref(''),
+    refused: ref(''), notice: ref(''), password: ref(''), code: ref(''), email: ref(''), emailLogin: ref(emailLogin),
     login() {
-      sent.push([c.password.value, c.code.value])
+      sent.push([...(emailLogin ? [c.email.value] : []), c.password.value, c.code.value])
       c.password.value = c.code.value = c.refused.value = c.notice.value = ''
       c.canLogin.value = false
       c.busy.value = true
@@ -132,4 +132,24 @@ test('the code screen never sends the password without a code', () => {
   t.submit({ password: 'pw' })
   t.submit({ code: '' })
   assert.deepEqual([t.s.codeStep, t.sent], [true, []])
+})
+
+test('with an email the password goes first, and a refusal asks for the code', async () => {
+  const t = setup(true, true)
+  t.submit({ email: 'ama@example.com', password: 'pw' })
+  assert.deepEqual([t.s.codeStep, t.sent], [false, [['ama@example.com', 'pw', '']]])
+  await t.refuse('login')
+  // Whether the password was right stays open.
+  assert.deepEqual([t.s.codeStep, t.c.notice.value], [true, ''])
+  t.submit({ code: '123456' })
+  assert.deepEqual(t.sent[1], ['ama@example.com', 'pw', '123456'])
+  await t.refuse('login')
+  assert.deepEqual([t.s.codeStep, t.c.refused.value], [true, 'login'])
+})
+
+test('with an email and nobody with two-factor login there is one screen', async () => {
+  const t = setup(false, true)
+  t.submit({ email: 'ama@example.com', password: 'pw' })
+  await t.refuse('login')
+  assert.deepEqual([t.s.codeStep, t.c.refused.value], [false, 'login'])
 })

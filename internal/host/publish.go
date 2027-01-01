@@ -187,27 +187,28 @@ func domainPoints(ctx context.Context, name string) (string, error) {
 	if setupMode(name) == "local" {
 		return "here", nil
 	}
+	found, err := publicAddresses(ctx, name)
+	if err != nil {
+		return "", err
+	}
+	own, err := ownAddresses()
+	if err != nil {
+		return "", err
+	}
+	return pointsTo(found, own), nil
+}
+
+// publicAddresses is empty for a name without an address.
+func publicAddresses(ctx context.Context, name string) ([]netip.Addr, error) {
 	ctx, cancel := context.WithTimeout(ctx, 3*time.Second)
 	defer cancel()
 	// The final dot keeps the search domains of this server out of it.
 	found, err := net.DefaultResolver.LookupNetIP(ctx, "ip", strings.TrimSuffix(name, ".")+".")
 	var missing *net.DNSError
 	if err != nil && !(errors.As(err, &missing) && missing.IsNotFound) {
-		return "", err
+		return nil, err
 	}
-	list, err := net.InterfaceAddrs()
-	if err != nil {
-		return "", err
-	}
-	var own []netip.Addr
-	for _, a := range list {
-		if n, ok := a.(*net.IPNet); ok {
-			if ip, ok := netip.AddrFromSlice(n.IP); ok {
-				own = append(own, ip)
-			}
-		}
-	}
-	return pointsTo(found, own), nil
+	return found, nil
 }
 
 // pointsTo answers "here" only when every address is one of this server's. A

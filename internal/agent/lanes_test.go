@@ -57,7 +57,7 @@ func TestQueueSixLanes(t *testing.T) {
 	for _, op := range strings.Split(strings.ReplaceAll(longOps, "'", ""), ",") {
 		t.Run(op, func(t *testing.T) {
 			l := newScopes(t)
-			must(t, checkedLayout(ctx, inspect.Queries(l.s.db), currentHash))
+			must(t, checkedLayout(ctx, inspect.Queries(l.s.db), teamHash))
 			b := l.first
 			if serverAction(op) {
 				b = l.server

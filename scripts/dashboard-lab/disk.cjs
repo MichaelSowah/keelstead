@@ -298,7 +298,7 @@ module.exports = async function disk({p,base,site,report,check,sizes,dialog,sign
   assert.match(secret,/BEGIN OPENSSH PRIVATE KEY/)
   assert(await button('Add account',dialog()).isDisabled())
   await dialog().getByRole('checkbox',{name:'I saved the private key'}).click()
-  await dialog().getByLabel('Operator password').fill(words)
+  await dialog().getByLabel('Your password').fill(words)
   const bodies = []
   const record = r => { if (r.method()==='POST') bodies.push(r.postData() || '') }
   p.on('request',record)
@@ -306,7 +306,7 @@ module.exports = async function disk({p,base,site,report,check,sizes,dialog,sign
   await dialog().getByText('This username already exists on the server.').waitFor()
   await sizes('sftp-name-taken',async()=>{})
   await name.fill('media')
-  await dialog().getByLabel('Operator password').fill(words)
+  await dialog().getByLabel('Your password').fill(words)
   await button('Add account',dialog()).click()
   await dialog().getByText('media added.').waitFor({timeout:15000})
   p.off('request',record)
@@ -318,8 +318,8 @@ module.exports = async function disk({p,base,site,report,check,sizes,dialog,sign
   await sizes('sftp-account',async()=>{})
   const change = async (action,label,password) => {
     await button(action,panel).click()
-    if (password) await dialog().getByLabel('Operator password').fill(words)
-    else assert.equal(await dialog().getByLabel('Operator password').count(),0)
+    if (password) await dialog().getByLabel('Your password').fill(words)
+    else assert.equal(await dialog().getByLabel('Your password').count(),0)
     await button(label || action,dialog()).click()
   }
   await change('Turn off')
@@ -330,7 +330,7 @@ module.exports = async function disk({p,base,site,report,check,sizes,dialog,sign
   await done()
   await button('Edit',panel).click()
   await dialog().getByLabel('Public key label').fill('Home laptop')
-  assert.equal(await dialog().getByLabel('Operator password').count(),0)
+  assert.equal(await dialog().getByLabel('Your password').count(),0)
   await button('Save changes',dialog()).click()
   await dialog().getByText('media changed.').waitFor()
   await done()

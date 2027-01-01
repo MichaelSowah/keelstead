@@ -56,7 +56,7 @@ func TestVariableWaitsForDeployment(t *testing.T) {
 	reader := &saveHost{readHost: &readHost{binding: queued.Binding}}
 	read := func() *management.JobStatus {
 		t.Helper()
-		j, e := l.queue.managementJob(t.Context(), reader, id)
+		j, e := l.queue.managementJob(t.Context(), reader, person(t, l.s), id)
 		must(t, e)
 		return j
 	}
@@ -134,7 +134,7 @@ func TestVariableDuringUpdate(t *testing.T) {
 	run(t, l.queue)
 	state(t, l.queue, id, "queued")
 	// Withdrawn access ends it while it waits.
-	must(t, l.admin.Control(t.Context(), "operator.revoke"))
+	must(t, l.admin.Revoke(t.Context(), ""))
 	state(t, l.queue, id, Cancelled)
 
 	// Any other pending change of the site still refuses it.
@@ -180,7 +180,7 @@ func TestVariableJobRead(t *testing.T) {
 		must(t, e)
 		_, e = l.s.db.Exec("UPDATE api_actions SET state=?,outcome=? WHERE job=?", tc.out.State, tc.out.Info, id)
 		must(t, e)
-		j, e := l.queue.managementJob(t.Context(), h, id)
+		j, e := l.queue.managementJob(t.Context(), h, person(t, l.s), id)
 		must(t, e)
 		if j.ResultCode != tc.code || j.CommittedRevision != tc.revision || len(j.Stages) != 1 || h.restart || (len(j.PendingFollowUps) > 0) != (tc.out.State == Switched) {
 			t.Fatal(tc, j)

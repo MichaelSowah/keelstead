@@ -8,6 +8,7 @@ import (
 	"database/sql"
 	"encoding/base64"
 	"errors"
+	"strings"
 	"time"
 
 	"github.com/keelstead/keelstead/internal/backup"
@@ -17,18 +18,19 @@ import (
 // historyBudget includes the exact matching count and the inventory check.
 const historyBudget = 2 * time.Second
 
-// The main administrator sees every queue job. Roles added later must
-// filter these reads by site authority before shipping.
 type siteBatchReader interface {
 	ManagementActive(context.Context, []management.Target) ([]bool, error)
 }
+
+// jobSite is the site or the copy of a job.
+const jobSite = `coalesce(CASE WHEN r.operation='register' AND r.state='succeeded' THEN r.result ELSE json_extract(r.binding,'$.Environment') END,'')`
 
 // Only small columns: never payloads, commands, step or result text.
 const historySelect = `SELECT r.rowid,r.id,r.operation,r.actor,r.domain,r.revision,r.state,
  r.submitted,r.started,r.finished,r.result=?,
  EXISTS(SELECT 1 FROM acknowledgements k WHERE k.id=r.id),
  coalesce(json_extract(r.binding,'$.Server'),''),coalesce(json_extract(r.binding,'$.Inventory'),''),
- coalesce(CASE WHEN r.operation='register' AND r.state='succeeded' THEN r.result ELSE json_extract(r.binding,'$.Environment') END,'') AS environment FROM requests r`
+ ` + jobSite + ` AS environment FROM requests r`
 
 type historyRow struct {
 	rowid                               int64
@@ -59,9 +61,9 @@ func stamp(v string) string {
 
 // summary projects a queue row onto fixed codes. The environment and domain
 // are disclosed only after the inventory confirms the site is still active.
-func (h historyRow) summary(active bool) management.JobSummary {
+func (h historyRow) summary(active bool, who people) management.JobSummary {
 	s := management.JobSummary{ID: h.id, Operation: "other", Scope: "site", Revision: h.revision,
-		Source: "dashboard", Acknowledged: h.acked, SubmittedAt: stamp(h.submitted),
+		Source: "dashboard", Person: who.ref(h.actor), Acknowledged: h.acked, SubmittedAt: stamp(h.submitted),
 		StartedAt: stamp(h.started), FinishedAt: stamp(h.finished)}
 	switch h.operation {
 	case "register", "backup", "deploy", "rollback", "promote", "migrate", "discard", FollowAddress:
@@ -122,18 +124,23 @@ func historyPredicate(view string) string {
 
 // Finish the read transaction before consulting the inventory. The queue
 // uses a single connection, and site inspection may need to wait.
-func (q *Queue) historyRows(ctx context.Context, view string, size int, before int64, page *management.JobPage) ([]historyRow, string, error) {
+func (q *Queue) historyRows(ctx context.Context, v visitor, view string, size int, before int64, page *management.JobPage) ([]historyRow, string, error) {
 	tx, err := q.store.db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
 	if err != nil {
 		return nil, "", err
 	}
 	defer tx.Rollback()
 	predicate := historyPredicate(view)
+	var whose []any
+	if !v.administrator() {
+		predicate = "(" + predicate + ") AND " + ownJobs(jobSite, "?1", "?2", "?3")
+		whose = []any{v.ownList(), v.id, v.knownList()}
+	}
 	count := "SELECT count(*) FROM requests r"
-	if view != "all" {
+	if predicate != "1" {
 		count += " WHERE " + predicate
 	}
-	if err = tx.QueryRowContext(ctx, count).Scan(&page.Total); err != nil {
+	if err = tx.QueryRowContext(ctx, count, whose...).Scan(&page.Total); err != nil {
 		return nil, "", err
 	}
 	query := historySelect
@@ -142,8 +149,13 @@ func (q *Queue) historyRows(ctx context.Context, view string, size int, before i
 	if view == "finished" {
 		query += " NOT INDEXED"
 	}
-	rows, err := tx.QueryContext(ctx, query+` WHERE r.rowid<? AND (`+predicate+`) ORDER BY r.rowid DESC LIMIT ?`,
-		BackupStorageFailure, before, size+1)
+	// The numbers 1 to 3 belong to the predicate, also where it does not use them.
+	if whose == nil {
+		whose = []any{nil, nil, nil}
+	}
+	query = strings.Replace(query, "r.result=?", "r.result=?4", 1)
+	rows, err := tx.QueryContext(ctx, query+` WHERE r.rowid<?5 AND (`+predicate+`) ORDER BY r.rowid DESC LIMIT ?6`,
+		append(whose, BackupStorageFailure, before, size+1)...)
 	if err != nil {
 		return nil, "", err
 	}
@@ -162,13 +174,13 @@ func (q *Queue) historyRows(ctx context.Context, view string, size int, before i
 	return picked, "", rows.Err()
 }
 
-func (q *Queue) jobHistory(ctx context.Context, reader managementReader, view string, size int, before int64, sign func(string) string) (*management.JobPage, error) {
+func (q *Queue) jobHistory(ctx context.Context, reader managementReader, v visitor, view string, size int, before int64, sign func(string) string) (*management.JobPage, error) {
 	page := &management.JobPage{}
-	picked, last, err := q.historyRows(ctx, view, size, before, page)
+	picked, last, err := q.historyRows(ctx, v, view, size, before, page)
 	if err != nil {
 		return nil, err
 	}
-	if page.Items, err = projectJobs(ctx, reader, picked); err != nil {
+	if page.Items, err = q.projectJobs(ctx, reader, picked); err != nil {
 		return nil, err
 	}
 	if backup.ValidID(last) {
@@ -196,11 +208,11 @@ func (q *Queue) siteActivity(ctx context.Context, reader managementReader, envir
 		return nil, err
 	}
 	page := &management.JobPage{Total: len(picked)}
-	page.Items, err = projectJobs(ctx, reader, picked)
+	page.Items, err = q.projectJobs(ctx, reader, picked)
 	return page, err
 }
 
-func projectJobs(ctx context.Context, reader managementReader, picked []historyRow) ([]management.JobSummary, error) {
+func (q *Queue) projectJobs(ctx context.Context, reader managementReader, picked []historyRow) ([]management.JobSummary, error) {
 	batch, ok := reader.(siteBatchReader)
 	if !ok {
 		return nil, errors.New("inventory unavailable")
@@ -225,9 +237,13 @@ func projectJobs(ctx context.Context, reader managementReader, picked []historyR
 			active[index[i]] = ok
 		}
 	}
+	who, err := q.store.people(ctx)
+	if err != nil {
+		return nil, err
+	}
 	items := make([]management.JobSummary, 0, len(picked))
 	for i, h := range picked {
-		items = append(items, h.summary(active[i]))
+		items = append(items, h.summary(active[i], who))
 	}
 	return items, nil
 }

@@ -1365,6 +1365,16 @@ func (m SiteManager) ServeAgent(ctx context.Context) error {
 			management.Watch(optional, agent.Version, func() bool { return authority() != "" }, q.Management(authority))
 		}()
 		defer func() { cancel(); <-stopped }()
+		// A change of the dashboard's public address that was cut off.
+		closing, stopClosing := context.WithCancel(ctx)
+		closed := make(chan struct{})
+		go func() {
+			defer close(closed)
+			tick := time.NewTicker(time.Minute)
+			defer tick.Stop()
+			m.keepPanel(closing, tick.C)
+		}()
+		defer func() { stopClosing(); <-closed }()
 		// One metric sample a minute for the server charts.
 		recording, stopRecording := context.WithCancel(ctx)
 		recorded := make(chan struct{})
@@ -1425,6 +1435,11 @@ func (m SiteManager) ServeAgent(ctx context.Context) error {
 			m.watchProxies(following, tick.C, q)
 		}()
 		defer func() { stopFollowing(); <-followed }()
+		// Alerts by email and Slack.
+		alerting, stopAlerting := context.WithCancel(ctx)
+		alerted := make(chan struct{})
+		go func() { defer close(alerted); m.newAlertWatch(q).run(alerting) }()
+		defer func() { stopAlerting(); <-alerted }()
 		// Cron jobs of the sites.
 		starting, stopStarting := context.WithCancel(ctx)
 		started := make(chan struct{})

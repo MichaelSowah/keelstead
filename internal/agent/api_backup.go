@@ -75,7 +75,7 @@ func (a *authenticator) retryBackup(ctx context.Context, h backupHost, r managem
 		return management.Response{}, err
 	}
 	current, _, err := a.authenticated(ctx, digest(r.Session), false)
-	if errors.Is(err, sql.ErrNoRows) || err == nil && (current != actor || a.authority() != r.Host) {
+	if errors.Is(err, sql.ErrNoRows) || err == nil && (current != actor || !a.serves(r.Host)) {
 		return a.deny(ctx, "session"), nil
 	}
 	if err != nil {
@@ -141,10 +141,8 @@ func (a *authenticator) acceptBackup(ctx context.Context, r management.Request, 
 	}
 	defer tx.Rollback()
 	now := a.now().Unix()
-	var generation int64
-	err = tx.QueryRowContext(ctx, `SELECT generation FROM operator CROSS JOIN sessions
- WHERE id=? AND enabled=1 AND digest=? AND issued>? AND seen>?`, actor, d[:], now-int64(maxLife.Seconds()), now-int64(idleLife.Seconds())).Scan(&generation)
-	if errors.Is(err, sql.ErrNoRows) || a.authority() != r.Host {
+	generation, err := stillAllowed(ctx, tx, d, actor, now)
+	if errors.Is(err, sql.ErrNoRows) || !a.serves(r.Host) {
 		return a.deny(ctx, "session"), nil
 	}
 	if err != nil {
@@ -210,9 +208,9 @@ func (a *authenticator) acceptBackup(ctx context.Context, r management.Request, 
 func (s *store) startJob(j Job) (bool, error) {
 	result, err := s.db.Exec(`UPDATE requests SET state='running',step=?,started=?
  WHERE id=? AND state='waiting' AND (actor='local-root' OR EXISTS(
- SELECT 1 FROM api_backups a JOIN operator o ON o.id=a.actor AND o.enabled=1 AND o.generation=a.generation
+ SELECT 1 FROM api_backups a JOIN active_accounts o ON o.id=a.actor AND o.generation=a.generation
  WHERE requests.operation='backup' AND a.job=requests.id AND a.actor=requests.actor AND a.fingerprint=requests.fingerprint) OR EXISTS(
- SELECT 1 FROM api_actions a JOIN operator o ON o.id=a.actor AND o.enabled=1 AND o.generation=a.generation
+ SELECT 1 FROM api_actions a JOIN active_accounts o ON o.id=a.actor AND o.generation=a.generation
  WHERE a.job=requests.id AND a.actor=requests.actor AND a.operation=requests.operation AND a.fingerprint=requests.fingerprint AND a.state='waiting'))`, j.Operation, j.Started, j.ID)
 	if err != nil {
 		return false, err
@@ -258,8 +256,8 @@ func (s *store) waitingRollback(ctx context.Context, j Job) bool {
 	var allowed bool
 	err := s.db.QueryRowContext(ctx, `SELECT EXISTS(
         SELECT 1 FROM requests r JOIN api_actions a ON r.id=a.job
-        JOIN operator o ON o.id=a.actor AND o.generation=a.generation
-        WHERE r.id=? AND r.actor=? AND a.actor=r.actor AND o.enabled=1
+        JOIN active_accounts o ON o.id=a.actor AND o.generation=a.generation
+        WHERE r.id=? AND r.actor=? AND a.actor=r.actor
           AND a.fingerprint=r.fingerprint AND r.state='waiting' AND a.state='waiting'
           AND a.operation='rollback' AND r.operation=a.operation)`, j.ID, j.Actor).Scan(&allowed)
 	return err == nil && allowed

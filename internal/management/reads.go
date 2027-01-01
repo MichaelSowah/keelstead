@@ -71,6 +71,8 @@ type Environment struct {
 	Recovery     *Recovery `json:"recovery"`
 	// The version online came from CI, which did not run the saved commands.
 	CISkipped bool `json:"ci_skipped_commands,omitempty"`
+	// Disk is nil without a limit.
+	Disk *DiskLimit `json:"disk,omitempty"`
 }
 
 // Recovery is what a restore left for an operator to do. It is nil for a
@@ -123,6 +125,10 @@ type Release struct {
 	// are still here. Without them, only a new deployment brings it back.
 	Code *Code `json:"code,omitempty"`
 	Kept *bool `json:"kept,omitempty"`
+	// Person is who published it. Request is the job of the queue that did, which the
+	// agent needs to find the person.
+	Person  *PersonRef `json:"person,omitempty"`
+	Request string     `json:"-"`
 }
 
 // ReleaseList holds the newest published revisions, newest first.
@@ -265,18 +271,20 @@ const (
 // BackupSchedule is the timer of a site or the server, with all of its
 // settings. Daily is HH:MM in UTC, and empty if it runs hourly or weekly.
 type BackupSchedule struct {
-	LastFailed   bool             `json:"lastFailed,omitempty"`
-	Installed    bool             `json:"installed"`
-	Enabled      bool             `json:"enabled"`
-	Inconsistent bool             `json:"inconsistent"`
-	Next         string           `json:"next,omitempty"`
-	Last         string           `json:"last,omitempty"`
-	Daily        string           `json:"daily"`
-	Offsite      bool             `json:"offsite"`
-	Active       bool             `json:"active"`
-	Settings     ScheduleSettings `json:"settings"`
-	Health       string           `json:"health"`
-	HealthText   string           `json:"healthText"`
+	LastFailed   bool   `json:"lastFailed,omitempty"`
+	Installed    bool   `json:"installed"`
+	Enabled      bool   `json:"enabled"`
+	Inconsistent bool   `json:"inconsistent"`
+	Next         string `json:"next,omitempty"`
+	Last         string `json:"last,omitempty"`
+	Daily        string `json:"daily"`
+	Offsite      bool   `json:"offsite"`
+	// To is the ID of the destination of an offsite schedule.
+	To         string           `json:"destinationId,omitempty"`
+	Active     bool             `json:"active"`
+	Settings   ScheduleSettings `json:"settings"`
+	Health     string           `json:"health"`
+	HealthText string           `json:"healthText"`
 }
 
 // BackupList holds a site's newest recovery points and its schedule, or
@@ -284,6 +292,8 @@ type BackupSchedule struct {
 type BackupList struct {
 	Items    []RecoveryPoint `json:"items"`
 	Schedule *BackupSchedule `json:"schedule"`
+	// Destinations are the places to choose from, only with ID and name.
+	Destinations []DestinationName `json:"destinations"`
 	ScheduleFacts
 }
 
@@ -427,6 +437,16 @@ type ServerSettings struct {
 	Recovery        string `json:"recovery"`
 	// Arch is what a program for this server is built for: amd64 or arm64.
 	Arch string `json:"arch,omitempty"`
+	// Display, Region and TimeZone are what somebody saved about this server, and
+	// empty before. The others are read from the server each time. Addresses are
+	// the public ones, or those that it has if none is public.
+	Display   string   `json:"display"`
+	Region    string   `json:"region"`
+	TimeZone  string   `json:"timeZone"`
+	Hostname  string   `json:"hostname"`
+	System    string   `json:"system"`
+	Addresses []string `json:"addresses"`
+	Hardware  string   `json:"hardware"`
 }
 
 // AuditList is the newest audit events, newest first: recorded events from
@@ -436,6 +456,8 @@ type ServerSettings struct {
 // request ID or "". Outcome is a lowercase code. Count is set for denials.
 type AuditList struct {
 	Items []AuditEvent `json:"items"`
+	// People are all who did something in the part of the log that can be read.
+	People []PersonRef `json:"people"`
 }
 type AuditEvent struct {
 	Time     string `json:"time"`
@@ -452,6 +474,9 @@ type AuditEvent struct {
 	Backup string `json:"backup,omitempty"`
 	// Account names the SFTP account that the event is about.
 	Account string `json:"account,omitempty"`
+	// Person is who did it, and About whose account it is about.
+	Person *PersonRef `json:"person,omitempty"`
+	About  *PersonRef `json:"about,omitempty"`
 }
 
 // BackupDeleted is the event of a backup that its schedule deleted.
@@ -471,7 +496,8 @@ var AuditEvents = map[string]bool{
 	"host-schedule.accepted": true, "host-schedule.transition": true,
 	"site-unschedule.accepted": true, "site-unschedule.transition": true,
 	"host-unschedule.accepted": true, "host-unschedule.transition": true,
-	BackupDeleted: true,
+	BackupDeleted:     true,
+	"destination.add": true, "destination.replace": true, "destination.remove": true, "destination.test": true, "disk.limit": true, "server.details": true,
 
 	"worker-scale.accepted": true, "worker-scale.transition": true,
 	"worker-disable.accepted": true, "worker-disable.transition": true,
@@ -516,7 +542,11 @@ var AuditEvents = map[string]bool{
 	"sftp-add.accepted": true, "sftp-add.transition": true,
 	"sftp-key.accepted": true, "sftp-key.transition": true,
 	"sftp-on.accepted": true, "sftp-on.transition": true,
+	"messages.email_saved": true, "messages.email_removed": true, "messages.slack_connected": true, "messages.slack_removed": true,
+	"alerts.save": true, "alerts.remove": true, "alerts.events": true, "site.check": true,
 	"sftp.edit": true, "sftp.off": true, "sftp.remove": true,
+	"firewall.on": true, "firewall.off": true, "firewall.add": true, "firewall.edit": true, "firewall.remove": true, "firewall.keep": true, "firewall.undo": true,
+	"service.agent": true, "service.api": true, "service.sftp": true,
 	"uploads-enable.accepted": true, "uploads-enable.transition": true,
 	"routing-apply.accepted": true, "routing-apply.transition": true,
 	"protection-save.accepted": true, "protection-save.transition": true,
@@ -565,8 +595,10 @@ var AuditEvents = map[string]bool{
 	"register.accepted": true, "register.transition": true, "rollback.accepted": true, "rollback.transition": true,
 	"session.login": true, "session.logout": true, "preview.open": true, "wordpress.login": true, "backup.accepted": true, "backup.transition": true,
 	"two_factor.on": true, "two_factor.off": true, "two_factor.remove": true,
+	"operator.setup_code": true, "account.first": true, "account.add": true, "account.edit": true, "account.role": true, "account.sites": true,
+	"account.enable": true, "account.disable": true, "account.password": true, "account.remove": true, "account.notify": true, "sessions.end": true,
 	"operator.create": true, "operator.reset": true, "operator.revoke": true, "sessions.revoke": true,
-	"api.enable": true, "api.disable": true, "denial": true,
+	"api.enable": true, "api.disable": true, "panel.on": true, "panel.off": true, "panel.save": true, "denial": true,
 }
 
 // ServerBackups are the whole-server recovery points and daily schedule,
@@ -574,10 +606,11 @@ var AuditEvents = map[string]bool{
 // Offsite is "configured", "missing" or "invalid"; its address and token
 // never leave the agent.
 type ServerBackups struct {
-	Items    []RecoveryPoint `json:"items"`
-	Schedule *BackupSchedule `json:"schedule"`
-	Offsite  string          `json:"offsite"`
-	Retired  []RetiredSite   `json:"retired"`
+	Items        []RecoveryPoint   `json:"items"`
+	Schedule     *BackupSchedule   `json:"schedule"`
+	Offsite      string            `json:"offsite"`
+	Retired      []RetiredSite     `json:"retired"`
+	Destinations []DestinationName `json:"destinations"`
 	ScheduleFacts
 }
 
@@ -608,8 +641,8 @@ type DiskCategory struct {
 }
 
 // ServiceList is the services Keelstead installs, the runtimes its sites use and
-// the versions of PHP, Node.js and Python for sites from files. Name is caddy, postgresql, mysql once it is installed, docker, agent, api
-// or network. State is
+// the versions of PHP, Node.js and Python for sites from files. Name is caddy, postgresql, mysql once it is installed, docker, agent, api,
+// sftp while somebody uses file transfer, or network. State is
 // running, stopped, failed or unknown; for network, active or missing.
 // Version is digits and dots, or "" when it could not be read.
 type ServiceList struct {
@@ -619,6 +652,12 @@ type ServiceList struct {
 	NodeVersions    []PHPImage       `json:"nodeVersions"`
 	PythonVersions  []PHPImage       `json:"pythonVersions"`
 	DatabaseEngines []DatabaseEngine `json:"databaseEngines"`
+	// Restarting is the service that a restart was asked for, until it is back.
+	// Running are the jobs that end first, and RestartFailed says why the last
+	// restart did not happen.
+	Restarting    string       `json:"restarting,omitempty"`
+	RestartFailed string       `json:"restartFailed,omitempty"`
+	Running       []RunningJob `json:"running,omitempty"`
 }
 
 // DatabaseEngine is a server that a new database can be on. Name is what a
@@ -720,7 +759,7 @@ type RecentReleases struct {
 }
 
 // JobSummary carries only fixed codes, identifiers and times. Queue free
-// text, payloads, commands, images and actor IDs never leave the agent.
+// text, payloads, commands and images never leave the agent.
 type JobSummary struct {
 	ID            string `json:"id"`
 	Operation     string `json:"operation"`
@@ -730,12 +769,14 @@ type JobSummary struct {
 	SiteActive    bool   `json:"siteActive"`
 	Revision      int64  `json:"revision"`
 	Source        string `json:"source"`
-	State         string `json:"state"`
-	ResultCode    string `json:"resultCode"`
-	Acknowledged  bool   `json:"acknowledged"`
-	SubmittedAt   string `json:"submittedAt"`
-	StartedAt     string `json:"startedAt"`
-	FinishedAt    string `json:"finishedAt"`
+	// Person is who asked for it. CI, the terminal and Keelstead itself have none.
+	Person       *PersonRef `json:"person,omitempty"`
+	State        string     `json:"state"`
+	ResultCode   string     `json:"resultCode"`
+	Acknowledged bool       `json:"acknowledged"`
+	SubmittedAt  string     `json:"submittedAt"`
+	StartedAt    string     `json:"startedAt"`
+	FinishedAt   string     `json:"finishedAt"`
 }
 type JobPage struct {
 	Total      int          `json:"total"`
@@ -820,6 +861,10 @@ func parseRead(r *http.Request, req *Request) {
 		return
 	}
 	const list = "/api/v1/environments"
+	if r.URL.Path == "/api/v1/server/audit" {
+		parseAudit(r.URL.RawQuery, req)
+		return
+	}
 	if r.URL.Path == "/api/v1/jobs" {
 		parseJobs(r.URL.RawQuery, req)
 		return
@@ -884,6 +929,14 @@ func parseRead(r *http.Request, req *Request) {
 		req.Action = "storage"
 		return
 	}
+	if r.URL.Path == "/api/v1/server/destinations" {
+		req.Action = DestinationsRead
+		return
+	}
+	if r.URL.Path == "/api/v1/server/disk-limits" {
+		req.Action = DiskLimitsRead
+		return
+	}
 	if r.URL.Path == "/api/v1/server/credentials" {
 		req.Action = "credentials"
 		return
@@ -900,12 +953,31 @@ func parseRead(r *http.Request, req *Request) {
 		req.Action = CloudflareRead
 		return
 	}
+	if r.URL.Path == "/api/v1/server/messages" {
+		req.Action = MessagesRead
+		return
+	}
+	if r.URL.Path == "/api/v1/server/firewall" {
+		req.Action = FirewallRead
+		return
+	}
+	if r.URL.Path == "/api/v1/server/panel" {
+		req.Action = PanelRead
+		return
+	}
 	if r.URL.Path == "/api/v1/server/ci" {
 		req.Action = CIKeysRead
 		return
 	}
-	if r.URL.Path == "/api/v1/server/audit" {
-		req.Action = "audit"
+	switch r.URL.Path {
+	case "/api/v1/account":
+		req.Action = AccountRead
+		return
+	case "/api/v1/team":
+		req.Action = TeamRead
+		return
+	case "/api/v1/team/resources":
+		req.Action = TeamResources
 		return
 	}
 	if rest, ok := strings.CutPrefix(r.URL.Path, list+"/"); ok {
@@ -929,7 +1001,7 @@ func parseRead(r *http.Request, req *Request) {
 			}
 			return
 		}
-		for suffix, action := range map[string]string{"/routing": "routing", "/protection": ProtectionRead, "/cache": CacheRead, "/commands": "commands", "/folders": "folders", "/wordpress": WordPressRead, "/cron": "cron", "/sources": "sources", "/activity": "activity", "/candidate": "candidate", "/ci": "ci", "/ci/access": CIAccessRead, "/sftp": SFTPRead, "/rollback/preview": "rollback_preview", "/releases": "releases", "/domains": "domains", "/databases": "databases", "/files": "files", "/backups": "backups", "/processes": "processes", "/settings": "settings", "/staging": "staging"} {
+		for suffix, action := range map[string]string{"/routing": "routing", "/protection": ProtectionRead, "/cache": CacheRead, "/commands": "commands", "/folders": "folders", "/wordpress": WordPressRead, "/cron": "cron", "/sources": "sources", "/activity": "activity", "/candidate": "candidate", "/ci": "ci", "/ci/access": CIAccessRead, "/sftp": SFTPRead, "/check": SiteCheckRead, "/rollback/preview": "rollback_preview", "/releases": "releases", "/domains": "domains", "/databases": "databases", "/files": "files", "/backups": "backups", "/processes": "processes", "/settings": "settings", "/staging": "staging"} {
 			if id, ok := strings.CutSuffix(rest, suffix); ok && len(id) == 36 && !strings.Contains(id, "/") {
 				req.Action, req.Target = action, id
 				return

@@ -7,6 +7,7 @@ import (
 	"context"
 	"errors"
 	"os"
+	"path/filepath"
 	"slices"
 	"testing"
 
@@ -16,6 +17,7 @@ import (
 	"github.com/keelstead/keelstead/internal/inventory"
 	"github.com/keelstead/keelstead/internal/management"
 	"github.com/keelstead/keelstead/internal/site"
+	"github.com/keelstead/keelstead/internal/tree"
 	"github.com/keelstead/keelstead/internal/wordpress"
 )
 
@@ -51,6 +53,26 @@ func privateWordPress(t *testing.T) (*sourceLab, *hookRoutes, site.Site) {
 	must(t, err)
 	x.docker.wp = fakeWordPress{home: privateURL}
 	return x, routes, s
+}
+
+// A private WordPress opens at the public address of the dashboard too, unless its
+// files are from before that.
+func TestPrivateWordPressMoves(t *testing.T) {
+	x, _, s := privateWordPress(t)
+	if !x.PreviewMoves(t.Context(), s.ID) {
+		t.Fatal("only through the tunnel")
+	}
+	if x.PreviewMoves(t.Context(), uuid.NewString()) {
+		t.Fatal("a missing site")
+	}
+	app, err := tree.Dir(x.host.treeRoot(), s.Active.Tree.Files)
+	must(t, err)
+	name := filepath.Join(app, wordpress.ConfigPath)
+	must(t, os.Chmod(name, 0600))
+	must(t, os.WriteFile(name, []byte("<?php\n// Written by Keelstead.\ndefine('WP_HOME', getenv('APP_URL'));\n"), 0600))
+	if x.PreviewMoves(t.Context(), s.ID) {
+		t.Fatal("older files know only one address")
+	}
 }
 
 func TestPutOnlineMovesWordPress(t *testing.T) {

@@ -202,6 +202,11 @@ func (r *recoveryFile) recoveryState(ctx context.Context, q inspect.Reader, vers
 			orders = append(orders, "wordpress ORDER BY site_id", "release_wordpress ORDER BY job_id", "image_sites ORDER BY site_id",
 				"release_image ORDER BY job_id", "proxy_sites ORDER BY site_id", "release_proxy ORDER BY job_id", "site_news ORDER BY site_id")
 		}
+		if version >= inventory.ServerSchemaVersion {
+			orders = append(orders, "restored_from ORDER BY site_id", "site_checks ORDER BY site_id", "disk_limits ORDER BY site_id", "server_details ORDER BY singleton",
+				"destinations ORDER BY id", "schedule_destinations ORDER BY schedule_id", "remote_copies ORDER BY destination_id,backup_id", "message_services ORDER BY kind",
+				"muted_events ORDER BY event", "metric_alerts ORDER BY id", "panel_address ORDER BY singleton")
+		}
 		for _, order := range orders {
 			if err = digestPurgeRows(ctx, q, h, order); err != nil {
 				return zero, err

@@ -11,7 +11,7 @@ SocketGroup=caddy
 SocketMode=0660
 DirectoryMode=0710
 RemoveOnStop=yes
-Backlog=32
+Backlog=1024
 
 [Install]
 WantedBy=sockets.target

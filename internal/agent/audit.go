@@ -7,6 +7,7 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"io"
 	"regexp"
 	"strings"
@@ -102,6 +103,17 @@ type auditRow struct {
 	Backup string `json:"backup,omitempty"`
 	// Account names an SFTP account.
 	Account string `json:"account,omitempty"`
+	// ActorName is who did it, and Person the one whose account it is about.
+	ActorName string `json:"actorName,omitempty"`
+	Person    string `json:"person,omitempty"`
+}
+
+// names adds the people to the IDs.
+func (r *auditRow) names(who people) {
+	r.ActorName = who.label(r.Actor)
+	if personEvents.MatchString(r.Event) {
+		r.Person = who.label(r.Target)
+	}
 }
 
 // sftpEntry stands before the name of an SFTP account in the column for the
@@ -125,6 +137,10 @@ func (r *auditRow) name() {
 // while waiting for an off-host consumer of the export.
 func (a *Admin) Export(ctx context.Context, out io.Writer) error {
 	var last, end int64
+	who, err := readPeople(ctx, a.db)
+	if err != nil {
+		return err
+	}
 	if err := a.db.QueryRowContext(ctx, "SELECT coalesce(max(seq),0) FROM audit").Scan(&end); err != nil {
 		return err
 	}
@@ -147,6 +163,7 @@ func (a *Admin) Export(ctx context.Context, out io.Writer) error {
 					return err
 				}
 				r.name()
+				r.names(who)
 				if r.Actor == CIActor {
 					r.Actor = "ci"
 				} else if r.Actor == OwnActor {
@@ -184,16 +201,78 @@ const auditPage = 100
 
 var auditOutcome = regexp.MustCompile(`^[a-z_]{1,32}$`)
 
+// ownAudit leaves out what does not belong to the sites of a person. Those who see
+// only their sites see no sign-ins, refusals and changes of accounts either.
+func ownAudit(all, own string) string {
+	return "(" + all + " OR target IN (SELECT value FROM json_each(" + own + ")))"
+}
+
+// personEvents are about an account or a destination and not about a site.
+var personEvents = regexp.MustCompile(`^(account|operator|sessions|two_factor|destination)\.`)
+
+// auditFilter asks for the events of one actor and one site or copy.
+type auditFilter struct{ actor, site string }
+
+// namedActors are the ones that are no person.
+var namedActors = map[string]string{"terminal": localActor, "ci": CIActor, "keelstead": OwnActor, "anonymous": "anonymous"}
+
+// readAuditFilter splits "person/site". Either can be empty.
+func readAuditFilter(view string) (f auditFilter, ok bool) {
+	if view == "" {
+		return f, true
+	}
+	f.actor, f.site, ok = strings.Cut(view, "/")
+	if named := namedActors[f.actor]; named != "" {
+		f.actor = named
+	} else if f.actor != "" && !backup.ValidID(f.actor) {
+		return f, false
+	}
+	return f, ok && (f.site == "" || backup.ValidID(f.site))
+}
+
+// auditPeople names everybody who is in the part of the log that this person sees.
+func (s *store) auditPeople(ctx context.Context, v visitor) ([]management.PersonRef, error) {
+	rows, err := s.db.QueryContext(ctx, `SELECT DISTINCT actor FROM audit WHERE at>unixepoch()-7776000 AND `+ownAudit("?1", "?2")+` ORDER BY 1`, v.administrator(), v.ownList())
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var actors []string
+	for rows.Next() {
+		var actor string
+		if err = rows.Scan(&actor); err != nil {
+			return nil, err
+		}
+		actors = append(actors, actor)
+	}
+	if err = errors.Join(rows.Err(), rows.Close()); err != nil {
+		return nil, err
+	}
+	who, err := s.people(ctx)
+	out := []management.PersonRef{}
+	for _, actor := range actors {
+		if ref := who.ref(actor); ref != nil && len(out) < 200 {
+			out = append(out, *ref)
+		}
+	}
+	return out, err
+}
+
 // auditEvents reads the newest recorded events and refused requests for the
-// dashboard. Only codes, times, revisions and IDs leave: the operator's ID
-// becomes "operator", CI "ci", the local CLI "server". Unknown events are left out;
-// an unexpected outcome becomes "other".
-func (s *store) auditEvents(ctx context.Context, limit int) ([]management.AuditEvent, error) {
+// dashboard. Only codes, times, revisions, IDs and the names of people leave. CI
+// becomes "ci", Keelstead itself "keelstead" and the local CLI "server". Unknown
+// events are left out; an unexpected outcome becomes "other".
+func (s *store) auditEvents(ctx context.Context, v visitor, f auditFilter, limit int) ([]management.AuditEvent, error) {
+	who, err := s.people(ctx)
+	if err != nil {
+		return nil, err
+	}
 	rows, err := s.db.QueryContext(ctx, `SELECT * FROM (
-  SELECT at,seq,actor,event,target,revision,request,job,outcome,0 FROM audit WHERE at>unixepoch()-7776000
+  SELECT at,seq,actor,event,target,revision,request,job,outcome,0 FROM audit WHERE at>unixepoch()-7776000 AND `+ownAudit("?1", "?2")+`
+   AND (?4='' OR actor=?4) AND (?5='' OR target=?5)
   UNION ALL
-  SELECT minute*60,rowid,'anonymous','denial','',0,'','',reason,total FROM denials WHERE minute>unixepoch()/60-1440
- ) ORDER BY 1 DESC,2 DESC LIMIT ?`, limit*2)
+  SELECT minute*60,rowid,'anonymous','denial','',0,'','',reason,total FROM denials WHERE minute>unixepoch()/60-1440 AND ?1 AND ?4 IN ('','anonymous') AND ?5=''
+ ) ORDER BY 1 DESC,2 DESC LIMIT ?3`, v.administrator(), v.ownList(), limit*2, f.actor, f.site)
 	if err != nil {
 		return nil, err
 	}
@@ -214,18 +293,24 @@ func (s *store) auditEvents(ctx context.Context, limit int) ([]management.AuditE
 			continue
 		}
 		switch {
-		case actor == "local-root", actor == OwnActor:
+		case actor == localActor:
 			e.Actor = "server"
+		case actor == OwnActor:
+			e.Actor = "keelstead"
 		case actor == "anonymous":
 			e.Actor = "anonymous"
 		case actor == CIActor:
 			e.Actor = "ci"
 		case backup.ValidID(actor):
-			e.Actor = "operator"
+			e.Actor, e.Person = "operator", who.ref(actor)
 		default:
 			continue
 		}
-		if !backup.ValidID(e.Target) {
+		// The page takes a target for a site.
+		if personEvents.MatchString(e.Event) {
+			e.About = who.ref(e.Target)
+		}
+		if !backup.ValidID(e.Target) || e.About != nil {
 			e.Target = ""
 		}
 		if e.Backup != "" && !backup.ValidID(e.Backup) {

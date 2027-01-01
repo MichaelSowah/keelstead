@@ -11,6 +11,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"math"
 	"regexp"
 	"slices"
@@ -77,14 +78,19 @@ func (a *authenticator) read(ctx context.Context, r management.Request) (managem
 	if !ok {
 		return res, errors.New("inventory unavailable")
 	}
+	v, known := visiting(ctx)
+	if !known {
+		return res, errors.New("no account")
+	}
 	catalogue := management.CatalogueRead(r.Action)
 	list := r.Action == "environments" || r.Action == "jobs"
 	// The catalogue validates its own scope, keep count and cursor.
 	history := r.Action == "server_history"
-	bare := r.Action == "access" || r.Action == "credentials" || r.Action == "recent_releases" || r.Action == "server" || r.Action == "services" || r.Action == "server_backups" || r.Action == "storage" || r.Action == "audit" || r.Action == "server_settings" || r.Action == management.CIKeysRead || r.Action == management.CloudflareRead || history
+	accounts := r.Action == management.AccountRead || r.Action == management.TeamRead || r.Action == management.TeamResources
+	bare := accounts || r.Action == "access" || r.Action == "credentials" || r.Action == "recent_releases" || r.Action == "server" || r.Action == "services" || r.Action == "server_backups" || r.Action == "storage" || r.Action == "audit" || r.Action == "server_settings" || r.Action == management.CIKeysRead || r.Action == management.CloudflareRead || r.Action == management.FirewallRead || r.Action == management.PanelRead || management.StorageRead(r.Action) || history
 	logs := r.Action == "logs"
 	if len(r.Password) != 0 || !catalogue && (!list && !logs && r.Cursor != "" || (list || bare) && r.Target != "" ||
-		(r.Action != "staging" && r.Action != "processes" && r.Action != "settings" && (r.Action == "jobs" || history || logs || r.Action == "cron_runs") != (r.View != "")) ||
+		(r.Action != "staging" && r.Action != "processes" && r.Action != "settings" && r.Action != "audit" && (r.Action == "jobs" || history || logs || r.Action == "cron_runs") != (r.View != "")) ||
 		history && management.HistoryRanges[r.View] == 0) {
 		return a.deny(ctx, "invalid"), nil
 	}
@@ -111,7 +117,7 @@ func (a *authenticator) read(ctx context.Context, r management.Request) (managem
 			}
 		}
 		var page management.Page
-		page.Items, err = reader.ManagementList(ctx, after, pageSize+1)
+		page.Items, err = ownSites(ctx, reader, v, after, pageSize+1)
 		if len(page.Items) > pageSize {
 			page.Items = page.Items[:pageSize]
 			page.NextCursor = a.cursor(actor, page.Items[pageSize-1].ID)
@@ -147,6 +153,9 @@ func (a *authenticator) read(ctx context.Context, r management.Request) (managem
 		list.Items, err = reader.ManagementReleases(ctx, r.Target, pageSize)
 		if list.Items == nil {
 			list.Items = []management.Release{}
+		}
+		if err == nil {
+			err = a.s.nameReleases(ctx, pointers(list.Items, func(r *management.Release) *management.Release { return r }))
 		}
 		res.Releases = &list
 	case "staging":
@@ -206,6 +215,9 @@ func (a *authenticator) read(ctx context.Context, r management.Request) (managem
 		res.Code = r.Action
 	case management.CIAccessRead, management.CIKeysRead:
 		res, err = a.ciRead(ctx, r)
+		if res.CIKeys != nil {
+			res.CIKeys.Items = slices.DeleteFunc(res.CIKeys.Items, func(k management.SiteCIKey) bool { return !v.sees(k.EnvironmentID) })
+		}
 	case management.SFTPRead:
 		res, err = a.sftpRead(ctx, r.Target)
 	case "commands":
@@ -252,6 +264,8 @@ func (a *authenticator) read(ctx context.Context, r management.Request) (managem
 			list.Items = []management.SavedCredential{}
 		}
 		res.Registries = &list
+	case management.DestinationsRead, management.DiskLimitsRead:
+		res, err = a.storageRead(ctx, actor, r)
 	case "server_settings":
 		var settings management.ServerSettings
 		settings, err = reader.ManagementServerSettings(ctx)
@@ -262,8 +276,16 @@ func (a *authenticator) read(ctx context.Context, r management.Request) (managem
 		res.ServerSettings = &settings
 	case "audit":
 		var list management.AuditList
-		list.Items, err = a.queue.store.auditEvents(ctx, auditPage)
+		filter, valid := readAuditFilter(r.View)
+		if !valid {
+			return a.deny(ctx, "invalid"), nil
+		}
+		if list.Items, err = a.queue.store.auditEvents(ctx, v, filter, auditPage); err == nil {
+			list.People, err = a.queue.store.auditPeople(ctx, v)
+		}
 		res.Audit = &list
+	case management.AccountRead, management.TeamRead, management.TeamResources:
+		res, err = a.accountsRead(ctx, r, v)
 	case "server_backups":
 		var list management.ServerBackups
 		list, err = reader.ManagementServerBackups(ctx)
@@ -274,17 +296,32 @@ func (a *authenticator) read(ctx context.Context, r management.Request) (managem
 		res.Storage = &usage
 	case "services":
 		var list management.ServiceList
-		list, err = reader.ManagementServices(ctx)
+		if list, err = reader.ManagementServices(ctx); err == nil {
+			err = a.restarting(&list)
+		}
 		res.Services = &list
 	case "server":
 		var facts management.ServerFacts
 		facts, err = reader.ManagementServer(ctx)
 		res.Server = &facts
+	case management.FirewallRead:
+		res, err = a.firewallRead(ctx)
+	case management.PanelRead:
+		res, err = a.panelRead(ctx, r)
 	case "recent_releases":
 		var list management.RecentReleases
-		list.Items, err = reader.ManagementRecentReleases(ctx, pageSize)
+		if v.administrator() {
+			list.Items, err = reader.ManagementRecentReleases(ctx, pageSize)
+		} else if own, ok := reader.(ownReleases); ok {
+			list.Items, err = own.ManagementOwnReleases(ctx, slices.Collect(maps.Keys(v.own)), pageSize)
+		} else {
+			err = errors.New("the releases of one person are unavailable")
+		}
 		if list.Items == nil {
 			list.Items = []management.SiteRelease{}
+		}
+		if err == nil {
+			err = a.s.nameReleases(ctx, pointers(list.Items, func(r *management.SiteRelease) *management.Release { return &r.Release }))
 		}
 		res.Recent = &list
 	case "jobs":
@@ -308,14 +345,14 @@ func (a *authenticator) read(ctx context.Context, r management.Request) (managem
 			}
 		}
 		scan, cancel := context.WithTimeout(ctx, historyBudget)
-		res.Jobs, err = a.queue.jobHistory(scan, reader, view, size, before, func(id string) string { return a.jobCursor(d, key, id) })
+		res.Jobs, err = a.queue.jobHistory(scan, reader, v, view, size, before, func(id string) string { return a.jobCursor(d, key, id) })
 		cancel()
 	case "activity":
 		scan, cancel := context.WithTimeout(ctx, historyBudget)
 		res.Jobs, err = a.queue.siteActivity(scan, reader, r.Target)
 		cancel()
 	case "job":
-		res.Job, err = a.queue.managementJob(ctx, reader, r.Target)
+		res.Job, err = a.queue.managementJob(ctx, reader, v, r.Target)
 	}
 	if errors.Is(err, site.ErrMissing) {
 		return a.deny(ctx, "not_found"), nil
@@ -331,7 +368,7 @@ func (a *authenticator) read(ctx context.Context, r management.Request) (managem
 	// Drop a result if the operator logged out, reset access or disabled
 	// management while Docker or the inventory was being inspected.
 	current, _, err := a.authenticated(ctx, d, false)
-	if errors.Is(err, sql.ErrNoRows) || err == nil && (current != actor || a.authority() != r.Host) {
+	if errors.Is(err, sql.ErrNoRows) || err == nil && (current != actor || !a.serves(r.Host)) {
 		return a.deny(ctx, "session"), nil
 	}
 	if err != nil {
@@ -427,8 +464,34 @@ func startsVersion(op string) bool {
 	return op == "update" || op == "setup" || op == "setup-continue" || management.StageVerb(op) == "launch"
 }
 
-// managementJob reads any queue job for the main administrator. A dashboard
-// backup whose queue row is gone falls back to its own attribution record.
+// ownReleases lists the newest releases of some sites.
+type ownReleases interface {
+	ManagementOwnReleases(ctx context.Context, sites []string, limit int) ([]management.SiteRelease, error)
+}
+
+// ownSites reads pages of the list until it has enough sites of this person.
+func ownSites(ctx context.Context, reader managementReader, v visitor, after string, limit int) ([]management.SiteItem, error) {
+	if v.administrator() {
+		return reader.ManagementList(ctx, after, limit)
+	}
+	var out []management.SiteItem
+	for {
+		items, err := reader.ManagementList(ctx, after, limit)
+		if err != nil {
+			return nil, err
+		}
+		for _, item := range items {
+			if v.sees(item.ID) {
+				out = append(out, item)
+			}
+		}
+		if len(items) < limit || len(out) >= limit {
+			return out[:min(len(out), limit)], nil
+		}
+		after = items[len(items)-1].ID
+	}
+}
+
 // folderResult reads what a job says about a folder. Only a copy to staging also
 // names the file that it stopped at.
 func folderResult(op, result string) (code, path string) {
@@ -441,7 +504,9 @@ func folderResult(op, result string) (code, path string) {
 	return result, path
 }
 
-func (q *Queue) managementJob(ctx context.Context, reader managementReader, id string) (*management.JobStatus, error) {
+// managementJob reads a job that the person may see. A dashboard backup whose queue
+// row is gone falls back to its own attribution record.
+func (q *Queue) managementJob(ctx context.Context, reader managementReader, v visitor, id string) (*management.JobStatus, error) {
 	var h historyRow
 	err := q.store.db.QueryRowContext(ctx, historySelect+` WHERE r.id=?`, BackupStorageFailure, id).Scan(h.dest()...)
 	if errors.Is(err, sql.ErrNoRows) {
@@ -463,9 +528,13 @@ func (q *Queue) managementJob(ctx context.Context, reader managementReader, id s
 		}
 	}
 	b := Binding{Server: h.server, Inventory: h.inventory, Environment: h.environment}
-	out := management.JobStatus{JobSummary: h.summary(active), WaitCode: "none"}
+	who, err := q.store.people(ctx)
+	if err != nil {
+		return nil, err
+	}
+	out := management.JobStatus{JobSummary: h.summary(active, who), WaitCode: "none"}
 	if h.state == "queued" || h.state == "waiting" {
-		if e := q.store.db.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM requests WHERE id=? AND `+withdrawable+`)`, id).Scan(&out.CanCancel); e != nil {
+		if e := q.store.db.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM requests WHERE id=? AND actor=? AND `+withdrawable+`)`, id, v.id).Scan(&out.CanCancel); e != nil {
 			return nil, e
 		}
 	}
@@ -511,7 +580,7 @@ func (q *Queue) managementJob(ctx context.Context, reader managementReader, id s
 				}
 			case "access_exists", "token_refused", "pending_approval", "rate_limited", "github_unreachable", "prepared_changed":
 				out.ResultCode = reason
-			case "ready_to_continue", "transfer_failed", "verification_failed", "backup_failed", "partial_backup", "database_incomplete", "retirement_pending", "domain_taken", "stale_plan", "image_pull_failed", "readiness_failed", "capacity", "storage", "start_failed", "settings_limit", "drain_pending", "worker_drain_pending", "network_capacity", "definition_missing", "php_missing", "artisan_missing", "image_unverified", "managed_setting", "setting_conflict", "draft_expired", "port_reserved", "port_range_overlap", "unavailable", "files_changing",
+			case "ready_to_continue", CopyFailed, "transfer_failed", "verification_failed", "backup_failed", "partial_backup", "database_incomplete", "retirement_pending", "domain_taken", "stale_plan", "image_pull_failed", "readiness_failed", "capacity", "storage", "start_failed", "settings_limit", "drain_pending", "worker_drain_pending", "network_capacity", "definition_missing", "php_missing", "artisan_missing", "image_unverified", "managed_setting", "setting_conflict", "draft_expired", "port_reserved", "port_range_overlap", "unavailable", "files_changing",
 				"migration_failed", "migration_target", "database_not_empty", "switch_failed", "schedule_failed", "setup_interrupted", "setup_upgrade", "site_stopped", "candidate_pending", "removal_pending", "pdo_pgsql_missing", "php_unsupported",
 				"publish_failed", "https_failed", "dns_missing", "dns_unavailable", "settings_pending", "setup_pending",
 				"restart_failed", "checks_failed", "upgrade_required", "deployment_required", "user_incomplete", "user_limit", "name_taken", "name_reserved", "database_upgrade", "engine_missing", "mysql_driver_missing",
@@ -629,7 +698,7 @@ func (q *Queue) managementJob(ctx context.Context, reader managementReader, id s
 			out.CommittedRevision = 1
 		}
 	}
-	if active {
+	if active && v.may(rightLogs) { // Commands print what an application logs.
 		if out.Commands, err = commandResults(ctx, reader, id, h.operation); err != nil {
 			return nil, err
 		}
@@ -721,7 +790,7 @@ func (q *Queue) queuedRead(ctx context.Context, reader managementReader, b Bindi
 		out.WaitCode = "writer"
 	case executor:
 		out.WaitCode = "backup_slot"
-	case q.stopping:
+	case q.stopping, q.resting && !q.paused:
 		out.WaitCode = "unknown"
 	case q.paused:
 		out.WaitCode = "paused"

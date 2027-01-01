@@ -1,3 +1,6 @@
+import {panelAccess} from './panelAccess.js'
+import {notifications} from './notifications.js'
+import {sampleAccounts} from './team.js'
 import {proxyModel,changeProxy} from './proxy.js'
 import {describeImage,setPaths} from './docker.js'
 import {wordpress, applyChanges, wordpressCode} from './wordpress.js'
@@ -11,6 +14,8 @@ import {phpValues,phpFacts} from '../dashboard/php.js'
 import {reviewCi} from './ci.js'
 import {projects} from './projects.js'
 import { filesGone } from '../dashboard/project.js'
+import {serverTools} from './server.js'
+import {localOnly} from '../dashboard/server.js'
 import {setupOperations} from './operations.js'
 import {reviewRuntime,stampRelease,current,applyRuntime,pendingLimits} from './runtime.js'
 import {servingChanges,runtimeProblem,runtimeError} from '../dashboard/runtime.js'
@@ -31,9 +36,21 @@ export function reviewActions(ctx) {
   const flow = walkthrough({ s, confirm, validDomain, exists, route, go, job, note, makeBackup, activate })
   s.flow = flow
   s.access=sampleAccess(s)
+  s.notifications=notifications(s)
+  s.panelAccess=panelAccess(validDomain)
+  s.endPanelStep = () => {
+    s.panelStep = false
+    if (location.hash === '#/panel-domain') {
+      history.replaceState(null, '', '#/sites')
+      route()
+    } else flow.create()
+  }
+  s.accounts=sampleAccounts(s,{logout,record,go})
+  s.legacyAccount=location.hash.startsWith('#/sign-in/legacy')
   s.runtime=reviewRuntime(s,activate)
   s.projects=projects(s,{go,clone,activate,job})
   for(const site of s.sites)setupOperations(site,s,exists)
+  s.tools=serverTools(s,makeBackup,record)
   s.ci=reviewCi(s,route)
   const dbAction = databaseActions(s, flow, job)
   const create = flow.create
@@ -64,6 +81,8 @@ export function reviewActions(ctx) {
     flow.variable = null
     flow.database = null
     const [, area, id, sub] = location.hash.split('/')
+    s.panelStep = area === 'panel-domain' && !s.login && s.rights?.server !== false
+    s.accountOpen=area==='account'
     if (area === 'sign-in' || area === 'create-account') {
       flow.page = ''
       flow.form.vars = []
@@ -75,6 +94,7 @@ export function reviewActions(ctx) {
       s.error = null
       s.expired = !!history.state?.expired
       readAdminSetup()
+      s.authFailure=''
       s.register = area === 'create-account' && s.canCreateAdmin
       if (area === 'create-account' && !s.register) history.replaceState(history.state, '', '#/sign-in')
       s.scenario = s.expired ? 'expired' : 'login'
@@ -82,15 +102,20 @@ export function reviewActions(ctx) {
       window.scrollTo(0, 0)
       return
     }
+    if(s.completeAccount)return
     if (s.login) return logout(s.expired)
+    if ((area==='server' && !s.rights.server && !(id==='activity' && s.rights.audit)) ||
+      (area==='sites' && ['new','configure'].includes(id) && !s.rights.add))return go()
+    s.accountOpen=area==='account'
     const a = area === 'site' ? active.value.find((a) => String(a.id) === id) : null
+    if (area==='site'&&!a)return go()
     if (a) {
       setupOperations(a,s,exists)
       if(a.proxy)a.ops.proxy??=proxyModel(a,activate)
       if(a.wp)a.ops.wordpress??=wordpress(a,{flow,go,makeBackup,activate,clone})
       if(a.php) setupPhp(a,activate)
       s.ci.prepare(a)
-      s.ci.page=sub==='deployments' && location.hash.split('/')[4]==='ci'
+      s.ci.page=s.rights.manage && sub==='deployments' && location.hash.split('/')[4]==='ci'
       s.ci.focus=location.hash.endsWith('/commands')
       a.disk ??= fileSet(a)
 
@@ -156,7 +181,7 @@ export function reviewActions(ctx) {
   }
   window.addEventListener('popstate', route)
   function expiry() {
-    s.expiry = new Date(Date.now() + 1800000).toISOString().slice(11, 16) + ' UTC'
+    s.expiresAt=Date.now()+1800000
   }
   expiry()
   // The preview remembers only that initial setup finished, never the form values.
@@ -200,7 +225,23 @@ export function reviewActions(ctx) {
     s.codeStep = false
     s.authFailure = ''
   }
-  function login({ name, email = s.previewEmail, code }) {
+  function login({ name, email = s.previewEmail, code, password,setupCode }) {
+    if(s.completeAccount){
+      Object.assign(s.accounts.me,{Name:name,Email:email})
+      s.previewEmail=email
+      s.legacyAccount=s.completeAccount=false
+      leaveAuth()
+      return go()
+    }
+    if(s.register && setupCode!=='ABCDEFGHJKLM'){
+      s.authFailure=setupCode==='EXPIRED12345'?'setup_expired':'setup_invalid'
+      return
+    }
+    if(!name&&!s.codeStep){
+      const member=s.legacyAccount?s.roles[0]:s.roles.find(u=>u.Email.toLowerCase()===email.toLowerCase())
+      if(!member||member.Status==='Disabled'||password==='wrong')return s.authFailure='login'
+      s.accounts.select(member)
+    }
     if (!name && s.access.enabled && !s.codeStep) {
       s.previewEmail = email
       s.authFailure = ''
@@ -209,6 +250,8 @@ export function reviewActions(ctx) {
     }
     if(!name && !s.access.login(code))return
     s.codeStep = false
+    s.authFailure=''
+    if(s.legacyAccount&&!name){s.completeAccount=true;return}
     if (name) {
       readAdminSetup()
       if (!s.register || !s.canCreateAdmin) return route()
@@ -218,13 +261,14 @@ export function reviewActions(ctx) {
       } catch {
         /* Keep setup closed for this page. */
       }
-      s.settings['Display name'] = name
+      Object.assign(s.roles[0],{Name:name,Email:email})
+      s.accounts.select(s.roles[0])
     }
     s.previewEmail = email
     leaveAuth()
     expiry()
     route()
-    if (name) note('Main administrator created in preview')
+    if (name) s.panelStep = true
   }
   let tick
   function cooldown(seconds) {
@@ -315,7 +359,7 @@ export function reviewActions(ctx) {
     if (e.key === '409') return backup(curr.value)
     note(e.key === '507' ? 'Free space is now above the reserve.' : 'Agent reconnected.')
   }
-  function capture(a, request) {
+  function capture(a, request, destination) {
     if (a.capture && !a.capture.done) return
     const page = s.page
     const j = job('Capture backup', a.name, 'Waiting')
@@ -324,7 +368,7 @@ export function reviewActions(ctx) {
     const c = a.capture
     c.finish = () => {
       if (c.done) return
-      makeBackup(a)
+      makeBackup(a,destination)
       c.done = true
       c.state = 'Succeeded'
       j.state = 'Succeeded'
@@ -339,6 +383,9 @@ export function reviewActions(ctx) {
     }, 1900)
     setTimeout(c.finish, 6500)
   }
+  function backupChoices(){
+    return {fields:[['Destination',[localOnly,...s.destinations.map(d=>d.Name)]]],values:{Destination:localOnly}}
+  }
   function startBackup(a) {
     if (databaseBlock(a)) return note(databaseBlock(a))
     const fromSites = s.area === 'sites'
@@ -350,15 +397,16 @@ export function reviewActions(ctx) {
       'This backup can delay later changes to this site. It runs in the background, even if you sign out.' +
         (a.db.length>1?' Each database is copied separately, so their snapshots can be from different times.':''),
       'Start backup',
-      () => {
+      ({Destination}) => {
         if (a.rev !== rev) {
           go('Backups', a)
           return simulate('409')
         }
-        capture(a, crypto.randomUUID())
+        capture(a, crypto.randomUUID(),Destination)
         flow.result(fromSites ? null : a, 'Backing up ' + a.name + '…')
       },
       {
+        ...backupChoices(),
         facts: [
           ['Domain', a.name],
           ['Environment ID', uuid(a.id)],
@@ -369,14 +417,14 @@ export function reviewActions(ctx) {
     )
   }
   function record(action, target = curr.value?.name || host, announce = true, operation) {
-    s.activity.unshift({ action, target, age: 0, actor: 'Michael Sowah' })
+    s.activity.unshift({ action, target, age: 0, actor: s.accounts.me.Name,actorId:s.accounts.me.id })
     if (!announce) return
     if (curr.value && [curr.value.name, curr.value.stage?.name].includes(target)) flow.result(curr.value, action, s.page, operation)
     else if (s.area === 'sites') flow.result(null, action + ' · ' + target)
     else note(action + ' · ' + target)
   }
   function job(name, target, state = 'Succeeded', operation) {
-    const j = { id: newID(), name, target, state, age: 0 }
+    const j = { id: newID(), name, target, state, age: 0,actor:s.accounts.me.Name,actorId:s.accounts.me.id }
     s.jobs.unshift(j)
     record(name, target, state === 'Succeeded', operation)
     return s.jobs[0]
@@ -569,7 +617,7 @@ export function reviewActions(ctx) {
     )
     stageFields(a,st.serving||current(a),{},a.container && !a.project && a.sourceKind!=='git')
   }
-  function makeBackup(a) {
+  function makeBackup(a,destination) {
     const copy = {
       id: newID(),
       site: a?.id,
@@ -581,6 +629,8 @@ export function reviewActions(ctx) {
       verified: false,
       remote: false
     }
+    const remote=s.destinations.find(d=>d.Name===destination)
+    if(remote){copy.remote=true;copy.destination=remote.Name;remote.last=Date.now()}
     s.backups.unshift(copy)
     if (a) a.age = 0
     return copy
@@ -607,7 +657,7 @@ export function reviewActions(ctx) {
         ...(a.type===1 && {programs:a.project.programs}),
         ...(a.type===6 && {modules:a.project.modules, startFiles:a.project.startFiles, packageList:a.project.packageList})
       }),
-      rev:a.rev, title, age:0, version, by:source
+      rev:a.rev, title, age:0, version, by:source,actor:source==='CI'?'CI':s.accounts.me.Name,actorId:source==='CI'?null:s.accounts.me.id
     })
     if(a.type===2 && a.staticConfig){
       a.releases[0].staticConfig=a.staticConfig
@@ -742,21 +792,22 @@ export function reviewActions(ctx) {
       'Back up this server?',
       'Create one encrypted archive covering all sites. Each database is copied separately, so their snapshots can be from different times.',
       'Start server backup',
-      () => {
+      ({Destination}) => {
         const j = job('Full backup', host, s.paused ? 'Waiting' : 'Running')
+        j.destination=Destination
         if (s.paused) {
           j.capture = 'all'
           return taskDetails(j)
         }
         runCapture(j, null)
         open({ kind: 'progress', title: 'Server backup', job: j })
-      }
+      },backupChoices()
     )
   }
   function runCapture(j, target) {
     j.state = 'Running'
     setTimeout(() => {
-      makeBackup(target)
+      makeBackup(target,j.destination)
       j.state = 'Succeeded'
       record('Backup finished', j.target)
     }, 3500)
@@ -1005,10 +1056,9 @@ export function reviewActions(ctx) {
     modal.value.values['Runtime version'] = a.pending['PHP version'] || a.version
   }
   function accountEdit() {
-    edit('Operator profile', s.settings, [
-      'Display name',
-      ['Time zone', ['Africa/Accra', 'UTC', 'Europe/London']]
-    ])
+    s.accounts.reset()
+    history.pushState(null,'','#/account')
+    route()
   }
   function serverReload() {
     s.updated = true

@@ -127,7 +127,7 @@ func TestProtectionUpgradeCrash(t *testing.T) {
 		workerCheck(t, err)
 		workerCheck(t, db.upgradeAdditive(t.Context(), ProtectionSchemaVersion, uuid.NewString(), func(_ *sql.Tx, phase string) error {
 			if phase == os.Getenv("KS_TEST_PROTECTION_PHASE") {
-				return syscall.Kill(os.Getpid(), syscall.SIGKILL)
+				return killSelf()
 			}
 			return nil
 		}))

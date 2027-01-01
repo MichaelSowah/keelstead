@@ -30,8 +30,8 @@ async function run(b,width,colorScheme,screen) {
     await press('Add site')
     await p.locator('.types button').filter({hasText:kind}).press('Enter')
   }
-  const auth=async()=>field('Operator password',dialog).fill('sample')
-  const privateSite=()=>p.getByRole('button',{name:/Only me for now/}).press('Enter')
+  const auth=async()=>field('Your password',dialog).fill('sample')
+  const privateSite=()=>p.getByRole('button',{name:/Private for now/}).press('Enter')
   try{
     if(screen==='wordpress'){
       await add('PHP')
@@ -69,7 +69,7 @@ async function run(b,width,colorScheme,screen) {
       await press('Generate',dialog)
       const resetPassword=field('Administrator password',dialog)
       const generated=await resetPassword.inputValue()
-      await field('Operator password',dialog).fill('wrong')
+      await field('Your password',dialog).fill('wrong')
       await press('Save changes',dialog)
       await see('The password is not correct.')
       assert(await resetPassword.inputValue()===generated)
@@ -102,7 +102,7 @@ async function run(b,width,colorScheme,screen) {
       await press('Try in staging')
       await see(/Copies the whole database/)
       await see('Full copy')
-      await field('Operator password').fill('sample')
+      await field('Your password').fill('sample')
       await press('Create private copy')
       await see('Full copy')
       await see(/Private staging/)

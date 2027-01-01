@@ -20,7 +20,8 @@ import (
 
 const (
 	addressLife = 30 * time.Minute
-	// previewLimit bounds each list below. The oldest entry makes room.
+	// previewLimit bounds each list below. The oldest entry of the session that has
+	// most makes room, so nobody closes the previews of somebody else.
 	previewLimit = 64
 )
 
@@ -36,7 +37,12 @@ type previews struct {
 type pass struct {
 	value, session [32]byte
 	host, site     string
-	until          time.Time
+	// panel is the public address where it was opened, or empty for the tunnel.
+	panel string
+	until time.Time
+	// generation is that of the account. After a change of its role or its sites
+	// the person asks for access again.
+	generation int64
 }
 
 func (a *authenticator) grantPass(list *[]pass, p pass) {
@@ -50,7 +56,14 @@ func (a *authenticator) grantPass(list *[]pass, p pass) {
 		}
 	}
 	if len(kept) >= previewLimit {
-		kept = kept[len(kept)-previewLimit+1:]
+		of, most := map[[32]byte]int{}, kept[0].session
+		for _, old := range kept {
+			if of[old.session]++; of[old.session] > of[most] {
+				most = old.session
+			}
+		}
+		i := slices.IndexFunc(kept, func(old pass) bool { return old.session == most })
+		kept = slices.Delete(kept, i, i+1)
 	}
 	*list = append(kept, p)
 }
@@ -66,12 +79,6 @@ func (a *authenticator) findPass(list *[]pass, value [32]byte) (pass, bool) {
 	return pass{}, false
 }
 
-func (a *authenticator) closeOtherPreviewsLocked(session [32]byte) {
-	for _, list := range []*[]pass{&a.previews.access, &a.previews.addresses} {
-		*list = slices.DeleteFunc(*list, func(p pass) bool { return p.session != session })
-	}
-}
-
 func (a *authenticator) closePreviewsLocked(session [32]byte) {
 	for _, list := range []*[]pass{&a.previews.access, &a.previews.addresses} {
 		*list = slices.DeleteFunc(*list, func(p pass) bool { return p.session == session })
@@ -82,12 +89,19 @@ func (a *authenticator) closePreviewsLocked(session [32]byte) {
 // neither extends the session nor tells why it refused. Caddy names the site
 // it is about to serve, so access to an earlier site at that address ends.
 func (a *authenticator) previewVisit(ctx context.Context, r management.Request) (management.Response, error) {
-	name, ok := strings.CutSuffix(r.Host, ":"+site.PreviewPort)
-	if !ok || !site.GuardedHost(name) || a.authority() == "" {
+	name, panel, ok := a.guardedName(r.Host)
+	if !ok || a.authority() == "" {
 		return a.deny(ctx, "origin"), nil
 	}
+	if panel != "" {
+		if code, err := a.fromOutside(ctx, &r, true); err != nil {
+			return management.Response{}, err
+		} else if code != "" {
+			return a.deny(ctx, "origin"), nil
+		}
+	}
 	p, ok := a.findPass(&a.previews.access, digest(r.Session))
-	if ok = ok && p.host == name; ok && p.site != r.Target {
+	if ok = ok && p.host == name && p.panel == panel; ok && p.site != r.Target {
 		a.mu.Lock()
 		a.previews.access = slices.DeleteFunc(a.previews.access, func(old pass) bool { return old.value == p.value })
 		a.mu.Unlock()
@@ -96,7 +110,14 @@ func (a *authenticator) previewVisit(ctx context.Context, r management.Request) 
 	if !ok {
 		return a.deny(ctx, "session"), nil
 	}
-	_, _, err := a.authenticated(ctx, p.session, false)
+	same := false
+	actor, _, err := a.authenticated(ctx, p.session, false)
+	if err == nil {
+		err = a.s.db.QueryRowContext(ctx, "SELECT generation=? FROM active_accounts WHERE id=?", p.generation, actor).Scan(&same)
+	}
+	if err == nil && !same {
+		err = sql.ErrNoRows
+	}
 	if errors.Is(err, sql.ErrNoRows) {
 		return a.deny(ctx, "session"), nil
 	}
@@ -150,11 +171,31 @@ func (a *authenticator) previewRequest(ctx context.Context, r management.Request
 	if !site.GuardedHost(name) {
 		return empty, errors.New("unexpected preview address")
 	}
+	panel, shown := a.panelOf(r.Host), name
+	if panel != "" {
+		if refused := a.publicPreview(ctx, r.Target, panel); refused != "" {
+			return a.deny(ctx, refused), nil
+		}
+		shown = strings.TrimSuffix(name, "localhost") + panel
+	}
 	if _, err = a.s.db.ExecContext(ctx, "INSERT INTO audit(actor,event,target,request,outcome) VALUES(?,'preview.open',?,?,'success')", actor, r.Target, id); err != nil {
 		return empty, err
 	}
-	a.grantPass(&a.previews.access, pass{browser, d, name, r.Target, a.now().Add(maxLife)})
-	return management.Response{Code: "preview_open", Address: name}, nil
+	v, _ := visiting(ctx)
+	a.grantPass(&a.previews.access, pass{browser, d, name, r.Target, panel, a.now().Add(maxLife), v.generation})
+	return management.Response{Code: "preview_open", Address: shown}, nil
+}
+
+// publicPreview says why a private site opens only through the tunnel.
+func (a *authenticator) publicPreview(ctx context.Context, id, panel string) string {
+	host, err := a.panelHost()
+	if err != nil || !host.PreviewMoves(ctx, id) {
+		return "preview_tunnel_wordpress"
+	}
+	if !a.previewsLead(ctx, panel) {
+		return "preview_tunnel"
+	}
+	return ""
 }
 
 // offered reports whether this session was given name for a new site.

@@ -36,8 +36,13 @@ type diskLab struct {
 
 func newDiskLab(t *testing.T) *diskLab {
 	t.Helper()
+	return diskLabAt(t, 35)
+}
+
+func diskLabAt(t *testing.T, schema int) *diskLab {
+	t.Helper()
 	ownFolders(t)
-	h := &filesLab{setupHostLab(t, 35), t, "store.test"}
+	h := &filesLab{setupHostLab(t, schema), t, "store.test"}
 	useFiles(h.setupHost)
 	_, err := h.Create(site.Spec{Domain: h.domain, Type: "php", Health: "/", Port: 8080})
 	must(t, err)

@@ -86,7 +86,7 @@ def main():
     ks('network', 'protect', '--apply')
     ks('agent', 'resume')
     enter(web)
-    assert schemas() == [30, 6], schemas()
+    assert schemas() == [30, 8], schemas()
     web.act('restart', env)
     web.act('rollback', env, None)
     assert port('shop.test') == (8080, 1)
@@ -96,8 +96,9 @@ def main():
     web.act('rollback', env, None)
     assert port('shop.test') == (8080, 2) and {c[1] for c in containers(env)} == {288}, containers(env)
     command = 'keelstead inventory upgrade --to=31'
-    for path, body in [('two-factor/enroll', {'password': web.password}),
-                       ('environments/%s/runtime/preview' % env, {'port': 9000, 'restart': True}),
+    # Accounts are in the queue, so two-factor login waits for nothing.
+    web.enroll()
+    for path, body in [('environments/%s/runtime/preview' % env, {'port': 9000, 'restart': True}),
                        ('server/credential-add/preview', {'registry': HOME, 'owner': 'team', 'username': 'robot', 'token': account['token']})]:
         status, reply = web.call('POST', path, body)
         assert (status, reply['code']) == (409, 'upgrade_required') and reply['command'].startswith(command), (path, status, reply)
@@ -108,8 +109,8 @@ def main():
         status, page = web.call('GET', 'environments/%s/%s' % (env, part))
         assert status == 200 and page['upgrade'] == command, (part, status, page)
     refused('run ' + command + ' first', 'site', 'domain', 'shop.test', '--add=www.shop.test', '--serve', '--check')
-    assert schemas() == [30, 6], schemas()
-    ok('the current programs on inventory 30: restart, rollback, memory and update work, everything new names the upgrade, and the queue stays at 6')
+    assert schemas() == [30, 8], schemas()
+    ok('the current programs on inventory 30: restart, rollback, memory and update work, everything new names the upgrade, and only the queue moved')
 
     ks('agent', 'pause')
     bid = field(ks('backup', 'create'), 'Backup')
@@ -118,8 +119,8 @@ def main():
     ks('agent', 'resume')
     assert schemas()[0] == 31 and port('shop.test') == (8080, 2)
     web.protect()
-    assert schemas() == [31, 7], schemas()
-    ok('the one-way upgrade to inventory 31 while something writes to the queue, then queue 7 with the first use of two-factor login')
+    assert schemas() == [31, 8], schemas()
+    ok('the one-way upgrade to inventory 31 while something writes to the queue, then two-factor login')
 
     # A person installs the earlier release again, against the guide.
     ks('agent', 'pause')
@@ -138,7 +139,7 @@ def main():
     run('systemctl', 'reset-failed', ok=False)
     run('systemctl', 'start', *UNITS)
     web.ready()
-    assert files_now().keys() == before.keys() and schemas() == [31, 7]
+    assert files_now().keys() == before.keys() and schemas() == [31, 8]
     ks('agent', 'resume')
     web.host = re.search(r'https://(ks-[a-z0-9-]+\.localhost):9443', ks('api', 'enable'))[1] + ':9443'
     status, body = web.enter(code=web.code())
@@ -167,7 +168,7 @@ def main():
     ks('agent', 'pause')
     saved_data(32, Writing())
     ks('agent', 'resume')
-    assert schemas() == [32, 7], schemas()
+    assert schemas() == [32, 8], schemas()
     one_story(web, 'shop.test', (9000, '/up', 288, 20))
     assert [c['id'] for c in web.credentials()] == [login] and web.call('GET', 'session')[1]['twoFactor']
     ok('the one-way upgrade to inventory 32 while something writes to the queue: the ports, the limits, the login and two-factor login stay')

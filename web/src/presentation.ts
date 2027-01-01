@@ -1,3 +1,4 @@
+import { personLabel, roleNames, type PersonRef, type Role } from './accounts.ts'
 import { dataMessages } from './dataMessages.ts'
 import { appFailure } from './appMessages.ts'
 import { fileMessages } from './fileMessages.ts'
@@ -96,6 +97,7 @@ export function jobResult(state: string, result: string, operation = '', { failu
     return 'The application password change did not finish. In Database users, choose Change password for the application and then Continue.'
   if (Object.hasOwn(dataMessages, result)) return dataMessages[result as keyof typeof dataMessages]
   if (result === 'transfer_failed') return 'The transfer failed. Check the local archive and send it again without taking a new backup.'
+  if (result === 'copy_failed') return 'The backup is saved on this server, but its copy did not reach the destination. Destinations says why. Send it again from Recovery points.'
   if (result === 'verification_failed') return 'Could not verify the local ciphertext. Check the archive before using it.'
   if (result === 'partial_backup') return 'Full server backup failed. Review the individual sets and skipped sites in Archives and attempts.'
   if (result === 'backup_failed') return 'Capture failed. Review the attempt history.'
@@ -235,6 +237,8 @@ export function jobName(job: { operation: string; scope: string }) {
   return Object.hasOwn(operations, job.operation) ? operations[job.operation] : 'Other job'
 }
 export const sourceName = (source: string) => source === 'terminal' ? 'Terminal' : source === 'dashboard' ? 'Dashboard' : source === 'ci' ? 'CI' : source === 'keelstead' ? 'Keelstead' : 'Unknown'
+// The person, or what asked instead of one.
+export const jobActor = (job: { source: string; person?: PersonRef }) => job.person ? personLabel(job.person) : sourceName(job.source)
 export const jobTarget = (job: { operation?: string; state?: string; scope: string; siteActive: boolean; domain: string }) =>
   job.siteActive ? job.domain : ['register', 'setup'].includes(job.operation!) && job.state !== 'succeeded' ? 'New application' : job.scope === 'server' ? 'Whole server' : 'Retired or removed site'
 export const viewNames = { all: 'All jobs', active: 'Active', review: 'Needs review', finished: 'Finished' }
@@ -281,10 +285,37 @@ const auditActions: Record<string, string> = {
   'ci.remove': 'CI key removed from the server',
   'ci.key': 'CI key made on the server',
   'backup.deleted': 'Old backup deleted by its schedule',
+  'destination.add': 'Destination added',
+  'destination.replace': 'Destination changed',
+  'destination.remove': 'Destination removed',
+  'destination.test': 'Destination tested',
+  'disk.limit': 'Disk limit changed',
+  'server.details': 'Server settings changed',
   'cache.purge': 'Cache purged',
   'sftp.edit': 'SFTP account changed',
   'sftp.off': 'SFTP account turned off',
   'sftp.remove': 'SFTP account removed',
+  'messages.email_saved': 'Email for alerts saved',
+  'messages.email_removed': 'Email for alerts removed',
+  'messages.slack_connected': 'Slack connected',
+  'messages.slack_removed': 'Slack disconnected',
+  'alerts.save': 'Alert saved',
+  'alerts.remove': 'Alert removed',
+  'alerts.events': 'What to report changed',
+  'site.check': 'Check of the site changed',
+  'panel.on': 'Public address turned on',
+  'panel.off': 'Public address turned off',
+  'panel.save': 'Panel access changed',
+  'firewall.on': 'Firewall turned on',
+  'firewall.off': 'Firewall turned off',
+  'firewall.add': 'Firewall rule added',
+  'firewall.edit': 'Firewall rule changed',
+  'firewall.remove': 'Firewall rule removed',
+  'firewall.keep': 'Firewall change kept',
+  'firewall.undo': 'Firewall change undone',
+  'service.agent': 'Restart of the Keelstead agent requested',
+  'service.api': 'Restart of the Keelstead API requested',
+  'service.sftp': 'Restart of file transfer requested',
   'disk.edit': 'Working copy made',
   'disk.reset': 'Unpublished changes discarded',
   'disk.create': 'File or folder created',
@@ -323,10 +354,25 @@ const auditActions: Record<string, string> = {
   'api.disable': 'Management API turned off',
   'two_factor.on': 'Two-factor login turned on',
   'two_factor.off': 'Two-factor login turned off',
-  'two_factor.remove': 'Two-factor login removed on the server'
+  'two_factor.remove': 'Two-factor login removed',
+  'operator.setup_code': 'Setup code made for the first account',
+  'account.first': 'First account created',
+  'account.add': 'User added',
+  'account.edit': 'Name, email or time zone changed',
+  'account.role': 'Role changed',
+  'account.sites': 'Sites of a user changed',
+  'account.enable': 'User enabled',
+  'account.disable': 'User disabled',
+  'account.password': 'Password changed',
+  'account.remove': 'User removed',
+  'account.notify': 'Own alerts changed',
+  'sessions.end': 'Sessions ended'
 }
 const refusals: Record<string, string> = {
   login: 'Wrong password',
+  forbidden: 'Role is not enough',
+  setup_invalid: 'Wrong setup code',
+  setup_expired: 'Setup code too old',
   throttled: 'Too many attempts',
   session: 'Session expired',
   anonymous: 'Not signed in',
@@ -345,6 +391,14 @@ const refusals: Record<string, string> = {
   credentials_stored: 'Registry credentials are still saved',
   upgrade_required: 'Inventory upgrade needed'
 }
+// A change of the role has both roles as its result: manager_to_user.
+function roleChange(outcome: string) {
+  const [from, to] = outcome.split('_to_').map((role) => roleNames[role as Role])
+  return from && to ? from + ' → ' + to : ''
+}
+export const auditOutcome = (e: { event: string; outcome: string }) => e.event === 'account.role' && roleChange(e.outcome)
+  || e.event.startsWith('account.') && roleNames[e.outcome as Role] || human(e.outcome)
 export const auditAction = (e: { event: string; outcome: string; count?: number }) =>
   e.event === 'denial' ? 'Request refused · ' + (refusals[e.outcome] || human(e.outcome)) + (e.count! > 1 ? ' (' + e.count + '×)' : '')
-    : e.event === 'backup.transition' ? 'Backup ' + jobLabel(e.outcome).toLowerCase() : auditActions[e.event]
+    : e.event === 'backup.transition' ? 'Backup ' + jobLabel(e.outcome).toLowerCase()
+    : auditActions[e.event] + (e.event === 'account.role' && roleChange(e.outcome) ? ' · ' + roleChange(e.outcome) : '')

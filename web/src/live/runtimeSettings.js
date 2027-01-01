@@ -3,6 +3,7 @@
 import { reactive, watch } from 'vue'
 import { jobResult } from '../presentation'
 import { reviewed } from '../update'
+import { may } from '../rights'
 import { runtimeProblem } from '../../dashboard/runtime.js'
 import { errors } from './refusals.js'
 import { followJob, lost } from './updates.js'
@@ -51,7 +52,7 @@ const states = reactive({})
 // A read of the site replaces its record. What its form shows must stay.
 export const keepRuntimeState = (site) => Object.defineProperty(site, 'runtimeState', {
   configurable: true, enumerable: false,
-  get() { return states[site.id] || (this.stored ? {} : { loading: true }) },
+  get() { return states[site.id] || (this.stored || !may('sites.configure') ? {} : { loading: true }) },
   set(value) { states[site.id] = value }
 })
 

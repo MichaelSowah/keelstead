@@ -10,6 +10,7 @@ export const ciReasons = {
   busy: 'Another deployment is in progress.',
   too_large: 'The ZIP is larger than 100 MiB.',
   disk_full: 'Free disk space before trying again.',
+  site_limit: 'The site has reached its disk limit.',
   vendor_missing: 'Install the Composer packages at CI and include vendor in the ZIP.',
   archive_refused: 'Check the ZIP contents and upload again.',
   check_failed: 'The new version failed its health check.',

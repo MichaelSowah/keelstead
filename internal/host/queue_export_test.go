@@ -46,9 +46,20 @@ func TestQueueExportOffline(t *testing.T) {
 		t.Fatal(e)
 	}
 	stop()
-	// Enough rows for the parent to observe a copy in progress.
+	// Since v0.8.1 the queue has accounts, and no release with queue 5 knows them.
+	if e := m.ExportQueue(ctx, out); e == nil || !strings.Contains(e.Error(), "accounts of a team") {
+		t.Fatal(e)
+	}
+	// Before its first start the queue is still the one of an earlier release.
+	old, e := os.ReadFile("../agent/testdata/queue-6.sql")
+	must(t, e)
+	must(t, os.Remove(path))
+	must(t, os.WriteFile(path, nil, 0600))
 	db, e := sql.Open("sqlite", path)
 	must(t, e)
+	_, e = db.Exec("BEGIN;" + string(old) + "COMMIT;")
+	must(t, e)
+	// Enough rows for the parent to observe a copy in progress.
 	_, e = db.Exec(`WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM n WHERE i<5000)
  INSERT INTO audit(actor,event,outcome) SELECT 'local-root','fixture',i FROM n`)
 	must(t, e)

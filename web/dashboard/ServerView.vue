@@ -20,6 +20,11 @@ export default { components: { SectionTabs, NotConnected }, setup: useDashboard 
     <NotConnected v-if="!ready" />
     <template v-else>
     <template v-if="s.page === 'Overview' && s.tab === 'Summary'">
+      <div v-if="s.rights?.server !== false && s.panelAccess?.suggest" class="banner taskRow bottom domainSuggestion" role="status">
+        <span>Recommended: set a panel domain to open this dashboard at your own address.</span>
+        <UButton class="link" variant="link" @click="go('Security', null, 'Panel access')">Set panel domain</UButton>
+        <UButton class="ic" variant="link" aria-label="Dismiss suggestion" @click="s.panelAccess.dismiss()"><Icon name="x" /></UButton>
+      </div>
       <div class="card pad bottom serverFacts">
         <div class="row">
           <span class="servericon"><Icon name="server" /></span>
@@ -110,7 +115,7 @@ export default { components: { SectionTabs, NotConnected }, setup: useDashboard 
           color="neutral"
           v-for="issue in issues"
           class="guideLink"
-          @click="go(issue.page, issue.a)"
+          @click="go(issue.page, issue.tab?null:issue.a, issue.tab)"
         >
           <Icon :name="issue.icon" />
           <strong>{{ issue.a.name }}</strong>
@@ -127,4 +132,6 @@ export default { components: { SectionTabs, NotConnected }, setup: useDashboard 
 <style scoped>
 .databaseHealth .between + .between {margin-top:14px;padding-top:14px;border-top:1px solid var(--line)}
 .databaseHealth p {margin-top:12px;overflow-wrap:anywhere}
+.domainSuggestion { background: var(--light); color: var(--ink); }
+.domainSuggestion .ic { margin-left: auto; }
 </style>

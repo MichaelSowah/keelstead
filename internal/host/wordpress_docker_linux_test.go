@@ -91,12 +91,20 @@ func (x *wordpressDocker) ask(t *testing.T, method, address string, form url.Val
 
 func (x *wordpressDocker) answer(t *testing.T, method, address string, form url.Values, cookies map[string]string) (int, string, string) {
 	t.Helper()
+	return x.answerAt(t, strings.TrimPrefix(x.php(t, `echo WP_HOME;`), "https://"), method, address, "application/x-www-form-urlencoded", form.Encode(), cookies)
+}
+
+func (x *wordpressDocker) answerAt(t *testing.T, host, method, address, kind, body string, cookies map[string]string) (int, string, string) {
+	t.Helper()
 	s := x.now()
-	r, err := http.NewRequestWithContext(t.Context(), method, fmt.Sprintf("http://127.0.0.1:%d%s", s.Active.Port, address), strings.NewReader(form.Encode()))
+	r, err := http.NewRequestWithContext(t.Context(), method, fmt.Sprintf("http://127.0.0.1:%d%s", s.Active.Port, address), strings.NewReader(body))
 	must(t, err)
-	r.Host = strings.TrimPrefix(x.php(t, `echo WP_HOME;`), "https://")
-	if form != nil {
-		r.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	r.Host = host
+	if body != "" {
+		r.Header.Set("Content-Type", kind)
+	}
+	if nonce := cookies["nonce"]; nonce != "" {
+		r.Header.Set("X-WP-Nonce", nonce)
 	}
 	for name, v := range cookies {
 		r.Header.Add("Cookie", name+"="+v)
@@ -200,6 +208,65 @@ func (x *wordpressDocker) logins(t *testing.T, private bool) {
 	}
 	if got := x.php(t, `global $wpdb; echo $wpdb->get_var("SELECT COUNT(*) FROM {$wpdb->base_prefix}options WHERE option_name LIKE 'keelstead\\_login\\_%'");`); got != "0" {
 		t.Fatal("left", got)
+	}
+}
+
+// second opens a private site below the public address of the dashboard: the login,
+// wp-admin, the editor and the shop name that address everywhere, and the database
+// never learns it.
+func (x *wordpressDocker) second(t *testing.T) {
+	t.Helper()
+	own := strings.TrimPrefix(x.php(t, `echo WP_HOME;`), "https://")
+	name, _, _ := strings.Cut(own, ".")
+	host := name + ".panel.example.com"
+	cookies := map[string]string{}
+	ask := func(method, address, kind, body string) (int, string, string) {
+		t.Helper()
+		code, to, text := x.answerAt(t, host, method, address, kind, body, cookies)
+		if at := strings.Index(text, name+".localhost"); at >= 0 || strings.Contains(to, ".localhost") {
+			t.Errorf("%s names the other address: to %q, %.160q", address, to, text[max(0, at-40):])
+		}
+		return code, to, text
+	}
+	const form, page = "application/x-www-form-urlencoded", "/wp-login.php?keelstead=login"
+	ask("GET", page, "", "")
+	pass, err := x.ManagementWordPressLogin(t.Context(), x.now().ID, "", "")
+	must(t, err)
+	if code, to, _ := ask("POST", page, form, url.Values{"pass": {pass}}.Encode()); code != http.StatusFound || to != "https://"+host+"/wp-admin/" {
+		t.Fatal(code, to)
+	}
+	pages := map[string]string{}
+	for _, address := range []string{"/", "/shop/", "/wp-admin/", "/wp-admin/plugins.php", "/wp-admin/post-new.php", "/wp-admin/options-general.php", "/wp-admin/customize.php", "/wp-admin/upload.php", "/wp-json/", "/feed/"} {
+		code, to, text := ask("GET", address, "", "")
+		if strings.Contains(to, "page=wc-admin") {
+			code, to, text = ask("GET", address, "", "")
+		}
+		pages[address] = text
+		if code != http.StatusOK || !strings.Contains(text, host) && !strings.Contains(text, strings.ReplaceAll(host, ":", "%3A")) {
+			t.Errorf("%s: %d to %q, %d bytes", address, code, to, len(text))
+		}
+	}
+	// WordPress sends strangers to its login, and back.
+	if code, to, _ := x.answerAt(t, host, "GET", "/wp-admin/", "", "", nil); code != http.StatusFound || to != "https://"+host+"/wp-login.php?redirect_to=https%3A%2F%2F"+host+"%2Fwp-admin%2F&reauth=1" {
+		t.Error(code, to)
+	}
+	nonce := regexp.MustCompile(`createNonceMiddleware\(\s*"([0-9a-f]+)"`).FindStringSubmatch(pages["/wp-admin/post-new.php"])
+	if nonce == nil {
+		t.Fatal("no nonce in the editor")
+	}
+	cookies["nonce"] = nonce[1]
+	code, to, text := ask("POST", "/wp-json/wp/v2/posts", "application/json", `{"title":"Second","slug":"second","status":"publish","content":"<a href=\"https://`+host+`/kept/\">kept</a>"}`)
+	if code != http.StatusCreated || !strings.HasPrefix(to, "https://"+host+"/wp-json/") || !strings.Contains(text, `https:\/\/`+host) {
+		t.Fatalf("%d %q %.300s", code, to, text)
+	}
+	if code, _, text = ask("GET", "/second/", "", ""); code != http.StatusOK && code != http.StatusMovedPermanently {
+		t.Error(code, len(text))
+	}
+	got := x.php(t, `global $wpdb; $p = get_page_by_path("second", OBJECT, "post"); echo $p->post_content, "|", $p->guid, "|";
+		foreach ($wpdb->get_col("SHOW TABLES") as $table) { foreach ($wpdb->get_results("SELECT * FROM `+"`$table`"+`", ARRAY_A) as $row) { if (str_contains(serialize($row), "panel.example.com")) echo $table, " "; } }
+		wp_delete_post($p->ID, true);`)
+	if content, rest, _ := strings.Cut(got, "|"); content != `<a href="https://`+own+`/kept/">kept</a>` || !strings.HasPrefix(rest, "https://"+own+"/") || !strings.HasSuffix(rest, "|") {
+		t.Fatalf("the database knows the other address: %q", got)
 	}
 }
 
@@ -363,6 +430,7 @@ func TestWordPressDocker(t *testing.T) {
 		t.Fatal(got)
 	}
 	x.logins(t, true)
+	x.second(t)
 	x.domain = "shop.test"
 	x.good(t, "7.2", home, password)
 

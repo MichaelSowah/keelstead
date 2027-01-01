@@ -1,13 +1,13 @@
 <template>
   <!-- Keep sample credentials out of the form model, job and history. -->
   <label class="reviewPassword">
-    Operator password
+    Your password
     <UInput
       type="password"
       autocomplete="new-password"
       class="controlField ksInput"
       variant="none"
-      aria-label="Operator password"
+      aria-label="Your password"
       placeholder="Use a test password"
       required
     />

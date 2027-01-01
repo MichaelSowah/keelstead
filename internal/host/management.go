@@ -316,6 +316,9 @@ func ToggleAPI(ctx context.Context, on bool) (string, error) {
 		revokeErr := disableAccess(ctx)
 		err := Sites().inventoryContext(asCaller(ctx, apiDisable), true, func(db *inventory.Store, h inventory.Server) error {
 			shutdown := errors.Join(apiSocket(ctx, false), disableRoutes(ctx, db, h, routing.System().Toggle))
+			if shutdown == nil {
+				shutdown = Sites().recoverPanel(ctx, db, h)
+			}
 			// Revoke under the writer too if a concurrent enable committed.
 			if revokeErr != nil || adminEnabled(ctx) {
 				revokeErr = disableAccess(ctx)
@@ -367,7 +370,10 @@ func ToggleAPI(ctx context.Context, on bool) (string, error) {
 			return err
 		}
 		defer admin.Close()
-		if err = admin.Ready(ctx); err != nil {
+		first := false
+		if err = admin.Ready(ctx); errors.Is(err, agent.ErrNoAccount) {
+			first = true
+		} else if err != nil {
 			return err
 		}
 		if err = probe("/usr/bin/systemctl", "is-active", "--quiet", "keelstead-password.socket"); err != nil {
@@ -406,6 +412,13 @@ func ToggleAPI(ctx context.Context, on bool) (string, error) {
 			return errors.Join(err, router.Toggle(recovery, base, h.ID, false, nil), apiSocket(recovery, false))
 		}
 		message = fmt.Sprintf("Management probe %s (operator login available)\nDashboard %s\nCaddy root SHA-256 %s", target.URL(), target.DashboardURL(), fingerprint)
+		if first {
+			code, err := admin.SetupCode(ctx)
+			if err != nil {
+				return err
+			}
+			message += "\n" + agent.SetupMessage(code)
+		}
 		return nil
 	})
 	return message, err

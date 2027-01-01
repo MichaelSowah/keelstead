@@ -26,7 +26,7 @@ func newScopes(t *testing.T) *scopeLab {
 	l.second.Environment = uuid.NewString()
 	l.stage.Environment = uuid.NewString()
 	l.stage.Source = &UploadSource{Version: 1, Production: l.first.Environment, ProductionRevision: 2, Baseline: uuid.NewString()}
-	must(t, l.s.db.QueryRow("SELECT id,generation FROM operator").Scan(&l.actor, &l.generation))
+	must(t, l.s.db.QueryRow("SELECT id,generation FROM accounts").Scan(&l.actor, &l.generation))
 	return l
 }
 
@@ -175,7 +175,7 @@ func TestServerScopeIdentity(t *testing.T) {
 		}
 	}
 	row := historyRow{operation: "host-verify", server: h.Server, inventory: h.Inventory, environment: h.Server, domain: name}
-	if _, ok := row.target(); ok || row.summary(false).Scope != "server" {
+	if _, ok := row.target(); ok || row.summary(false, nil).Scope != "server" {
 		t.Fatal("customer lookup for server label")
 	}
 	a := l.add("host-verify", h)

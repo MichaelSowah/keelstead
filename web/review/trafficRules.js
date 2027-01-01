@@ -16,7 +16,7 @@ export function trafficRules(site) {
     const bad = password === 'wrong'
     pending(m, () => {
       if (bad) {
-        m.error = 'The operator password is not correct.'
+        m.error = 'The password is not correct.'
         return
       }
       m.rows = m.rows.filter((r) => r.id !== id)

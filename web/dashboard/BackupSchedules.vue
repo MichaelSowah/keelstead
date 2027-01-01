@@ -1,4 +1,5 @@
 <script setup>
+import {scheduleTime,scheduleStamp} from './team.js'
 import { vFocusFirst } from './focusFirst.js'
 import { computed, ref, watch } from 'vue'
 import { estimate, passwordNeeded, formatSize, nextRun } from './retention.js'
@@ -31,7 +32,7 @@ const retentionName = (n) => (n ? n + ' days' : 'Manual')
 const timeOf = (row) =>
   row.frequency === 'Hourly'
     ? 'minute ' + row.minute
-    : (row.frequency === 'Weekly' ? row.weekday + ' ' : '') + row.time
+    : (row.frequency === 'Weekly' ? row.weekday + ' ' : '') + scheduleTime(row.time)
 function edit(remove = false) {
   emit('reset')
   removing.value = remove
@@ -73,7 +74,7 @@ function send(e) {
         <div>
           <strong>{{ model.scope }}</strong>
           <p v-if="original">
-            {{ original.frequency }} · {{ timeOf(original) }} UTC · {{ original.destination }} ·
+            {{ original.frequency }} · {{ timeOf(original) }} · {{ original.destination==='Local'?'Only on this server':original.destination }} ·
             {{ retentionName(original.retention) }} · {{ original.status }}
           </p>
           <p v-else>No scheduled backups.</p>
@@ -81,7 +82,7 @@ function send(e) {
             <span class="badge">{{ model.state }}</span> {{ model.note }}
           </p>
           <small v-if="model.next || model.last">{{
-            [model.next && 'Next run ' + model.next, model.last && 'Last run ' + model.last].filter(Boolean).join(' · ')
+            [model.next && 'Next run ' + scheduleStamp(model.next), model.last && 'Last run ' + model.last].filter(Boolean).join(' · ')
           }}</small>
         </div>
         <div class="row wrap">
@@ -140,7 +141,7 @@ function send(e) {
             >
             <label v-else class="taskField"
               >Time (UTC)<input class="taskInput" type="time" aria-label="Time" required v-model="d.time"
-            /></label>
+            /><small>{{scheduleTime(d.time)}}</small></label>
             <label class="taskField"
               >Retention<select v-model="d.retention" class="taskInput" aria-label="Retention">
                 <option
@@ -157,7 +158,7 @@ function send(e) {
             >
             <label
               v-for="[field, options, title] in [
-                ['destination', model.destinations, 'Destination'],
+                ['destination', model.destinations.map(n=>({label:n==='Local'?'Only on this server':n,value:n})), 'Destination'],
                 ['status', ['Enabled', 'Disabled'], 'Status']
               ]"
               :key="field"
@@ -193,10 +194,10 @@ function send(e) {
             </p>
             </template>
             <p>Only backups of this schedule are deleted. The newest two that passed a check always stay.</p>
-            <p v-if="d.destination !== 'Local'">
+            <p v-if="d.destination==='Off-site'">
               Copies there are not deleted. Set an expiry rule at your provider.
             </p>
-            <p v-if="d.status === 'Enabled' && nextRun(d)">Next run {{ nextRun(d) }}.</p>
+            <p v-if="d.status === 'Enabled' && nextRun(d)">Next run {{ scheduleStamp(nextRun(d)) }}.</p>
             <p v-if="d.status === 'Enabled'">A missed run may start when you save. All times are UTC.</p>
           </div>
           <OperatorFields v-if="password" :sample="sample" />

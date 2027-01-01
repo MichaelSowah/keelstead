@@ -120,7 +120,7 @@ func TestRoutingApply(t *testing.T) {
 		must(t, err)
 		_, err = l.s.db.Exec("UPDATE api_actions SET state='failed',outcome=? WHERE job=?", code, id)
 		must(t, err)
-		status, err := l.queue.managementJob(t.Context(), reader, id)
+		status, err := l.queue.managementJob(t.Context(), reader, everything, id)
 		must(t, err)
 		if status.Operation != "routing-apply" || status.ResultCode != code {
 			t.Fatalf("%+v", status)

@@ -210,7 +210,7 @@ function publish() {
   <section ref="heading" tabindex="-1" class="guide addSiteDraft" aria-label="Add site">
     <CreateSite v-if="flow.page === 'new' || flow.page === 'configure'" :flow="flow">
       <template v-if="connected || fromFiles(f)" #notice>{{ f.private
-        ? 'Only you can open it, while you are signed in to Keelstead.'
+        ? 'Opens only after signing in to Keelstead.'
         : 'Keelstead checks the site privately before visitors can reach it.' }}</template>
     </CreateSite>
     <SetupProgress v-else-if="flow.page === 'progress'" />
@@ -240,7 +240,7 @@ function publish() {
         <dl>
           <div>
             <dt>Access</dt>
-            <dd>{{ f.private ? 'Only me for now' : 'Everyone' }}</dd>
+            <dd>{{ f.private ? 'Private for now' : 'Everyone' }}</dd>
           </div>
           <div>
             <dt>{{ sources[f.source] }}</dt>

@@ -8,7 +8,6 @@ import (
 	"context"
 	"database/sql/driver"
 	"encoding/base32"
-	"errors"
 	"fmt"
 	"os"
 	"os/exec"
@@ -56,7 +55,7 @@ type factorLab struct {
 }
 
 func newFactorLab(t *testing.T) *factorLab {
-	l := &factorLab{authLab: newAuth(t), host: &schemaHost{fake: &fake{}, schema: 31}}
+	l := &factorLab{authLab: newAuth(t), host: &schemaHost{&fake{}}}
 	l.queue.host = l.host
 	// The middle of a step, so that a test can move a few seconds.
 	l.at = time.Unix(l.at.Unix()/codePeriod*codePeriod+10, 0)
@@ -164,7 +163,7 @@ func TestTwoFactorEnroll(t *testing.T) {
 
 	assertCount(t, l.s.db, 1, "second_factor WHERE step=?", codeStep(l.at))
 	assertCount(t, l.s.db, 1, "sessions")
-	assertCount(t, l.s.db, 1, "audit WHERE event='two_factor.on' AND actor=(SELECT id FROM operator)")
+	assertCount(t, l.s.db, 1, "audit WHERE event='two_factor.on' AND actor=(SELECT id FROM accounts)")
 	if len(l.enrollments) != 0 || len(l.reviews) != 0 {
 		t.Fatal("kept something of an ended session")
 	}
@@ -215,44 +214,6 @@ func TestTwoFactorEnrollmentEnds(t *testing.T) {
 	assertCount(t, l.s.db, 0, "second_factor")
 }
 
-// On inventory 30 everything of v0.4.2 works, and only the new controls ask
-// for the upgrade. The agent need not restart after it.
-func TestTwoFactorNeedsUpgrade(t *testing.T) {
-	l := newFactorLab(t)
-	l.host.schema = 30
-	token := l.check(l.credentials(), "login_ok").Token
-	for _, action := range []string{"two_factor_enroll", "two_factor_confirm", "two_factor_off"} {
-		r := l.inSession(action, token)
-		if action != "two_factor_confirm" {
-			r.Password = []byte(testPassword)
-		}
-		if action != "two_factor_enroll" {
-			r.Code = []byte("123456")
-		}
-		if res := l.check(r, "upgrade_required"); res.Command != "keelstead inventory upgrade --to=31" {
-			t.Fatal(res.Command)
-		}
-	}
-	l.host.failed = errors.New("locked")
-	r := l.inSession("two_factor_enroll", token)
-	r.Password = []byte(testPassword)
-	l.check(r, "unavailable")
-	if queueVersion(t, l.s) != 6 {
-		t.Fatal("moved early")
-	}
-	if n, err := l.admin.RemoveTwoFactor(t.Context()); n != (RemovedFactor{}) || err != nil {
-		t.Fatal(n, err)
-	}
-	assertCount(t, l.s.db, 1, "sessions")
-	// A code while two-factor login is off is ignored.
-	l.signIn([]byte("123456"), "login_ok")
-	l.host.schema, l.host.failed = 31, nil
-	l.turnedOn()
-	if queueVersion(t, l.s) != 7 {
-		t.Fatal("not moved")
-	}
-}
-
 func TestSignInWithCode(t *testing.T) {
 	l := newFactorLab(t)
 	l.turnedOn()
@@ -271,7 +232,7 @@ func TestSignInWithCode(t *testing.T) {
 		t.Fatal("hashed without a code")
 	}
 	assertCount(t, l.s.db, 1, "second_factor WHERE failures=0 AND wrong=0")
-	assertCount(t, l.s.db, 1, "operator WHERE failures=0")
+	assertCount(t, l.s.db, 1, "accounts WHERE failures=0")
 
 	for _, steps := range []int64{-1, 0, 1} {
 		l.signIn(l.code(steps), "login_ok")
@@ -351,7 +312,7 @@ func TestCodeUsedOnceTogether(t *testing.T) {
 // The same code cannot sign in and confirm an action either.
 func TestReauthWithCode(t *testing.T) {
 	l, h, r := actionLab(t)
-	host := &factorHost{actionFixture: h, schemaHost: schemaHost{schema: 31}}
+	host := &factorHost{actionFixture: h}
 	l.queue.host = host
 	f := &factorLab{authLab: l, host: &host.schemaHost}
 	l.at = time.Unix(l.at.Unix()/codePeriod*codePeriod+10, 0)
@@ -370,7 +331,7 @@ func TestReauthWithCode(t *testing.T) {
 	}
 	valid := func(code bool) bool {
 		var generation int64
-		must(t, l.s.db.QueryRow("SELECT generation FROM operator").Scan(&generation))
+		must(t, l.s.db.QueryRow("SELECT generation FROM accounts").Scan(&generation))
 		l.mu.Lock()
 		defer l.mu.Unlock()
 		return l.validGrantLocked(digest(r.Session), generation, code, v.Key, "env-unset", r.Target, testDigest)
@@ -570,13 +531,13 @@ func TestRemoveTwoFactor(t *testing.T) {
 	}
 	_ = token
 
-	if removed, err := l.admin.RemoveTwoFactor(t.Context()); !removed.Removed || err != nil {
+	if removed, err := l.admin.RemoveTwoFactor(t.Context(), ""); !removed.Removed || err != nil {
 		t.Fatal(removed, err)
 	}
 	assertCount(t, l.s.db, 0, "second_factor")
 	assertCount(t, l.s.db, 0, "sessions")
 	assertCount(t, l.s.db, 1, "audit WHERE event='two_factor.remove' AND actor='local-root'")
-	if removed, err := l.admin.RemoveTwoFactor(t.Context()); removed != (RemovedFactor{}) || err != nil {
+	if removed, err := l.admin.RemoveTwoFactor(t.Context(), ""); removed != (RemovedFactor{}) || err != nil {
 		t.Fatal(removed, err)
 	}
 	assertCount(t, l.s.db, 1, "audit WHERE event='two_factor.remove'")
@@ -586,7 +547,7 @@ func TestRemoveTwoFactor(t *testing.T) {
 	l.at = l.at.Add(time.Minute)
 	l.turnedOn()
 	l.hash = func(ctx context.Context, s, p []byte) ([]byte, error) {
-		_, err := l.admin.RemoveTwoFactor(ctx)
+		_, err := l.admin.RemoveTwoFactor(ctx, "")
 		must(t, err)
 		return testHash(ctx, s, p)
 	}
@@ -601,7 +562,7 @@ func TestRemovalTellsOfWrongCodes(t *testing.T) {
 	l := newFactorLab(t)
 	remove := func(wrong, shown int64, last time.Time) {
 		t.Helper()
-		got, err := l.admin.RemoveTwoFactor(t.Context())
+		got, err := l.admin.RemoveTwoFactor(t.Context(), "")
 		must(t, err)
 		if !got.Removed || got.WrongCodes != wrong || got.Shown != shown || !got.Last.Equal(last) {
 			t.Fatalf("%+v, want %d %d %s", got, wrong, shown, last)
@@ -657,7 +618,7 @@ func TestTwoFactorOnDuringSignIn(t *testing.T) {
 // A second factor that cannot be opened keeps everyone out. It never counts
 // as switched off.
 func TestDamagedSecondFactor(t *testing.T) {
-	for _, change := range []string{"UPDATE second_factor SET secret=x'00'", "UPDATE operator SET id='other'", "DROP TABLE second_factor"} {
+	for _, change := range []string{"UPDATE second_factor SET secret=x'00'", "UPDATE accounts SET id='other'; UPDATE second_factor SET account='other'", "DROP TABLE second_factor"} {
 		l := newFactorLab(t)
 		l.turnedOn()
 		r := l.credentials()
@@ -686,7 +647,7 @@ func TestTwoFactorSecretsStayInside(t *testing.T) {
 	if out.Len() == 0 || strings.Contains(out.String(), key) || strings.Contains(out.String(), string(l.code(0))) {
 		t.Fatal(out.String())
 	}
-	events, err := l.s.auditEvents(t.Context(), auditPage)
+	events, err := l.s.auditEvents(t.Context(), everything, auditFilter{}, auditPage)
 	must(t, err)
 	if !slices.ContainsFunc(events, func(e management.AuditEvent) bool { return e.Event == "two_factor.on" }) {
 		t.Fatal("the audit page hides it")
@@ -700,16 +661,18 @@ var factorSteps = map[string]struct {
 	writes        []string
 	before, after string
 }{
-	"on":     {[]string{"UPDATE ON operator", "INSERT ON second_factor", "DELETE ON sessions", "INSERT ON audit"}, "off", "on"},
-	"signin": {[]string{"UPDATE ON operator", "UPDATE ON second_factor", "INSERT ON sessions", "INSERT ON audit"}, "on", "signed in"},
-	"wrong":  {[]string{"UPDATE ON operator", "UPDATE ON second_factor", "INSERT ON denials"}, "on", "wrong"},
-	"off":    {[]string{"UPDATE ON operator", "UPDATE ON second_factor", "DELETE ON second_factor", "INSERT ON audit"}, "on", "off"},
-	"remove": {[]string{"UPDATE ON operator", "DELETE ON second_factor", "DELETE ON sessions", "INSERT ON audit"}, "on", "off"},
+	"on":     {[]string{"UPDATE ON accounts", "INSERT ON second_factor", "DELETE ON sessions", "INSERT ON audit"}, "off", "on"},
+	"signin": {[]string{"UPDATE ON accounts", "UPDATE ON second_factor", "INSERT ON sessions", "INSERT ON audit"}, "on", "signed in"},
+	"wrong":  {[]string{"UPDATE ON accounts", "UPDATE ON second_factor", "INSERT ON denials"}, "on", "wrong"},
+	"off":    {[]string{"UPDATE ON accounts", "UPDATE ON second_factor", "DELETE ON second_factor", "INSERT ON audit"}, "on", "off"},
+	"remove": {[]string{"UPDATE ON accounts", "DELETE ON second_factor", "DELETE ON sessions", "INSERT ON audit"}, "on", "off"},
 }
 
 func factorState(t *testing.T, l *factorLab) string {
 	t.Helper()
-	f, err := l.s.factor(t.Context(), l.s.db)
+	var person string
+	must(t, l.s.db.QueryRow("SELECT id FROM accounts").Scan(&person))
+	f, err := l.s.factor(t.Context(), l.s.db, person)
 	must(t, err)
 	var sessions int
 	must(t, l.s.db.QueryRow("SELECT count(*) FROM sessions").Scan(&sessions))
@@ -730,9 +693,9 @@ func TestTwoFactorKilled(t *testing.T) {
 	secret := bytes.Repeat([]byte{7}, factorSecret)
 	key := bytes.Repeat([]byte{9}, 32)
 	open := func(path string) *factorLab {
-		q, err := Open(path, key, &schemaHost{fake: &fake{}, schema: 31})
+		q, err := Open(path, key, &schemaHost{&fake{}})
 		must(t, err)
-		l := &factorLab{authLab: &authLab{t: t, at: time.Unix(fixed, 0), admin: &Admin{q.store.db}}, host: &schemaHost{schema: 31}, secret: secret}
+		l := &factorLab{authLab: &authLab{t: t, at: time.Unix(fixed, 0), admin: &Admin{q.store.db}}, host: &schemaHost{}, secret: secret}
 		l.authenticator = &authenticator{queue: q, s: q.store, hash: testHash, now: func() time.Time { return l.at }, authority: func() string { return authority }}
 		return l
 	}
@@ -754,7 +717,7 @@ func TestTwoFactorKilled(t *testing.T) {
 			r.Password, r.Code = []byte(testPassword), l.code(1)
 			l.check(r, "two_factor_saved")
 		case "remove":
-			_, err := l.admin.RemoveTwoFactor(t.Context())
+			_, err := l.admin.RemoveTwoFactor(t.Context(), "")
 			must(t, err)
 		}
 	}

@@ -191,6 +191,20 @@ func TestEnvironmentUpgradeAndIsolation(t *testing.T) {
 	if len(recent) != 1 || recent[0] != releases[0] {
 		t.Fatal(recent)
 	}
+	php, e := db.Site("php.test")
+	must(e)
+	for own, want := range map[string]int{got.ID: 2, php.ID: 0, archived.ID: 0} {
+		recent, e = db.RecentReleasesOf(context.Background(), []string{own}, 25)
+		must(e)
+		if len(recent) != want {
+			t.Fatal(recent)
+		}
+	}
+	recent, e = db.RecentReleasesOf(context.Background(), []string{got.ID}, 1)
+	must(e)
+	if len(recent) != 1 || recent[0] != releases[0] {
+		t.Fatal(recent)
+	}
 	var archiveID string
 	must(db.db.QueryRow("SELECT site_id FROM archived_sites WHERE domain=?", archived.Domain).Scan(&archiveID))
 	if archiveID != archived.ID {

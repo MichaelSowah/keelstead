@@ -99,7 +99,12 @@ func (s *Store) CheckNew(ctx context.Context) error {
 	}
 	for _, name := range tables {
 		var used bool
-		if err = s.db.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM "`+name+`")`).Scan(&used); err != nil {
+		unchanged := ""
+		if name == "metric_alerts" {
+			// Every new server has the one for the disk.
+			unchanged = " WHERE (id,metric,threshold,email,slack,enabled) IS NOT (" + diskAlert + ",1)"
+		}
+		if err = s.db.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM "`+name+`"`+unchanged+`)`).Scan(&used); err != nil {
 			return err
 		}
 		if used {

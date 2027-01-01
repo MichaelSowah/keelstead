@@ -36,6 +36,62 @@ The file of `nftables.service` on Ubuntu removes every rule of the server when i
 - **After its first start, after a stop and after `nft flush ruleset`,** it is not. Run `keelstead network protect --apply`. `keelstead doctor` reports the missing rules.
 - **Docker's own rules** are removed too. They keep sites apart from each other, and Keelstead cannot load them. Restart Docker after each of these, which interrupts the sites. So avoid this service on a server with sites, or enable it before a reboot: then it runs before Docker.
 
+### The firewall of the server
+
+**New in v0.8.1.** The dashboard shows and changes the firewall through UFW, the firewall that Ubuntu brings. It stays off until an administrator turns it on under **Security → Firewall**. Every change needs the password and, with two-factor login, a code.
+
+- **Turning it on** refuses all incoming connections except the web (80 and 443, also UDP 443 for HTTP/3), the ports where SSH really listens, file transfer on 2222 while an account is on, and the programs you tick. If you already have a rule for one of these ports, Keelstead leaves that rule as it is. A rule that opens every port for one address or one network interface does not count, so these ports are opened beside it. What UFW already has for outgoing connections stays, which is to allow them unless you changed it.
+- **Ports that Docker publishes stay open.** Docker has its own rules, which come before those of UFW. Keelstead publishes its containers only on the server itself, so this is only about containers you started yourself. Publish those on `127.0.0.1` to close them.
+- **A change that could lock you out is undone after two minutes** unless somebody chooses **Keep**. That is every change that turns the firewall on, or closes or narrows SSH, 80 or 443. An open SSH connection goes on even if the new rules would refuse it, so it proves nothing. At least one address that was connected by SSH before the change must be let in by the rules, or connect once more. Otherwise **Keep** asks for that first. Strangers who try passwords over SSH at that moment do not matter. Keep and Undo need only a signed-in administrator.
+- **The undo needs only the disk.** `keelstead-firewall-undo.timer` starts it, so it also works while the agent is stopped. After a restart of the server within the two minutes the change is undone at once. `keelstead doctor` warns if the two units are missing. Until they are there, such a change is refused.
+- **Rules from the terminal stay.** They are in the list with the word Terminal. Keelstead can change simple ones, which makes them its own. Others, for example with a network interface or `limit`, are only shown. A rule that changed since you saw it is not touched.
+- **Keelstead only uses single UFW commands.** It never uses `ufw reset`, never writes the files of UFW and never starts `nftables.service`, which would [remove the rules of Docker](#other-network-rules). The rules between sites and server stay beside it.
+- **IPv6:** if UFW leaves it out while the server uses it, Keelstead does not turn the firewall on, because every port would stay open there. Set `IPV6=yes` in `/etc/default/ufw` first.
+- **If you turn on file transfer later,** add a rule for port 2222 yourself.
+- **If UFW is missing,** run `sudo apt install ufw`. If another firewall such as firewalld is active, Keelstead changes nothing.
+
+If you are locked out after all, use the console of your provider and run `sudo ufw disable`.
+
+### The public address of the dashboard
+
+**New in v0.8.1.** The dashboard always answers through the SSH tunnel. Under **Security → Panel access** an administrator can also give it an address on the internet, such as `panel.example.com`. This is off at first. Turning it on needs the password and, with two-factor login, a code. It needs [inventory schema 40](CLI.md#inventory-schema-40).
+
+**What the password alone costs:** then only the password of an account keeps strangers out, and the sign-in page is open to everybody. Everything below is your choice and off at first.
+
+- **Basic authentication:** one name and password for the whole team, asked before the sign-in page. Private previews have names of their own, where a browser would not send it. There the session of the dashboard is asked for. Keelstead keeps only a hash, sealed, and never shows the password again.
+- **Only these networks:** everybody else gets a refusal. If you leave out the address you are using, Keelstead saves it and says that you need the tunnel from now on.
+- **Two-factor login** belongs to each person, in the account settings.
+- **Session timeout:** 15, 30 or 60 minutes without activity, for the tunnel too. After 12 hours everybody signs in again.
+
+**Turning it on** takes three steps: the domain leads to this server and nothing else here uses it, Caddy gets a certificate, and the address answers when this server tries it. If one fails, everything is as before and the page names the step and the reason. Caddy renews the certificate. The [alert](JOBS.md#alerts) for certificates covers it.
+
+**The tunnel does not depend on it.** The address has its own state file and its own block in Caddy. Whatever is wrong with the domain, the certificate or the protection, the tunnel still works. `keelstead api public --off` also works without the agent and the dashboard. `keelstead api disable` stops the dashboard at both addresses. The public one then answers only with an error and keeps its name until you turn it off.
+
+What holds at the public address:
+
+- **Every path is guarded,** also static files: before anything answers, the agent checks host name, networks and basic authentication. If the agent does not answer, nothing does. Another host name gets an empty 421. HTTP only redirects.
+- **A session belongs to the address where it began.** The cookies have different names, and the agent refuses one of the other address. Turning the address off ends its sessions.
+- **The address of a visitor comes from Caddy.** What a visitor writes into that header is replaced. Only if the connection comes from a network of Cloudflare does Keelstead believe the address that Cloudflare reports. That list is the same as for sites.
+- **No site can take the name,** also not as a further name, a redirect or a wildcard, as long as the address is on.
+- **Browsers remember HTTPS** for 30 days and only for this one name (HSTS). Nothing is cached, and search engines are asked to stay away.
+- **The page for the first account** never answers there.
+
+**Wrong passwords at the public address** count for the address of the visitor. IPv6 counts by /64, and from 16 on also by /48. The wait doubles from one second to 15 minutes and is forgotten after an hour. They never touch the count of the tunnel, and a new address never waits for the mistakes of others. After 20 wrong passwords of strangers in an hour for one account, each address that was wrong waits longer. A browser that signed in before has a count of its own for 90 days. Its cookie opens nothing. With two-factor login the page sends the password first, which counts as wrong until the code comes. Then that is taken back.
+
+**What remains:**
+
+- The passwords are checked one at a time. The tunnel and people who are signed in come first, then known browsers, then strangers. Somebody with very many addresses can still keep a browser that never signed in from getting a turn. Use a known browser, the tunnel, or limit the networks.
+- At most 64 requests are open at this address at once, and at most half of them from one visitor address. A flood from a few addresses can fill it. The private previews below it have 512 places of their own, as one page can load 250 files at once. The tunnel has places of its own too.
+- Each password that a stranger tries costs the server 64 MiB of memory and some processor time for a moment, one after the other. `keelstead operator reset` waits up to 15 seconds for its turn. If it is still busy, run `keelstead api public --off` first.
+- Sites and previews below the panel domain, such as `app.panel.example.com`, count as the same site for a browser. They cannot read or use your session, but a hostile one can sign you out by filling up your cookies. Give sites of other people another domain.
+- People behind the same router or VPN share one count.
+- A long answer of a private preview that began before you signed out may run to its end.
+- Basic authentication is checked with every request, and a wrong one waits like a wrong password.
+
+**Private previews** open there too if `*.panel.example.com` also leads to this server. Each has its own name, its own cookie and the same [guard](#private-previews), and gets its certificate when somebody opens it first. Only names of sites that exist can ask for one. Every certificate is listed in [public logs](https://certificate.transparency.dev/), so these names, and with them the IDs of the sites, can be seen by everybody. They open nothing. Without that DNS record they open only through the tunnel.
+
+**A private WordPress site** knows one address, `site-….localhost:9443`, and saves it in its database. When it is opened below the panel domain, the settings file of Keelstead changes the other address to this one in everything that the browser sends, and back in the pages, styles, scripts, JSON and XML that it gets. So the database keeps one address, whichever one you work at. Files to download stay as they are and name the saved address. It needs the WordPress files of v0.8.1. A site from before gets them with the next change of WordPress, a plugin or a theme in the dashboard. Until then it opens through the tunnel.
+
 ### Files and signals of a site
 
 Keep `/etc/caddy/keelstead/` and its site directories root-owned. They select the live backend. The CLI checks the recorded image, ownership labels and port mapping before lifecycle operations. Log filtering is best effort. Prevent applications from writing credentials to stdout or stderr.
@@ -109,16 +165,62 @@ The [original Linux checks](milestones/v0.3.4-step-a.md) and [dev.2 recovery che
 
 ### What the dashboard asks for
 
-**New in v0.4.1.** The server decides which actions need the operator password or a typed domain, and lists them in each review. The screens hold no list of their own, and a request without them is refused. The [approved table](milestones/v0.4.1-plan.md#passwords-and-confirmations) has every action. In short:
+**New in v0.4.1.** The server decides which actions need your password or a typed domain, and lists them in each review. The screens hold no list of their own, and a request without them is refused. The [approved table](milestones/v0.4.1-plan.md#passwords-and-confirmations) has every action. In short:
 
 - **The password** is needed where data can be lost, copied or redirected: migrations on a database that already existed, changing or removing a variable, copying production data to staging, ending scheduled backups or their off-server copies, and downloading the audit. From v0.4.7 also letting a schedule delete its old backups, or keep them for a shorter time, and turning a schedule off. Only changing how often it runs is one confirmation.
 - **The password and the domain** are needed to retire a site, approve the address of a proxy that was only registered or publish a private service.
 - **The password alone** is needed from v0.7.1 to add a reverse proxy, to change its destination, health path or Host, and to let it follow DNS. The review names the exact address and says if it is on this server or in a private network. Turning the following off needs nothing.
 - **Neither** is needed to restart, stop, roll back, deploy an update or create a new site. Someone at an unlocked computer can do these. Sign out when you leave it.
 
+### Accounts and roles
+
+**New in v0.8.1.** Several people can have an account, each with a name, an email, a password, a role and sites. An administrator always has all sites. Everybody else has the chosen ones or all of them. The [table of roles](milestones/v0.8.1-plan.md#what-each-role-may-do) says what each role may do.
+
+- **One check stands in front of every action.** The agent asks it for each request, before any other code of that action runs. It reads the role and the sites again each time. An action without an entry in the table is refused for everybody.
+- **A site that somebody may not see does not exist for them.** The answer is the same as for a site that was never there. Lists of sites, jobs, releases, CI keys and the audit trail leave it out, and so do their totals.
+- **A staging copy belongs to its site.** A site that was restored beside its original belongs to the original as long as the backup it came from is on this server.
+- **A change works at once.** A new role, other sites, a disabled account or its end count from the next request, also in an open window. Jobs of that person that still wait are cancelled. One that runs finishes. Nobody else's work is touched.
+- **The last active administrator stays.** That account cannot be removed, disabled or given another role.
+- **Wrong passwords make only this account wait.** An email without an account gets the same answers and the same waits, so nobody learns which emails exist.
+- **Removing somebody** keeps the name for the audit trail and frees the email. The days on which staging copies of that person end go to the administrator who removes the account.
+- **What stays after a removal.** CI keys, SFTP accounts and database logins belong to a site, not to a person. The page lists those of their sites before you remove somebody. Change the ones that the person knows.
+- **Root in the terminal** can always create, reset, sign out and list accounts. Accounts are in no backup.
+
+### Alerts by email and Slack
+
+**New in v0.8.1.** Keelstead can send alerts through Brevo, a mail server or Slack. Without one of these it sends nothing and asks no site.
+
+- **The key is checked before it is saved.** The service has to accept a test message first. The key waits in the memory of the agent until Save, for ten minutes at most, and ends with the session. Then it is sealed like every other secret. No answer, log, audit entry or message has it.
+- **Password and code** are needed to save, replace or remove a service, because it decides who hears of a problem. Adding, changing and removing an alert needs the code where two-factor login is on. What to report and how often a site is checked need nothing. Only administrators change these, except the check of a site, which its site managers change too.
+- **Addresses.** The agent connects to `api.brevo.com` and `hooks.slack.com` over HTTPS, and to nothing else for this. A mail server is a name that an administrator types. It can be on this server or in a private network.
+- **A mail server needs encryption.** Port 465 uses TLS from the start, and every other port has to offer STARTTLS. The certificate has to be valid for the name. Otherwise neither the password nor a message is sent, and the page says why.
+- **What a message contains:** the name of the server, the site or service, what happened, when, and where to look in the dashboard. It never has a line of a log, a measured value, a setting or a password. An alert for a value names the threshold.
+- **Who gets what.** Administrators get everything, and site managers what is about their sites. Everybody can turn it off for themselves. Users and viewers get nothing, and neither do disabled accounts and those without an email. Slack gets everything, so everybody in that channel sees the names of all sites.
+- **A server that is down cannot send.** Let a service outside watch it too.
+
+[When alerts are sent](JOBS.md#alerts) has the details.
+
+**What needs a password.** Every change of the team needs the password of the administrator who makes it, and the code while their two-factor login is on. For your own account, name, time zone and notifications need nothing more. A new email or password needs your present password. Where a code is needed too, the answer never says which of the two was wrong.
+
+**Sessions.** Account settings lists your own sessions with browser and last use. You can end one or all others. A new password ends the others too. A session ends after 30 minutes without use and always after 12 hours.
+
+**The audit trail** names who did something, also after the account is removed. You can filter it by person and site. A site manager sees and downloads only the entries of their own sites. Entries from before v0.8.1 have no name.
+
+### The first account
+
+**New in v0.8.1.** On a server without an account, `keelstead api enable` prints the address of the dashboard and a setup code. Open the address through the tunnel, then enter the code, your name, your email and a password. You are then signed in as administrator.
+
+- The code has 12 characters without look-alikes. It works once, for 30 minutes. Five wrong codes end it. `keelstead operator setup-code` prints a new one.
+- The server stores only a digest of the code.
+- Until the account exists, the dashboard answers this page and nothing else. If two people send the same code at once, one of them gets the account.
+
+The account from v0.7.1 signs in with its password as before. The dashboard then asks for a name and an email. After that, sign in with the email.
+
 ### Two-factor login
 
-**New in v0.4.3.** With two-factor login on, signing in needs the operator password and a code of six digits from an authenticator app. It needs [inventory schema 31](CLI.md#inventory-schema-31). It is off until the operator turns it on.
+Each account has its own two-factor login. The commands below take the email of the account when there is more than one.
+
+**New in v0.4.3.** With two-factor login on, signing in needs your password and a code of six digits from an authenticator app. It needs [inventory schema 31](CLI.md#inventory-schema-31). It is off until the operator turns it on.
 
 - **Turning it on** needs the password, then one code from the app. Nothing is active before that code. The key is shown once, for ten minutes at most, and only to that session. Every other session ends. There are no printed recovery codes: the way back in is the terminal.
 - **The codes** follow [RFC 6238](https://www.rfc-editor.org/rfc/rfc6238), with a new one every 30 seconds. One step early or late is accepted.
@@ -263,7 +365,7 @@ From v0.7.1 a Docker site can have kept folders with complete paths, and its own
 
 ### Private previews
 
-**New in v0.4.1.** A [private preview](DEPLOYMENT.md#private-preview) is served by the management listener on loopback port 9443, never by the public configuration. It needs the SSH tunnel and a signed-in dashboard.
+**New in v0.4.1.** A [private preview](DEPLOYMENT.md#private-preview) is served by the management listener on loopback port 9443, never by the public configuration. It needs the SSH tunnel and a signed-in dashboard. From v0.8.1 it can also open at the [public address](#the-public-address-of-the-dashboard).
 
 - **Access belongs to one browser and one site.** The browser holds a random secret and the signed-in dashboard approves only its digest. The agent keeps the approvals in memory and checks every request. Signing out, an expired session, an agent restart, `keelstead api disable` and retiring the site all end access.
 - **The address is not a secret.** It only names the site. The audit records who opened which site, never the secret.
@@ -387,7 +489,7 @@ Two detail reads at most can inspect Docker at once. They have a two-second insp
 
 ### Shared login limits
 
-The login delay and the 256 outstanding challenges are shared by everyone who can reach loopback port 9443. A local shell user can delay or temporarily block browser login by exhausting the challenge pool or triggering the delay. Local CLI control remains independent. A backwards clock adjustment caps the remaining delay at 30 seconds. Wrong codes for [two-factor login](#two-factor-login) have a separate, longer wait, which only someone with the password can start.
+The 256 outstanding challenges are shared by everyone who can reach loopback port 9443. A local shell user can temporarily block browser login by exhausting them. From v0.8.1 the login delay belongs to one account. Somebody who knows its email, or reaches the login while the only account has none, can trigger it. Local CLI control remains independent. A backwards clock adjustment caps the remaining delay at 30 seconds. Wrong codes for [two-factor login](#two-factor-login) have a separate, longer wait, which only someone with the password can start.
 
 The agent buffers anonymous and denial counters by minute and reason, flushing once per second and on clean shutdown. A crash can lose the last second of counts, or more during storage failure. Failed password checks still update the delay and its counter atomically. Account changes, session events, API controls and backup transitions remain transactional. The agent and API units disable core dumps.
 
@@ -395,7 +497,7 @@ The agent buffers anonymous and denial counters by minute and reason, flushing o
 
 The [v0.3.4 access plan](milestones/v0.3.4.md) starts with one trusted operator. In v0.3.4, grant the API service only the operations it needs. Run `keelstead-api` under a dedicated unprivileged identity without Docker group membership, sudo, inventory access or host encryption keys.
 
-- Only Caddy binds the management HTTPS listener, on loopback and disabled by default. Give the API no IP networking. Pass it the Caddy-facing Unix listener and permit a distinct agent socket with a dedicated protocol. Keep Caddy admin, PostgreSQL and root management sockets out of reach. Use an SSH tunnel for remote access and require application login even through the tunnel. Keep both dashboard and API off public site routes. Prevent hosted proxy destinations from targeting management listeners. Require two-factor login and an access review before any public exposure. [Two-factor login](#two-factor-login) arrived in v0.4.3. The access review is still open.
+- Only Caddy binds the management HTTPS listener, on loopback and disabled by default. Give the API no IP networking. Pass it the Caddy-facing Unix listener and permit a distinct agent socket with a dedicated protocol. Keep Caddy admin, PostgreSQL and root management sockets out of reach. Use an SSH tunnel for remote access and require application login even through the tunnel. Keep both dashboard and API off public site routes. Prevent hosted proxy destinations from targeting management listeners. Require two-factor login and an access review before any public exposure. [Two-factor login](#two-factor-login) arrived in v0.4.3. The access review is still open. v0.8.1 adds an optional [public address](#the-public-address-of-the-dashboard).
 - Enforce login, sessions and target permissions in the agent. Require [authorization for each request](https://cheatsheetseries.owasp.org/cheatsheets/Authorization_Cheat_Sheet.html) and each target. Rotate sessions on login, expire and revoke them, protect state changes against CSRF, rate-limit login attempts and test logout. A static bundle or a hidden button grants no authority.
 - Check the local peer and restrict agent requests to named operations. Resolve resource IDs on the host. Recheck grants, revisions and confirmations at execution time. Reject arbitrary host commands, paths and Docker options. Keep emergency CLI capabilities separate from browser permissions.
 - A compromised API can misuse a session or capture a login password and reuse it until reset. The agent defines the maximum allowed actions. Disable management access, revoke sessions and reset from a trusted CLI. Follow the [incident and audit plan](milestones/v0.3.4.md#b--login-sessions-and-audit-from-the-first-event) before restoring access.
@@ -423,6 +525,18 @@ Subsequent runs verify the local key against an encrypted server ID. If the key 
 ### Off-site backup access
 
 Keep [storage credentials](BACKUP-RECOVERY.md#off-site-storage) outside archives, application settings, service arguments and source control. Use a separate collection per host with read and create permissions. Enforce retention and prevent overwrite and deletion at the destination. Keep the age identity, protected key export and an independent record of archive IDs and checksums outside that collection. A writer with the public age recipient can produce new encrypted files. Matching a receipt from the same storage account alone cannot establish who created an archive.
+
+### Access to destinations
+
+**New in v0.8.1.** A [destination](BACKUP-RECOVERY.md#destinations) has an access key or a password at another provider.
+
+- It is encrypted in the inventory with the key of the server, like other secrets. It is never in a log, a job, the activity list or an answer of the dashboard.
+- Adding, changing and removing need your password, and the code while two-factor login is on. Only an administrator can do it. The answer never says which of the two was wrong.
+- The saved access is used again only for the same type, endpoint or address, server, port and user. For anything else it must be entered again.
+- HTTPS is required and certificates are checked. Redirects are refused, so the access never goes to another host.
+- An administrator may choose an address in the own network, such as a NAS. Keelstead connects to it as root's agent. So whoever is an administrator can learn whether something answers at such an address.
+- The public key for SFTP comes from the key of this server. It is the same after a recovery with that key.
+- With a period, the saved access can delete. Somebody who takes over the server can then delete the copies too. Choose **Always** and an access without this right, or a lock at the provider, if that matters to you.
 
 ### Recovery drill
 

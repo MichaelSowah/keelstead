@@ -63,7 +63,7 @@ func TestDatabasePasswordShownOnce(t *testing.T) {
 			if input.Selection.Password != made {
 				t.Fatal("the host would set another password")
 			}
-			status, e := l.queue.managementJob(t.Context(), &readHost{binding: j.Binding}, j.ID)
+			status, e := l.queue.managementJob(t.Context(), &readHost{binding: j.Binding}, everything, j.ID)
 			must(t, e)
 			shown, _ := json.Marshal([]any{j, status})
 			if bytes.Contains(shown, []byte(made)) {

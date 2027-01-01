@@ -6,7 +6,7 @@ export const modes = {
   Managed: 'Install them only here. Each change is a version, and Roll back returns the code. The database does not go back.'
 }
 export const addressChange = 'Keelstead also changes the address inside the database. A backup runs first.'
-export const fullCopy = 'Copies the whole database, with customer data. Only you can open the copy. It cannot send mail, take payments or reach other services.'
+export const fullCopy = 'Copies the whole database, with customer data. The copy is private. It cannot send mail, take payments or reach other services.'
 export const managedWarning = 'Keelstead makes a backup, copies your present plugins and themes into a new version and then locks them. Settings and active plugins stay.'
 export const standardWarning = 'WordPress can then change its plugins and themes. Somebody who gets into wp-admin can add code.'
 export function generatePassword() {

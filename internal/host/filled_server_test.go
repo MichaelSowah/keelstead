@@ -75,7 +75,7 @@ func siteRows(t *testing.T, path, id string) map[string][]string {
 // What a site can have since v0.4.4, in the inventory and beside it. Schedules
 // and trash stay behind when a server is restored.
 var (
-	typeRows       = []string{"node_clients", "go_clients", "package_groups", "image_sites", "proxy_sites", "site_news"}
+	typeRows       = []string{"node_clients", "go_clients", "package_groups", "image_sites", "proxy_sites", "site_news", "site_checks", "disk_limits"}
 	protectionRows = []string{"backup_schedules", "sftp_accounts", "trash", "visitor_names"}
 
 	addedRows    = []string{"certificate_names", "certificates", "command_sets", "command_steps", "cron_jobs", "cron_pauses", "release_commands", "route_edits", "routing_versions", "shown_commands", "site_names", "site_routing"}
@@ -160,6 +160,8 @@ func fill(t *testing.T, m SiteManager, lab *routeLab, s site.Site) site.Site {
 	labSQL(t, m, "INSERT INTO proxy_sites(site_id) VALUES('"+s.ID+"')")
 	labSQL(t, m, "INSERT INTO release_proxy(job_id,keep_host) VALUES('"+c.ID+"',1)")
 	labSQL(t, m, `INSERT INTO site_news(site_id,found) VALUES('`+s.ID+`','{}')`)
+	labSQL(t, m, "INSERT INTO site_checks(site_id,minutes) VALUES('"+s.ID+"',15)")
+	labSQL(t, m, "INSERT INTO disk_limits(site_id,bytes) VALUES('"+s.ID+"',1000000)")
 	s, err = m.recorded(s.Domain)
 	must(t, err)
 	return s
@@ -304,7 +306,7 @@ func TestFilledServer(t *testing.T) {
 	a, stop := labAgent(t, m)
 	a.call("pause", "", nil)
 	stop()
-	for _, schema := range []int{31, 32, 33, 34, 35, 36, 37, 38, 39} {
+	for _, schema := range []int{31, 32, 33, 34, 35, 36, 37, 38, 39, 40} {
 		r, _, _ := openBackup(t, m, key, "")
 		must(t, upgradeInventory(t, t.Context(), m, schema, r.ID))
 		for id, before := range old {
@@ -374,7 +376,7 @@ func TestFilledServer(t *testing.T) {
 	one, _, data := openBackup(t, m, key, shop.Domain)
 	path := filepath.Join(t.TempDir(), "site.tar")
 	must(t, os.WriteFile(path, data, 0600))
-	empty, _, _ := deploymentLabKey(t, 39)
+	empty, _, _ := deploymentLabKey(t, 40)
 	empty.connect = m.connect
 	for account, server := range map[string]SiteManager{"shop": target, "": empty} {
 		server.filledCopy(t, m, one.ID, path, shop, account)

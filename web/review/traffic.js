@@ -17,7 +17,7 @@ export function traffic(site) {
     save({ password, passwords, replace, ...settings }) {
       const refused = password === 'wrong' || passwords.some((p) => !p.password)
       pending(m, () => {
-        if (refused) m.error = 'Check the operator password and enter any new visitor passwords again.'
+        if (refused) m.error = 'Check your password and enter any new visitor passwords again.'
         else {
           m.saved = settings
           m.done = 'Traffic restrictions saved.'
@@ -35,7 +35,7 @@ export function networks() {
     apply({ password }) {
       const bad = password === 'wrong'
       pending(m, () => {
-        if (bad) m.error = 'Check the operator password.'
+        if (bad) m.error = 'Check your password.'
         else {
           m.changed = false
           m.done = 'Cloudflare networks updated.'

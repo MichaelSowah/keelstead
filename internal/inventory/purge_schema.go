@@ -78,8 +78,9 @@ const schema36Hash = "0fd74969793ba6a0d809cfbe2d2a2e69f2289e05287124186e7d042c25
 const schema37Hash = "3622088c300ed5fdd7579422d13b83e5eb60de996bd3cc8a28b41f2b10df290a"
 const schema38Hash = "feaee9629019e89f134d00f144bb8af9ffe5054101c2aae1ab71f029bd90260d"
 const schema39Hash = "11f105bff1e2c1e08d880090d2444b0c902a33f8fa5beaebe990b58f75024f45"
+const schema40Hash = "e6b63e6e82b622e2f6b0477f770732a78386767eeb74fe28d5726eedec15790d"
 
-var layoutHashes = map[int]string{NodeSchemaVersion: schema26Hash, PurgeSchemaVersion: schema27Hash, FolderSchemaVersion: schema28Hash, SetupSchemaVersion: schema29Hash, DatabasesSchemaVersion: schema30Hash, ServingSchemaVersion: schema31Hash, RoutingSchemaVersion: schema32Hash, FilesSchemaVersion: schema33Hash, CISchemaVersion: schema34Hash, ProtectionSchemaVersion: schema35Hash, NodeFilesSchemaVersion: schema36Hash, StaticFilesSchemaVersion: schema37Hash, TypesSchemaVersion: schema38Hash, AppsSchemaVersion: schema39Hash}
+var layoutHashes = map[int]string{NodeSchemaVersion: schema26Hash, PurgeSchemaVersion: schema27Hash, FolderSchemaVersion: schema28Hash, SetupSchemaVersion: schema29Hash, DatabasesSchemaVersion: schema30Hash, ServingSchemaVersion: schema31Hash, RoutingSchemaVersion: schema32Hash, FilesSchemaVersion: schema33Hash, CISchemaVersion: schema34Hash, ProtectionSchemaVersion: schema35Hash, NodeFilesSchemaVersion: schema36Hash, StaticFilesSchemaVersion: schema37Hash, TypesSchemaVersion: schema38Hash, AppsSchemaVersion: schema39Hash, ServerSchemaVersion: schema40Hash}
 
 func checkPurgeLayout(ctx context.Context, q inspect.Reader, v int) error {
 	got, err := inspect.LayoutHash(ctx, q)
@@ -121,7 +122,7 @@ func (s *Store) UpgradePurgeSchema(ctx context.Context, archive string) error {
 	return s.upgradeAdditive(ctx, PurgeSchemaVersion, archive, nil)
 }
 
-var additiveSchemas = map[int]string{PurgeSchemaVersion: purgeSchema, FolderSchemaVersion: folderSchema, SetupSchemaVersion: setupSchema, DatabasesSchemaVersion: databasesSchema, ServingSchemaVersion: servingSchema, RoutingSchemaVersion: routingSchema, FilesSchemaVersion: filesSchema + fileRunsSchema, CISchemaVersion: ciKeysSchema, ProtectionSchemaVersion: protectionSchema, NodeFilesSchemaVersion: nodeFilesSchema, StaticFilesSchemaVersion: staticFilesSchema, TypesSchemaVersion: typesSchema, AppsSchemaVersion: appsSchema}
+var additiveSchemas = map[int]string{PurgeSchemaVersion: purgeSchema, FolderSchemaVersion: folderSchema, SetupSchemaVersion: setupSchema, DatabasesSchemaVersion: databasesSchema, ServingSchemaVersion: servingSchema, RoutingSchemaVersion: routingSchema, FilesSchemaVersion: filesSchema + fileRunsSchema, CISchemaVersion: ciKeysSchema, ProtectionSchemaVersion: protectionSchema, NodeFilesSchemaVersion: nodeFilesSchema, StaticFilesSchemaVersion: staticFilesSchema, TypesSchemaVersion: typesSchema, AppsSchemaVersion: appsSchema, ServerSchemaVersion: serverSchema}
 
 // These opt-in upgrades add tables, then record the archive that can undo
 // them. Each accepts exactly the schema before it. Schema 38 also replaces the

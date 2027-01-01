@@ -2,6 +2,7 @@
 // Two-factor login, registry credentials and private images. The codes come
 // from the key on the screen, as an authenticator would make them.
 const assert = require('node:assert/strict')
+const session = require('./session.cjs')
 const { createHmac, randomBytes } = require('node:crypto')
 
 module.exports = async function access({p,base,site,report,check,sizes,dialog}) {
@@ -42,7 +43,7 @@ module.exports = async function access({p,base,site,report,check,sizes,dialog}) 
     return ['000000','111111','222222','333333','444444','555555'].find(x => !near.includes(x))
   }
   const fill = async values => { for (const [label,value] of Object.entries(values)) await dialog().getByLabel(label).fill(value) }
-  const operator = async (value) => fill({'Operator password':words,'Authentication code':value ?? await code()})
+  const operator = async (value) => fill({'Your password':words,'Authentication code':value ?? await code()})
   const token = () => { secrets.push('lab-'+randomBytes(12).toString('hex')); return secrets.at(-1) }
   const closed = () => dialog().waitFor({state:'detached'})
   const done = async text => {
@@ -75,34 +76,34 @@ module.exports = async function access({p,base,site,report,check,sizes,dialog}) 
     await button(name).click()
     if (name !== 'Add credential') await dialog().getByText('Two-factor login is off.',{exact:false}).waitFor()
     else await sizes('token-warning',() => dialog().getByText('to download your private images.',{exact:false}).waitFor())
-    await dialog().getByLabel('Operator password').waitFor()
+    await dialog().getByLabel('Your password').waitFor()
     assert.equal(await dialog().getByLabel('Authentication code').count(),0)
     await dialog().getByRole('button',{name:'Close'}).click()
     await closed()
   }
 
   // Turning it on: the password first, then the key once.
-  await p.locator('aside').getByRole('button',{name:'Security',exact:true}).click()
-  await p.getByRole('tab',{name:'Panel access',exact:true}).click()
+  await button('Account').click()
+  await button('Account settings').click()
   await button('Turn on').click()
   await dialog().getByText('Confirm your password, then connect an authenticator app.').waitFor()
-  await fill({'Operator password':'not the fixture'})
+  await fill({'Your password':'not the fixture'})
   await button('Continue',dialog()).click()
   await alert('The password or code is not correct.')
-  assert.equal(await dialog().getByLabel('Operator password').inputValue(),'')
+  assert.equal(await dialog().getByLabel('Your password').inputValue(),'')
   await sizes('two-factor-password',async () => {})
   // The server waits a second after a wrong password, and says so.
-  await fill({'Operator password':words})
-  await p.waitForTimeout(1100)
+  await fill({'Your password':words})
+  await session.rest()
   await refuse('two-factor/enroll',409,{code:'upgrade_required',command:'keelstead inventory upgrade --to=31'})
-  await fill({'Operator password':words})
+  await fill({'Your password':words})
   await button('Continue',dialog()).click()
   await dialog().getByText('keelstead inventory upgrade --to=31').waitFor()
   await dialog().getByRole('button',{name:'Close'}).click()
   await closed()
   const enroll = async () => {
     await button('Turn on').click()
-    await fill({'Operator password':words})
+    await fill({'Your password':words})
     await button('Continue',dialog()).dblclick()
     await dialog().getByRole('heading',{name:'Connect your authenticator'}).waitFor()
     key = (await dialog().locator('.command code').innerText()).trim()
@@ -152,17 +153,21 @@ module.exports = async function access({p,base,site,report,check,sizes,dialog}) 
   }
   const signIn = async (password,value) => {
     if (password) {
+      await session.email(p)
+      await session.rest()
       await p.locator('#auth-password').fill(password)
       await button('Sign in').click()
     }
-    // The last digit signs in.
+    // The last digit signs in, as soon as the wait of the step before is over.
     await digit(0).waitFor()
+    await session.rest()
     await digit(0).focus()
     await p.keyboard.type(value)
   }
   const gate = text => p.locator('.authError').filter({hasText:text}).waitFor()
   await signOut()
   assert.equal(await digit(0).count(),0)
+  await session.email(p)
   await p.locator('#auth-password').fill(words)
   // A digit that comes in the same moment as the screen stays, and the next one follows it.
   await p.evaluate(() => new MutationObserver((_,seen) => {
@@ -184,6 +189,7 @@ module.exports = async function access({p,base,site,report,check,sizes,dialog}) 
   await p.keyboard.press('Backspace')
   assert.equal(await digit(0).inputValue()+await digit(1).inputValue(),'')
   await sizes('login-code',async () => {})
+  await session.rest()
   await button('Sign in').click()
   await gate('Enter six digits.')
   await button('Lost your phone?').click()
@@ -192,17 +198,16 @@ module.exports = async function access({p,base,site,report,check,sizes,dialog}) 
   // A page that is loaded again kept no password.
   await p.reload()
   await p.locator('#auth-password').waitFor()
-  await signIn(words,wrong())
-  await gate('The password or code is not correct. Enter a new code, or go back and check your password.')
-  assert.equal(await digit(0).inputValue(),'')
-  // Back asks for the password again and keeps nothing.
-  await button('Back').click()
-  assert.equal(await p.locator('#auth-password').inputValue(),'')
-  assert.equal(await p.locator('.authError').filter({hasText:'not correct'}).count(),0)
-  await p.waitForFunction(() => !document.querySelector('.authPanel .primary').disabled)
   await signIn(words,codeAt(last))
   await gate('This code was already used. Wait for the next one:')
   await check('login-used-code')
+  // Back asks for the password again and keeps nothing.
+  await button('Back').click()
+  assert.equal(await p.locator('#auth-password').inputValue(),'')
+  assert.equal(await p.locator('.authError').filter({hasText:'already used'}).count(),0)
+  await signIn(words,wrong())
+  await gate('The password or code is not correct. Enter a new code, or go back and check your password.')
+  assert.equal(await digit(0).inputValue(),'')
   // The next code is complete before the wait ends. It is sent by itself.
   await digit(0).focus()
   last = Math.max(last+1,now())
@@ -433,14 +438,14 @@ module.exports = async function access({p,base,site,report,check,sizes,dialog}) 
       await button('Replace',line).click()
       await dialog().getByText('Two-factor login is off.',{exact:false}).waitFor()
       assert.equal(await dialog().getByLabel('Authentication code').count(),0)
-      await fill({'Token':token(),'Operator password':words})
+      await fill({'Token':token(),'Your password':words})
       await button('Check and save',dialog()).click()
       await done('Access saved.')
     }
     await button('Remove',line).click()
     assert.equal(await dialog().getByLabel('Authentication code').count(),0)
     if (owner === 'other') await sizes('access-remove-password',async () => {})
-    await fill({'Operator password':words})
+    await fill({'Your password':words})
     await button('Remove',dialog()).click()
     await done('Access removed.')
     await line.waitFor({state:'detached'})

@@ -1,22 +1,25 @@
 <script>
+import {localTime} from './team.js'
 import { useDashboard } from './context.js'
 import WorkspaceNav from '../src/WorkspaceNav.vue'
 import KeelsteadLogo from './KeelsteadLogo.vue'
-export default { components: { WorkspaceNav, KeelsteadLogo }, setup: useDashboard }
+export default { components: { WorkspaceNav, KeelsteadLogo }, setup: useDashboard,methods:{localTime} }
 </script>
 <template>
   <header v-if="!s.login" class="topbar" :inert="s.mobile">
     <div class="frame top">
-      <UButton variant="link" color="neutral" class="brand" @click="go()" aria-label="Keelstead home">
+      <UButton variant="link" color="neutral" class="brand" @click="s.accountOpen=false;go()" aria-label="Keelstead home">
         <KeelsteadLogo header />
       </UButton>
       <WorkspaceNav
         :section="s.area === 'server' ? 'server' : 'sites'"
         :compact="ui.narrow"
-        @sites="go()"
-        @server="showServer"
+        :sites-only="s.rights?.server===false"
+        @sites="s.accountOpen=false;go()"
+        @server="s.accountOpen=false;showServer()"
       />
       <div class="headerTools">
+        <UButton v-if="s.rights?.server===false && s.rights.audit" class="link" variant="link" @click="go('Activity',null,'Audit trail')">Activity</UButton>
         <UButton
           variant="link"
           color="neutral"
@@ -63,14 +66,13 @@ export default { components: { WorkspaceNav, KeelsteadLogo }, setup: useDashboar
             <template #content>
               <div class="card menu userMenu">
                 <div class="profileIntro">
-                  <strong>{{ s.settings['Display name'] }}</strong>
-                  <small>{{ s.role }} · Session expires at {{ s.expiry }}</small>
+                  <strong>{{ s.accounts?.me?.Name || s.settings['Display name'] }}</strong>
+                  <small>{{ s.role }} · Session expires at {{ s.expiresAt?localTime(s.expiresAt):s.expiry }}</small>
                 </div>
                 <UButton
                   variant="link"
                   color="neutral"
                   class="option"
-                  v-bind="off('accountEdit')"
                   @click="
                     () => {
                       s.account = false
@@ -89,6 +91,7 @@ export default { components: { WorkspaceNav, KeelsteadLogo }, setup: useDashboar
                   variant="link"
                   color="neutral"
                   class="option"
+                  v-if="s.rights?.server!==false"
                   @click="
                     () => {
                       s.account = false
@@ -127,7 +130,6 @@ export default { components: { WorkspaceNav, KeelsteadLogo }, setup: useDashboar
                   variant="link"
                   color="neutral"
                   class="option"
-                  v-bind="off('accountEdit')"
                   @click="
                     () => {
                       s.account = false
@@ -137,7 +139,7 @@ export default { components: { WorkspaceNav, KeelsteadLogo }, setup: useDashboar
                 >
                   <Icon name="clock" />
                   Time zone
-                  <small>{{ s.settings['Time zone'] }}</small>
+                  <small>{{ s.accounts?.me?.Zone || s.settings['Time zone'] }}</small>
                 </UButton>
                 <UButton variant="link" color="neutral" class="option signout" @click="logout()">
                   <Icon name="log-out" />

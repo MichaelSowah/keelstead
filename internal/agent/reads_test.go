@@ -216,7 +216,7 @@ func TestManagementReadSessions(t *testing.T) {
 	h.failure = errors.New("private failure")
 	l.check(r, "unavailable")
 	h.failure = nil
-	h.during = func() { must(t, l.admin.Control(t.Context(), "operator.revoke")) }
+	h.during = func() { must(t, l.admin.Revoke(t.Context(), "")) }
 	if l.check(r, "session").Environment != nil {
 		t.Fatal("stale response")
 	}
@@ -240,7 +240,7 @@ func TestManagementRecentReleases(t *testing.T) {
 	h.failure = errors.New("private failure")
 	l.check(r, "unavailable")
 	h.failure = nil
-	h.during = func() { must(t, l.admin.Control(t.Context(), "operator.revoke")) }
+	h.during = func() { must(t, l.admin.Revoke(t.Context(), "")) }
 	if l.check(r, "session").Recent != nil {
 		t.Fatal("stale response")
 	}
@@ -285,7 +285,7 @@ func TestManagementDomains(t *testing.T) {
 	q := r
 	q.Cursor = strings.Repeat("x", 80)
 	l.check(q, "invalid")
-	h.during = func() { must(t, l.admin.Control(t.Context(), "operator.revoke")) }
+	h.during = func() { must(t, l.admin.Revoke(t.Context(), "")) }
 	if l.check(r, "session").Domains != nil {
 		t.Fatal("stale response")
 	}
@@ -318,7 +318,7 @@ func TestManagementJobVisibilityAndCodes(t *testing.T) {
 	r.Target = uuid.NewString()
 	l.check(r, "not_found")
 	var actor string
-	must(t, l.s.db.QueryRow("SELECT id FROM operator").Scan(&actor))
+	must(t, l.s.db.QueryRow("SELECT id FROM accounts").Scan(&actor))
 	set := func(id, owner, state string, b Binding) {
 		t.Helper()
 		binding, err := json.Marshal(b)
@@ -438,8 +438,8 @@ func TestManagementAuditRead(t *testing.T) {
 	// Setup recorded operator.create and api.enable; the lab signed in once.
 	env, job := uuid.NewString(), uuid.NewString()
 	_, err := db.ExecContext(ctx, `INSERT INTO audit(at,actor,event,target,revision,request,job,outcome) VALUES
- (unixepoch()-60,(SELECT id FROM operator),'backup.transition',?,7,?,?,'succeeded'),
- (unixepoch()-50,(SELECT id FROM operator),'backup.transition','../x',-3,'not-an-id','','Done!'),
+ (unixepoch()-60,(SELECT id FROM accounts),'backup.transition',?,7,?,?,'succeeded'),
+ (unixepoch()-50,(SELECT id FROM accounts),'backup.transition','../x',-3,'not-an-id','','Done!'),
  (unixepoch()-40,'local-root','future.event','',0,'','','success'),
  (unixepoch()-30,'someone','session.login','',0,'','','success'),
  (unixepoch()-7776100,'local-root','operator.reset','',0,'','','success')`, env, job, job)
@@ -502,7 +502,7 @@ func TestManagementServerSettingsRead(t *testing.T) {
 	l, _, r := readLab(t)
 	r.Action = "server_settings"
 	got := l.check(r, "server_settings").ServerSettings
-	if got == nil || got.Version != Version || got.QueueSchema != queueSchemaVersion || got.InventorySchema != 27 || got.Recovery != "confirmed" {
+	if got == nil || got.Version != Version || got.QueueSchema != teamSchemaVersion || got.InventorySchema != 27 || got.Recovery != "confirmed" {
 		t.Fatalf("%+v", got)
 	}
 	bad := r
@@ -613,7 +613,7 @@ func TestDeploymentReadAuthority(t *testing.T) {
 			bad = r
 			bad.Origin = "https://other.test"
 			l.check(bad, "origin")
-			h.during = func() { must(t, l.admin.Control(t.Context(), "operator.revoke")) }
+			h.during = func() { must(t, l.admin.Revoke(t.Context(), "")) }
 			res := l.check(r, "session")
 			if res.Sources != nil || res.CI != nil || res.Release != nil || res.Candidate != nil {
 				t.Fatal("revoked read returned data")

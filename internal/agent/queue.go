@@ -9,7 +9,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"os"
 	"sync"
 	"time"
 
@@ -32,10 +31,13 @@ type Queue struct {
 	parkedID          string
 	cancel            context.CancelFunc
 	paused, stopping  bool
+	resting           bool
 	blockedID, reason string
 	wake              chan struct{}
 	keys              enteredKeys
 	late              []Job
+	// testing takes one test message at a time. See RunTests.
+	testing chan func(context.Context)
 }
 
 // The caller holds the singleton agent lock until Close.
@@ -48,16 +50,10 @@ func Open(path string, key []byte, host Backend) (*Queue, error) {
 		s.db.Close()
 		return nil, err
 	}
-	q := &Queue{store: s, host: host, wake: make(chan struct{}, 1)}
+	q := &Queue{store: s, host: host, wake: make(chan struct{}, 1), testing: make(chan func(context.Context))}
 	if err = q.recover(); err != nil {
 		s.db.Close()
 		return nil, err
-	}
-	// Failure leaves two-factor login off, and everything else as before.
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-	defer cancel()
-	if err = q.moveQueue(ctx); err != nil && !errors.Is(err, errFactorUpgrade) {
-		fmt.Fprintln(os.Stderr, "two-factor login unavailable:", err)
 	}
 	q.store.denied.start(s.db)
 	return q, nil
@@ -448,6 +444,8 @@ func (q *Queue) waits(state blockers, id string) ([]JobWait, error) {
 			w.WaitReason = "agent stopping"
 		case q.paused:
 			w.WaitReason = "agent paused"
+		case q.resting:
+			w.WaitReason = "agent restarts after the running jobs"
 		case q.reason != "":
 			w.WaitReason = q.reason
 		default:
@@ -578,7 +576,7 @@ func (q *Queue) runOne() (bool, error) {
 			q.reason, q.blockedID = "", ""
 		}
 	}
-	if q.stopping || q.paused || q.reason != "" {
+	if q.halted() || q.reason != "" {
 		q.mu.Unlock()
 		return false, nil
 	}
@@ -648,7 +646,7 @@ func (q *Queue) runOne() (bool, error) {
 	ctx = context.WithValue(ctx, parkKey{}, func(ticket RollbackTicket) bool {
 		q.mu.Lock()
 		defer q.mu.Unlock()
-		if q.priority == nil || j.Operation == "backup" || j.Priority != 0 || j.State != "waiting" || q.paused || q.stopping {
+		if q.priority == nil || j.Operation == "backup" || j.Priority != 0 || j.State != "waiting" || q.halted() {
 			return false
 		}
 		current, err := s.lookup(j.ID)
@@ -712,7 +710,7 @@ func (q *Queue) runOne() (bool, error) {
 	result := q.host.Execute(ctx, j, req, func() bool {
 		q.mu.Lock()
 		defer q.mu.Unlock()
-		if ctx.Err() != nil || q.stopping || q.paused || j.State != "waiting" {
+		if ctx.Err() != nil || q.halted() || j.State != "waiting" {
 			return false
 		}
 		j.Started = now()

@@ -83,7 +83,7 @@ test('the switch of CI names what cannot be undone, and a copy without a backup'
   assert.doesNotMatch(copy, /MySQL|makes a backup first/)
   const dialog = (noBackup) => page('/dashboard/CiConfirm.vue', { dialog: { title: 'x', submit: 'Turn on', site: 'shop.test', text: 'y', password: true, noBackup } })
   const words = 'Keelstead makes no backup of a staging copy.'
-  assert.match(await dialog(words), /Keelstead makes no backup of a staging copy\..*Operator password/)
+  assert.match(await dialog(words), /Keelstead makes no backup of a staging copy\..*Your password/)
   assert.doesNotMatch(await dialog(''), /backup/)
 })
 test('a waiting key shows its command after a reload, and never a private key', async () => {
@@ -137,4 +137,12 @@ test('a static site says which files a push removes', async () => {
   const text = 'After a push, only the two newest versions keep their files. You can no longer roll back to older ones.'
   assert((await setup({ outputFolder: 'dist' })).includes(text))
   assert(!(await setup({})).includes(text))
+})
+
+test('only an administrator changes the address, which every site shows', async () => {
+  const fields = (html) => html.match(/<input id="ci(Host|Port)"[^>]*>/g).map((x) => / disabled/.test(x))
+  assert.deepEqual(fields(await setup()), [false, false])
+  const html = await page('/dashboard/CiSetup.vue', { model, generate: async () => null, addressLocked: true })
+  assert.deepEqual(fields(html), [true, true])
+  assert.match(html, /<small>Your role cannot do this\.<\/small>/)
 })

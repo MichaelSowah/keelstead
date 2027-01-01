@@ -34,6 +34,8 @@ const managementAddress = "127.0.0.1:9443"
 type Management struct {
 	ID      string
 	Pending bool
+	// Panel is the public address beside the tunnel, if there is one.
+	Panel Panel
 }
 
 func (m Management) Enabled() bool        { return m.ID != "" && !m.Pending }
@@ -41,8 +43,26 @@ func (m Management) Host() string         { return "ks-" + m.ID + ".localhost" }
 func (m Management) DashboardURL() string { return "https://" + m.Host() + ":9443/" }
 func (m Management) URL() string          { return m.DashboardURL() + "api/v1/" }
 
+// PublicHost is the name under which the dashboard answers the internet now, or
+// nothing.
+func (m Management) PublicHost() string {
+	if !m.Enabled() || !m.Panel.On() {
+		return ""
+	}
+	return m.Panel.Domain
+}
+
 func ReadManagement() (Management, error) { return readManagement(managementPath) }
 func readManagement(path string) (Management, error) {
+	m, err := readTunnel(path)
+	if err != nil {
+		return m, err
+	}
+	m.Panel = readPanel(panelPath(path))
+	return m, nil
+}
+
+func readTunnel(path string) (Management, error) {
 	if path == "" {
 		return Management{}, nil
 	}
@@ -72,7 +92,7 @@ func readManagement(path string) (Management, error) {
 	if err != nil || parsed.String() != id || parsed == uuid.Nil {
 		return Management{}, errInvalidManagement
 	}
-	return Management{id, pending}, nil
+	return Management{ID: id, Pending: pending}, nil
 }
 
 // An optional host-local overlay, never included in application backups.
@@ -81,12 +101,19 @@ func (m Management) render(c Config) Config {
 	if !m.Enabled() {
 		return c
 	}
+	if m.Panel.On() {
+		return m.renderTunnel(c).withPanel(m.Panel.Domain, c.private)
+	}
+	return m.renderTunnel(c)
+}
+
+func (m Management) renderTunnel(c Config) Config {
 	if len(c.private) > 0 {
 		with := m.withPrivate(c)
 		// v0.4.7 wrote no address for a copy.
 		if old := c; slices.ContainsFunc(c.private, func(p privateSite) bool { return p.copied }) {
 			old.private = slices.DeleteFunc(slices.Clone(c.private), func(p privateSite) bool { return p.copied })
-			prior := m.render(old)
+			prior := m.renderTunnel(old)
 			with.priorAPI = &prior
 		}
 		return with
@@ -212,7 +239,7 @@ func (c Caddy) Toggle(ctx context.Context, base Config, id string, on bool, star
 	if !on && (errors.Is(err, errInvalidManagement) || state.ID != "" && state.ID != id) {
 		// Only a known customer file, optionally carrying this server's
 		// exact overlay, can authorize repair of a damaged policy.
-		state, err = Management{Pending: true}, nil
+		state, err = Management{Pending: true, Panel: readPanel(c.panelPath())}, nil
 	}
 	if err != nil {
 		return err
@@ -220,7 +247,11 @@ func (c Caddy) Toggle(ctx context.Context, base Config, id string, on bool, star
 	if state.ID != "" && state.ID != id {
 		return errors.New("management server ID changed")
 	}
+	// Without the tunnel there is no dashboard, so its public address goes too.
 	enabled := Management{ID: id}
+	if on {
+		enabled.Panel = state.Panel
+	}
 	original, err := checked(c.path)
 	if err != nil {
 		return err
@@ -240,7 +271,11 @@ func (c Caddy) Toggle(ctx context.Context, base Config, id string, on bool, star
 					continue
 				}
 				with := enabled.render(Config{File: data, private: choice.private, errorLogs: cfg.errorLogs})
-				plain, managed := bytes.Equal(original, data), with.matches(original)
+				rest := original
+				if !on {
+					rest, _ = withoutPanel(original, choice.private)
+				}
+				plain, managed := bytes.Equal(rest, data), with.matches(rest)
 				if !on && (plain || managed) {
 					to = data
 					break
@@ -304,6 +339,10 @@ func (c Caddy) Toggle(ctx context.Context, base Config, id string, on bool, star
 	value := "off"
 	if on {
 		value = id
+	} else if state.Panel != (Panel{}) {
+		if err = replace(c.panelPath(), []byte("off"), 0600, nil); err != nil {
+			return err
+		}
 	}
 	return replace(c.policy, []byte(value), 0600, nil)
 }

@@ -256,10 +256,13 @@ func parseAction(r *http.Request, q *Request) (refused SetupError) {
 		}
 		return
 	}
-	if parseDisk(r, q) {
+	if parseDisk(r, q) || parseTools(r, q) || parsePanel(r, q) || parseStorage(r, q) {
 		return SetupError{}
 	}
 	if mine, refused := parseFiles(r, q); mine {
+		return refused
+	}
+	if mine, refused := parseMessages(r, q); mine {
 		return refused
 	}
 	const root = "/api/v1/environments"

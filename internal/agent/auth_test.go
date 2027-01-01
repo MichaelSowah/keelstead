@@ -47,11 +47,19 @@ func req(action string) management.Request {
 }
 func (l *authLab) check(r management.Request, code string) management.Response {
 	l.t.Helper()
-	res := l.handle(l.t.Context(), r)
+	res := l.answer(r)
 	if res.Code != code || res.ID == "" {
 		l.t.Fatalf("want %s got %s", code, res.Code)
 	}
 	return res
+}
+
+// answer ends the request with its answer, as the server does. What goes on
+// afterwards must not need it any more.
+func (l *authLab) answer(r management.Request) management.Response {
+	ctx, cancel := context.WithCancel(l.t.Context())
+	defer cancel()
+	return l.handle(ctx, r)
 }
 func (l *authLab) credentials() management.Request {
 	c := l.check(req("session"), "challenge")
@@ -182,7 +190,7 @@ func TestGlobalDelayResetAndRecovery(t *testing.T) {
 	must(t, l.admin.password(t.Context(), true, []byte(testPassword), testHash))
 	l.check(read, "challenge")
 	read.Session = l.check(l.credentials(), "login_ok").Token
-	must(t, l.admin.Control(t.Context(), "operator.revoke"))
+	must(t, l.admin.Revoke(t.Context(), ""))
 	l.check(read, "challenge")
 	read.Session = l.check(l.credentials(), "login_ok").Token
 	must(t, l.admin.Control(t.Context(), "api.disable"))
@@ -193,7 +201,7 @@ func TestHashIsolationAndRevocationRace(t *testing.T) {
 	l := newAuth(t)
 	l.hash = func(ctx context.Context, s, p []byte) ([]byte, error) {
 		l.check(l.credentials(), "busy")
-		must(t, l.admin.Control(ctx, "operator.revoke"))
+		must(t, l.admin.Revoke(ctx, ""))
 		return testHash(ctx, s, p)
 	}
 	l.check(l.credentials(), "unavailable")

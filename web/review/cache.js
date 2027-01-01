@@ -18,7 +18,7 @@ export function cache(site) {
     save({ password, ...policy }) {
       pending(this, () => {
         if (password === 'wrong') {
-          this.error = 'Check the operator password.'
+          this.error = 'Check your password.'
           return
         }
         this.saved = policy

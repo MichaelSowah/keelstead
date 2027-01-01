@@ -43,8 +43,12 @@ func (a *authenticator) exportWindow(ctx context.Context, d [32]byte, r manageme
 		return w, e
 	}
 	defer tx.Rollback()
-	var gen int64
-	if e = tx.QueryRowContext(ctx, `SELECT generation FROM operator CROSS JOIN sessions WHERE digest=? AND enabled=1`, d[:]).Scan(&gen); e != nil {
+	v, ok := visiting(ctx)
+	if !ok {
+		return w, errAction
+	}
+	gen, e := stillAllowed(ctx, tx, d, v.id, a.now().Unix())
+	if e != nil {
 		return w, e
 	}
 	a.mu.Lock()
@@ -62,10 +66,10 @@ func (a *authenticator) exportWindow(ctx context.Context, d [32]byte, r manageme
 	}
 	w.Until = a.now().Add(5 * time.Minute).Unix()
 	for n, query := range []string{
-		"SELECT coalesce(max(seq),0),count(*) FROM audit WHERE at>?-7776000",
-		"SELECT coalesce(max(rowid),0),count(*) FROM denials WHERE minute>?/60-1440",
+		"SELECT coalesce(max(seq),0),count(*) FROM audit WHERE at>?-7776000 AND " + ownAudit("?2", "?3"),
+		"SELECT coalesce(max(rowid),0),count(*) FROM denials WHERE minute>?/60-1440 AND ?2 AND ?3=?3",
 	} {
-		if e = tx.QueryRowContext(ctx, query, w.Cutoff).Scan(&w.End[n], &w.Count[n]); e != nil {
+		if e = tx.QueryRowContext(ctx, query, w.Cutoff, v.administrator(), v.ownList()).Scan(&w.End[n], &w.Count[n]); e != nil {
 			return w, e
 		}
 	}
@@ -73,14 +77,22 @@ func (a *authenticator) exportWindow(ctx context.Context, d [32]byte, r manageme
 }
 func (a *authenticator) exportRows(ctx context.Context, d [32]byte, w exportBounds) (*management.ExportChunk, error) {
 	var buf bytes.Buffer
+	v, ok := visiting(ctx)
+	if !ok {
+		return nil, errAction
+	}
+	who, e := a.s.people(ctx)
+	if e != nil {
+		return nil, e
+	}
 	for n, query := range []string{
-		"SELECT seq,at,actor,event,target,revision,request,job,outcome,0 FROM audit WHERE seq>? AND seq<=? AND at>?-7776000 ORDER BY seq LIMIT 64",
-		"SELECT rowid,minute*60,'anonymous','denial','',0,'','',reason,total FROM denials WHERE rowid>? AND rowid<=? AND minute>?/60-1440 ORDER BY rowid LIMIT 64",
+		"SELECT seq,at,actor,event,target,revision,request,job,outcome,0 FROM audit WHERE seq>? AND seq<=? AND at>?-7776000 AND " + ownAudit("?4", "?5") + " ORDER BY seq LIMIT 64",
+		"SELECT rowid,minute*60,'anonymous','denial','',0,'','',reason,total FROM denials WHERE rowid>? AND rowid<=? AND minute>?/60-1440 AND ?4 AND ?5=?5 ORDER BY rowid LIMIT 64",
 	} {
 		if w.Sent[n] == w.Count[n] {
 			continue
 		}
-		rows, e := a.s.db.QueryContext(ctx, query, w.Last[n], w.End[n], w.Cutoff)
+		rows, e := a.s.db.QueryContext(ctx, query, w.Last[n], w.End[n], w.Cutoff, v.administrator(), v.ownList())
 		if e != nil {
 			return nil, e
 		}
@@ -93,9 +105,10 @@ func (a *authenticator) exportRows(ctx context.Context, d [32]byte, w exportBoun
 				return nil, e
 			}
 			r.name()
+			r.names(who)
 			r.Time = time.Unix(at, 0).UTC().Format(time.RFC3339)
 			line, e := json.Marshal(r)
-			if e != nil || len(line) > 1024 {
+			if e != nil || len(line) > 2048 {
 				rows.Close()
 				return nil, errAction
 			}
@@ -168,7 +181,7 @@ func (a *authenticator) dashboardExport(ctx context.Context, r management.Reques
 	if e != nil {
 		return out, e
 	}
-	if current, _, e := a.authenticated(ctx, d, false); e != nil || actor != current || r.Host != a.authority() || w.Until <= a.now().Unix() {
+	if current, _, e := a.authenticated(ctx, d, false); e != nil || actor != current || !a.serves(r.Host) || w.Until <= a.now().Unix() {
 		return a.deny(ctx, "session"), nil
 	}
 	out.Code = "audit_chunk"

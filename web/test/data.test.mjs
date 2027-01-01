@@ -124,7 +124,7 @@ test('a form that stayed open during a deployment saves on the site as it is now
 
 test('a missing password is asked for and nothing is sent', async (t) => {
   const x = openConsole(t)
-  assert.match((await x.flow.saveVariable(x.site, null, plain)).error, /operator password/)
+  assert.match((await x.flow.saveVariable(x.site, null, plain)).error, /your password/)
   assert.deepEqual([x.server.reauth, x.server.sent, x.server.cancelled], [[], [], [draft]])
 })
 
@@ -302,7 +302,7 @@ test('a failed database change shows why and gives no password', async (t) => {
   assert.ok(x.c.refreshed)
 })
 
-test('the application password needs no operator password and sends no name', async (t) => {
+test('the application password needs no password of the account and sends no name', async (t) => {
   const x = openConsole(t)
   x.data.dbAction('database-app-password', x.site, x.site.db[0], x.site.db[0].users[1])
   assert.deepEqual(x.flow.database.requires, [])

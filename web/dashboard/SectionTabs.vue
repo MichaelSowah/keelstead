@@ -9,6 +9,7 @@ const overflow = ref(false)
 const choices = computed(() => props.items.map((label) => ({
   label,
   value: label,
+  ...(label==='Snapshots'&&{disabled:true,title:'Not connected yet',label:'Snapshots · Not connected yet'}),
   ...(props.icons[label] && { icon: 'i-lucide-' + props.icons[label], ui: { trigger: 'iconTab' } })
 })))
 // The tab is called by its name. The note is read after it.
@@ -62,7 +63,8 @@ watch(
       v-if="overflow"
       :items="
         items.map((name) => ({
-          label: name,
+          label: name==='Snapshots'?'Snapshots · Not connected yet':name,
+          disabled:name==='Snapshots',
           icon: name === current ? 'i-lucide-check' : undefined,
           onSelect: () => $emit('change', name)
         }))

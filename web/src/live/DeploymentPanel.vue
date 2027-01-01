@@ -7,10 +7,14 @@ import { utc } from '../presentation'
 import { chosenFiles } from './staging.js'
 import { filesText, releaseFolder } from '../folders'
 import { typeIndex } from '../../dashboard/data.js'
+import { denied } from '../../dashboard/team.js'
 import { staticClosed } from '../../dashboard/staticSite.js'
 
 const props = defineProps({ site: { type: Object, required: true }, overview: Boolean })
-const { go, deploy } = useDashboard()
+const { go, deploy, s } = useDashboard()
+// A copy belongs to those who manage the site. Only an administrator approves a source.
+const closed = computed(() => props.site.staging ? s.rights?.manage === false : !!s.rights?.readOnly)
+const why = (is) => is ? denied : undefined
 const failure = inject('deploymentFailure')
 const openReview = inject('deploymentAction')
 function review(action) {
@@ -103,28 +107,29 @@ function toggle(section) {
         <UButton v-if="site.container || still" variant="link" color="neutral" class="btn smallbtn"
           :aria-expanded="panel === 'ci'" @click="toggle('ci')"><Icon name="history" /> CI history</UButton>
         <UButton v-if="site.type !== 2" variant="link" color="neutral" class="btn smallbtn"
+          :disabled="s.rights?.readOnly" :title="why(s.rights?.readOnly)"
           :aria-expanded="panel === 'sources'" @click="toggle('sources')"><Icon name="shield-check" /> Approved sources</UButton>
       </div>
     </div>
     <div v-if="!overview && (!site.staging || site.stagingOf) && !site.privateRecovery && state === 'loaded'" class="runActions">
       <div class="deploymentTools">
         <template v-if="candidate">
-          <UButton v-if="waiting" variant="link" color="neutral" class="primary" @click="review('launch')">Use the checked files</UButton>
-          <UButton v-if="candidate.step === 'ready' && !site.stopped" variant="link" color="neutral" class="primary" @click="review('activate')">{{ site.staging ? 'Test in staging' : 'Activate release' }}</UButton>
-          <UButton variant="link" color="neutral" class="btn" @click="review('discard')">Discard candidate</UButton>
+          <UButton v-if="waiting" variant="link" color="neutral" class="primary" :disabled="closed" :title="why(closed)" @click="review('launch')">Use the checked files</UButton>
+          <UButton v-if="candidate.step === 'ready' && !site.stopped" variant="link" color="neutral" class="primary" :disabled="closed" :title="why(closed)" @click="review('activate')">{{ site.staging ? 'Test in staging' : 'Activate release' }}</UButton>
+          <UButton variant="link" color="neutral" class="btn" :disabled="closed" :title="why(closed)" @click="review('discard')">Discard candidate</UButton>
         </template>
         <template v-else>
-          <UButton v-if="still && !site.staging" variant="link" color="neutral" class="primary" :disabled="!!elsewhere || site.stopped || !site.rev" :title="elsewhere || (site.rev ? undefined : noVersion)" @click="deploy(site)">Deploy update</UButton>
-          <UButton v-else-if="!site.stopped" variant="link" color="neutral" class="primary" :disabled="!!elsewhere" :title="elsewhere || undefined" @click="review('launch')">{{ site.staging ? 'Update staging' : 'Deploy privately' }}</UButton>
-          <UButton v-if="!still" variant="link" color="neutral" class="btn" @click="review(site.container ? 'approve-repository' : 'approve-origin')">{{ site.container ? 'Approve repository' : 'Approve origin' }}</UButton>
+          <UButton v-if="still && !site.staging" variant="link" color="neutral" class="primary" :disabled="closed || !!elsewhere || site.stopped || !site.rev" :title="why(closed) || elsewhere || (site.rev ? undefined : noVersion)" @click="deploy(site)">Deploy update</UButton>
+          <UButton v-else-if="!site.stopped" variant="link" color="neutral" class="primary" :disabled="closed || !!elsewhere" :title="why(closed) || elsewhere || undefined" @click="review('launch')">{{ site.staging ? 'Update staging' : 'Deploy privately' }}</UButton>
+          <UButton v-if="!still" variant="link" color="neutral" class="btn" :disabled="s.rights?.server === false" :title="why(s.rights?.server === false)" @click="review(site.container ? 'approve-repository' : 'approve-origin')">{{ site.container ? 'Approve repository' : 'Approve origin' }}</UButton>
         </template>
       </div>
       <small v-if="still && !site.staging && !candidate && !site.rev">{{ noVersion }}</small>
       <div v-if="site.container || still && !staticClosed(site)" class="deploymentTools">
-        <UButton v-if="!candidate && !still" variant="link" color="neutral" class="btn" @click="review('memory')">Change memory</UButton>
+        <UButton v-if="!candidate && !still" variant="link" color="neutral" class="btn" :disabled="s.rights?.manage === false" :title="why(s.rights?.manage === false)" @click="review('memory')">Change memory</UButton>
         <template v-if="site.rev && !site.staging">
-          <UButton v-if="!candidate && !site.stopped && !still" variant="link" color="neutral" class="btn" @click="review('restart')">Restart site</UButton>
-          <UButton variant="link" color="neutral" class="btn" @click="review(site.stopped ? 'start' : 'stop')">{{ site.stopped ? 'Start site' : 'Stop site' }}</UButton>
+          <UButton v-if="!candidate && !site.stopped && !still" variant="link" color="neutral" class="btn" :disabled="closed" :title="why(closed)" @click="review('restart')">Restart site</UButton>
+          <UButton variant="link" color="neutral" class="btn" :disabled="closed" :title="why(closed)" @click="review(site.stopped ? 'start' : 'stop')">{{ site.stopped ? 'Start site' : 'Stop site' }}</UButton>
         </template>
       </div>
     </div>

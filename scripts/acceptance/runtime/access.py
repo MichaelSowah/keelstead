@@ -88,7 +88,7 @@ def login():
     assert status == 204, (status, body)
     assert web.call('GET', 'session')[1] == {**web.call('GET', 'session')[1], 'authenticated': True, 'twoFactor': True}
     assert other.call('GET', 'session')[1]['authenticated'] is False
-    assert query('pragma user_version')[0][0] == 39
+    assert query('pragma user_version')[0][0] == 40
     ok('two-factor login is on after the first right code, and the other session ended')
 
     status, body = other.enter()
@@ -112,7 +112,7 @@ def login():
     time.sleep(2)
     assert other.enter(code=wrong)[0] == 401
     out = ks('operator', 'two-factor', '--remove')
-    assert 'every session is signed out' in out and re.search(r'WARN  [12] wrong codes? w', out), out
+    assert 'every session of this account is signed out' in out and re.search(r'WARN  [12] wrong codes? w', out), out
     assert web.call('GET', 'session')[1]['authenticated'] is False
     assert 'already off' in ks('operator', 'two-factor', '--remove')
     status, body = web.enter()

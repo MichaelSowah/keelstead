@@ -47,7 +47,7 @@ function tools({ p, base, sizes }) {
       if (hash) await p.reload()
       await p.locator('.workSpace').waitFor()
     },
-    async password(value = words) { await dialog.getByLabel('Operator password').fill(value) },
+    async password(value = words) { await dialog.getByLabel('Your password').fill(value) },
     async done(text) {
       await dialog.getByRole('status').filter({ hasText: text }).waitFor({ timeout: 15000 })
       await button('Done', dialog).click()
@@ -81,7 +81,7 @@ async function fileSite({ p, base }) {
   await button('Check files').click()
   await draft.getByText('Files checked', { exact: true }).waitFor()
   await p.getByPlaceholder('shop.example.com').fill('push.example.test')
-  await draft.getByLabel('Operator password', { exact: true }).fill(words)
+  await draft.getByLabel('Your password', { exact: true }).fill(words)
   await button('Create site and put it online').click()
   await p.waitForURL(/\/environments\/[a-f0-9-]{36}$/, { timeout: 15000 })
   await p.locator('.reviewResult').filter({ hasText: 'Your site is online.' }).waitFor()
@@ -255,7 +255,7 @@ async function commands(lab, path) {
   await button('Turn on', dialog).click()
   await dialog.getByRole('alert').filter({ hasText: /password/i }).waitFor()
   await sizes('ci-commands-wrong-password', async () => {})
-  await p.waitForTimeout(2000) // The server limits how fast passwords can be tried.
+  await require('./session.cjs').rest() // The server limits how fast passwords can be tried.
   await password()
   await button('Turn on', dialog).click()
   await done('CI can run saved commands.')
@@ -264,7 +264,7 @@ async function commands(lab, path) {
   // Turning it off is one request, without a password.
   const from = report.writes.length
   await toggle.click()
-  assert.equal(await dialog.getByLabel('Operator password').count(), 0)
+  assert.equal(await dialog.getByLabel('Your password').count(), 0)
   await button('Turn off', dialog).click()
   await done('CI will skip saved data commands.')
   assert.equal(await toggle.getAttribute('aria-checked'), 'false')
@@ -276,7 +276,7 @@ async function stopped(lab, path) {
   const { dialog, button, open, password, done, lose } = tools(lab)
   await open(path, '#deployments/ci')
   await button('Stop github-actions').click()
-  assert.equal(await dialog.getByLabel('Operator password').count(), 0)
+  assert.equal(await dialog.getByLabel('Your password').count(), 0)
   // The answer is lost once, and the key is stopped all the same.
   await lose('/ci/stop')
   await button('Stop key', dialog).click()

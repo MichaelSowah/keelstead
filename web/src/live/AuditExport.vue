@@ -53,7 +53,7 @@ async function save(){
     <p>Download up to 90 days of audit events and 24 hours of aggregated denials as JSON Lines. The file includes operator, request and job IDs. Keep it private.</p>
     <p v-if="done" role="status">Download started · {{count}} records</p>
     <p v-else-if="model.sending" role="status">Preparing download · {{count}} records</p>
-    <label v-else>Operator password<UInput type="password" class="controlField" v-model="password" required autocomplete="current-password"/></label>
+    <label v-else>Your password<UInput type="password" class="controlField" v-model="password" required autocomplete="current-password"/></label>
     <p v-if="error" class="red" role="alert">{{error}}</p>
     <div class="end">
       <UButton class="btn" variant="link" color="neutral" type="button" @click="emit('close')">{{done?'Done':'Cancel'}}</UButton>

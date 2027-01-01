@@ -109,17 +109,22 @@ const (
 	openPieces = 4
 )
 
+func slowPath(r *http.Request) bool {
+	upload := strings.HasPrefix(r.URL.Path, "/api/v1/files/uploads/") && strings.Contains(r.URL.Path, "/pieces/")
+	return r.Method == "POST" && (upload || slowDisk(r.URL.Path))
+}
+
 // pieceHTTP gives a piece of a ZIP more time to arrive than any other request.
 // The service cannot know yet who sends it, so only a few have this time. The
 // others hear at once that they have to wait, and no other request does.
 func pieceHTTP(next http.Handler, limit time.Duration) http.Handler {
-	slots := make(chan struct{}, openPieces)
+	both := newPlaces(openPieces)
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		upload := strings.HasPrefix(r.URL.Path, "/api/v1/files/uploads/") && strings.Contains(r.URL.Path, "/pieces/")
-		if r.Method != "POST" || !upload && !slowDisk(r.URL.Path) {
+		if !slowPath(r) {
 			next.ServeHTTP(w, r)
 			return
 		}
+		slots := both.of(r)
 		select {
 		case slots <- struct{}{}:
 			defer func() { <-slots }()
@@ -169,8 +174,8 @@ func Run(ctx context.Context, version string, pages http.Handler) error {
 	if err := isolated(); err != nil {
 		return err
 	}
-	call := func(r *Request) Response { return exchange(Control, version, r) }
-	srv := http.Server{Handler: previewHTTP(call, managementHTTP(pieceHTTP(sessionHTTP(call), pieceTime), pages)), ReadTimeout: Deadline, WriteTimeout: Deadline + 2*time.Second, IdleTimeout: 15 * time.Second, MaxHeaderBytes: MaxFrame}
+	call := limitCalls(func(r *Request) Response { return exchange(Control, version, r) })
+	srv := http.Server{Handler: panelHTTP(call, previewHTTP(call, managementHTTP(pieceHTTP(sessionHTTP(call), pieceTime), pages))), ReadTimeout: Deadline, WriteTimeout: Deadline + 2*time.Second, IdleTimeout: 15 * time.Second, MaxHeaderBytes: MaxFrame}
 	stop := context.AfterFunc(ctx, func() { srv.Close() })
 	defer stop()
 	if err := srv.Serve(caddyListener{listener, caddy.UID}); err != http.ErrServerClosed {

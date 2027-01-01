@@ -10,7 +10,7 @@ module.exports = async function protection({p,base,site,report,check,sizes,dialo
   const button = (name,scope) => scope.getByRole('button',{name,exact:true})
   const says = async (text,scope) => scope.getByText(text).first().waitFor({timeout:15000})
   const sent = verb => report.writes.filter(path => path.endsWith('/'+verb)).length
-  const operator = scope => scope.getByLabel('Operator password')
+  const operator = scope => scope.getByLabel('Your password')
   const open = async (id) => {
     const panel = p.locator('#'+id)
     await panel.locator('.panel-toggle').waitFor()
@@ -43,7 +43,7 @@ module.exports = async function protection({p,base,site,report,check,sizes,dialo
   assert(!(await p.content()).includes(secret))
   await check('protection-saved')
 
-  // An exception lets visitors in, so it needs the operator password.
+  // An exception lets visitors in, so it needs your password.
   await button('Edit',traffic).click()
   await traffic.getByLabel('IP exceptions').fill('0.0.0.0/0')
   await says('This exception lets everyone in.',traffic)
@@ -52,7 +52,7 @@ module.exports = async function protection({p,base,site,report,check,sizes,dialo
   await button('Confirm changes',traffic).click()
   await traffic.getByRole('alert').filter({hasText:/password/i}).waitFor({timeout:12000})
   assert.equal(await traffic.getByLabel('IP exceptions').inputValue(),'203.0.113.8')
-  await p.waitForTimeout(1500) // A wrong password makes the next one wait.
+  await require('./session.cjs').rest() // A wrong password makes the next one wait.
   await operator(traffic).fill(words)
   await button('Confirm changes',traffic).click()
   await says('Traffic restrictions saved.',traffic)

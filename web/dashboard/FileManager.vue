@@ -1,4 +1,5 @@
 <script>
+import {overLimit,limitMessage,size} from './server.js'
 function amount(job) {
   const [scale, unit] = job.bytes >= 1000000 ? [1000000, 'MB'] : job.bytes >= 1000 ? [1000, 'KB'] : [1, 'B']
   const format = (n) => (scale === 1 ? Math.floor(n) : Math.round((n * 100) / scale) / 100)
@@ -29,7 +30,7 @@ export default {
     }
   },
   methods: {
-    amount,
+    overLimit,limitMessage,size,amount,
     close() {
       this.leaveFile(() => this.$nextTick(() => this.$refs.path?.querySelector('button:not(.treeToggle)')?.focus()))
     },
@@ -37,7 +38,7 @@ export default {
       this.leaveFile(() => this.fm.visit(id))
     },
     pick(e) {
-      this.fm.upload([...e.target.files])
+      if(!overLimit(this.curr))this.fm.upload([...e.target.files])
       e.target.value = ''
     }
   }
@@ -45,7 +46,8 @@ export default {
 </script>
 <template>
   <template v-if="s.page === 'Files & SSH'">
-    <div v-if="curr.type===3" class="card pad bottom">
+    <p class="banner" v-if="overLimit(curr)">{{limitMessage(curr)}} {{size(curr.diskUsed)}}</p>
+    <div v-if="curr.type===3"  class="card pad bottom">
       <h2>Kept folders</h2>
       <p v-if="!curr.ops?.docker">Not connected yet</p>
       <p v-else>{{curr.ops.docker.paths.join(', ') || '—'}}</p>
@@ -57,7 +59,7 @@ export default {
       v-else
       class="card explorer bottom"
       @dragover.prevent
-      @drop.prevent="!shownFile && fm.upload([...$event.dataTransfer.files])"
+      @drop.prevent="!shownFile && !overLimit(curr) && fm.upload([...$event.dataTransfer.files])"
     >
       <div v-if="fm.loading" class="pad" role="status">Reading files…</div>
       <div v-if="fm.error" class="pad red" role="alert">{{ fm.error }}</div>
@@ -77,7 +79,7 @@ export default {
           </div>
           <div v-if="fm.working.changed" class="row wrap">
             <UButton variant="link" color="neutral" class="btn" :disabled="!!fm.busy || !!shownFile?.sending" @click="leaveFile(() => fm.discardEdits())">Discard changes</UButton>
-            <UButton variant="link" color="neutral" class="primary" :disabled="!!fm.busy || !!fm.working.problem || !!shownFile?.sending" @click="leaveFile(() => fm.publishEdits())">Publish changes</UButton>
+            <UButton variant="link" color="neutral" class="primary" :disabled="overLimit(curr) || !!fm.busy || !!fm.working.problem || !!shownFile?.sending" @click="leaveFile(() => fm.publishEdits())">Publish changes</UButton>
           </div>
         </template>
         <template v-else>
@@ -200,7 +202,7 @@ export default {
               <Icon name="file-plus" />
               New file
             </UButton>
-            <UButton variant="link" color="neutral" class="primary" @click="$refs.upload.click()">
+            <UButton variant="link" color="neutral" class="primary" :disabled="overLimit(curr)" @click="$refs.upload.click()">
               <Icon name="upload" />
               Upload
             </UButton>

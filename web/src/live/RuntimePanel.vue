@@ -1,6 +1,7 @@
 <script setup>
 import { computed, inject, ref, watch } from 'vue'
 import { request } from '../api'
+import { may } from '../rights'
 import { quoted } from '../../dashboard/commands.js'
 import { upgradeNote } from '../siteMessages'
 import { upgradeStep } from './inventory.js'
@@ -12,6 +13,8 @@ const act = inject('runtimeAction')
 const failure = inject('deploymentFailure')
 const scheduler = props.title === 'Scheduler'
 const page = ref(1), size = ref(25), data = ref(), problem = ref(''), detail = ref()
+// Without the right the panel around this one says so.
+const readable = may('sites.configure')
 let signal
 watch([() => props.site, page, size], async ([s,n,count], _, cleanup) => {
   const controller = new AbortController()
@@ -19,6 +22,7 @@ watch([() => props.site, page, size], async ([s,n,count], _, cleanup) => {
   const current = signal = controller.signal
   data.value = detail.value = undefined
   problem.value = ''
+  if (!readable) return
   try {
     const x = await upgradeStep(await request('environments/'+s.id+'/processes?page='+n+'&size='+count, current), current)
     current.throwIfAborted()
@@ -78,7 +82,7 @@ const records = computed(() => {
 
 <template>
   <p v-if="problem" class="banner" role="alert">{{ problem }}</p>
-  <p v-if="!data && !problem" class="empty" role="status">Reading {{ title }}…</p>
+  <p v-if="readable && !data && !problem" class="empty" role="status">Reading {{ title }}…</p>
   <template v-if="data">
     <div class="pad between wrap">
       <p v-if="disabled">Processes require a production container with an active release and no private candidate.</p>

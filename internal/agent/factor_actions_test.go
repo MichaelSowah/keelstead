@@ -46,7 +46,7 @@ func TestPasswordActionsWithTwoFactor(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			l, h, r := actionLab(t)
-			host := &factorHost{actionFixture: h, schemaHost: schemaHost{schema: 32}}
+			host := &factorHost{actionFixture: h}
 			l.queue.host = &factorNames{host, &namesFixture{actionFixture: h}}
 			f := &factorLab{authLab: l, host: &host.schemaHost}
 			l.at = time.Unix(l.at.Unix()/codePeriod*codePeriod+10, 0)

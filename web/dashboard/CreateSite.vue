@@ -1,4 +1,5 @@
 <script setup>
+import {scheduleTime} from './team.js'
 import ProxyPassword from './ProxyPassword.vue'
 import ProxyCheck from './ProxyCheck.vue'
 import {upstreamHint,proxyReady} from './proxy.js'
@@ -380,7 +381,7 @@ async function submit(event) {
             <UButton
               v-for="[privateSite, icon, title, caption] in [
                 [false, 'globe', 'Everyone', 'Put it online after checks'],
-                [true, 'lock-keyhole', 'Only me for now', 'No domain needed']
+                [true, 'lock-keyhole', 'Private for now', 'No domain needed']
               ]"
               :key="title"
               variant="link"
@@ -642,7 +643,7 @@ async function submit(event) {
             </template>
           </div>
           <UCheckbox v-if="laravel" v-model="f.scheduler" label="Run the Laravel scheduler" />
-          <UCheckbox v-model="f.daily" label="Back up daily at 02:00 UTC" />
+          <UCheckbox v-model="f.daily" :label="'Back up daily at '+scheduleTime('02:00')" />
         </details>
       </div>
 

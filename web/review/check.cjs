@@ -87,6 +87,10 @@ const check = require('node:assert/strict')
         await p.waitForTimeout(140)
         let tabs = await p.locator('.section-tabs [role=tab]').allTextContents()
         for (let tab of tabs) {
+          if(tab.startsWith('Snapshots')){
+            check.ok(await p.getByRole('tab',{name:/Snapshots/}).isDisabled())
+            continue
+          }
           await tap(tab, 'tab')
           check.equal(await p.locator('.section-tabs [data-state=active]').textContent(), tab)
           for (const t of await p.locator('main table:visible').all()) {
@@ -134,12 +138,12 @@ const check = require('node:assert/strict')
       await tap('Check files')
       await assertText('Files checked')
       await p.locator('.flowSummary [name=password]').fill('sample')
-      await p.getByRole('button', { name: /^Only me for now/ }).click()
+      await p.getByRole('button', { name: /^Private for now/ }).click()
       const temporary = await p.locator('.previewAddress strong').innerText()
       check.equal(await p.getByPlaceholder('shop.example.com').count(), 0)
       await p.getByRole('button', { name: /^Everyone/ }).click()
       check.equal(await p.getByPlaceholder('shop.example.com').inputValue(), 'sample.example.test')
-      await p.getByRole('button', { name: /^Only me for now/ }).click()
+      await p.getByRole('button', { name: /^Private for now/ }).click()
       check.equal(await p.locator('.previewAddress strong').innerText(), temporary)
       await tap('Create private preview')
       await assertText('Creating ' + temporary)
@@ -234,14 +238,16 @@ const check = require('node:assert/strict')
       await nav('sign-in')
       await tap('Create account')
       for (let [selector, val] of Object.entries({
-        '#setup-code': '123456',
+        '#setup-code': 'abcdefghjklm',
         '#auth-name': 'Test Admin',
         '#auth-email': 'sample@example.test',
-        '#auth-password': 'fake123456',
-        '#auth-confirm': 'fake123456'
+        '#auth-password': 'fake12345678901',
+        '#auth-confirm': 'fake12345678901'
       }))
         await p.locator(selector).fill(val)
       await tap('Create account')
+      await assertText('Set a panel domain')
+      await tap('Skip')
       await p.locator('header').waitFor()
       await tap('Account')
       await tap('Sign out')

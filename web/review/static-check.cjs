@@ -74,7 +74,7 @@ async function run(browser, width) {
     assert.equal(await folder.inputValue(), '')
     await folder.selectOption('public')
     assert.ok(await p.getByRole('checkbox', { name: /Serve index/ }).isChecked())
-    await p.getByRole('button', { name: /Only me for now/ }).click()
+    await p.getByRole('button', { name: /Private for now/ }).click()
     assert.equal(await p.getByPlaceholder('shop.example.com').count(), 0)
     await click('Create private preview')
     await button('Open preview').waitFor({ timeout: 10000 })

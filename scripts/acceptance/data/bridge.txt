@@ -33,7 +33,7 @@ func LabQueue(t *testing.T, path string, key []byte, host Backend) *DataLab {
 		}
 	})
 	l := &DataLab{q, uuid.NewString(), t, time.Now().Unix() - 100}
-	_, e = q.store.db.Exec("INSERT INTO operator(singleton,id,salt,verifier,enabled) VALUES(1,?,randomblob(16),randomblob(32),1)", l.actor)
+	_, e = q.store.db.Exec("INSERT INTO accounts(id,role,all_sites,salt,verifier) VALUES(?,'administrator',1,randomblob(16),randomblob(32)); UPDATE access SET enabled=1", l.actor)
 	if e != nil {
 		t.Fatal(e)
 	}

@@ -33,7 +33,7 @@ func setCookie(w http.ResponseWriter, name, value string) {
 	if value == "" {
 		c.MaxAge = -1
 	}
-	if name == challengeCookie && value != "" {
+	if (name == tunnelCookies.challenge || name == publicCookies.challenge) && value != "" {
 		c.MaxAge = 300
 	}
 	http.SetCookie(w, c)
@@ -97,12 +97,13 @@ func sessionHTTP(call func(*Request) Response) http.Handler {
 			probe.ServeHTTP(w, r)
 			return
 		}
+		cookies := cookiesFor(r)
 		req := Request{Host: r.Host, Origin: r.Header.Get("Origin"), Proof: r.Header.Get("X-CSRF-Token")}
 		for _, c := range r.Cookies() {
 			switch c.Name {
-			case sessionCookie:
+			case cookies.session:
 				req.Session = c.Value
-			case challengeCookie:
+			case cookies.challenge:
 				req.Challenge = c.Value
 			}
 		}
@@ -133,7 +134,7 @@ func sessionHTTP(call func(*Request) Response) http.Handler {
 				}
 			}
 		case "POST /api/v1/login":
-			req.Password, req.Code = proofBody(r)
+			req.Email, req.Password, req.Code = proofBody(r)
 			defer clear(req.Password)
 			if len(req.Password) > 0 {
 				req.Action = "login"
@@ -148,18 +149,23 @@ func sessionHTTP(call func(*Request) Response) http.Handler {
 		default:
 			if r.Method == "POST" {
 				parseBackup(r, &req)
-				if req.Action == "" {
+				if req.Action == "" && !parseAccount(r, &req) {
 					refused = parseAction(r, &req)
-					defer clear(req.Body)
 				}
+				defer clear(req.Body)
+				defer clear(req.Password)
 			} else {
 				parseRead(r, &req)
 			}
 		}
-		if len(r.Header.Values("Origin")) > 1 || len(r.Header.Values("X-CSRF-Token")) > 1 || len(r.CookiesNamed(sessionCookie)) > 1 || len(r.CookiesNamed(challengeCookie)) > 1 || len(r.Header.Values("Origin")) == 1 && req.Origin == "" {
+		if len(r.Header.Values("Origin")) > 1 || len(r.Header.Values("X-CSRF-Token")) > 1 || len(r.CookiesNamed(cookies.session)) > 1 || len(r.CookiesNamed(cookies.challenge)) > 1 || len(r.Header.Values("Origin")) == 1 && req.Origin == "" {
 			req.Action = "invalid"
 		}
 		defer clear(req.Code)
+		defer clear(req.Password)
+		if req.Action == "login" || req.Action == FirstAccount {
+			req.Browser = browserName(r.UserAgent())
+		}
 		if site := r.Header.Get("Sec-Fetch-Site"); site != "" && site != "same-origin" && site != "none" {
 			req.Origin = "null"
 		}
@@ -167,19 +173,20 @@ func sessionHTTP(call func(*Request) Response) http.Handler {
 			req.Action = "invalid"
 		}
 		if req.Action == "invalid" {
-			req.Password, req.Code = nil, nil
+			req.Password, req.Code, req.Email = nil, nil, ""
 			// Forward only the authentication context for rejected writes.
 			// Login itself has no authenticated session yet.
-			if r.Method == "POST" && r.URL.Path != "/api/v1/login" {
+			if r.Method == "POST" && r.URL.Path != "/api/v1/login" && r.URL.Path != "/api/v1/setup" {
 				req = Request{Action: "invalid_post", Host: req.Host, Origin: req.Origin, Session: req.Session, Proof: req.Proof}
 				if len(r.Header.Values("Origin")) != 1 {
 					req.Origin = "null"
 				}
-				if len(r.CookiesNamed(sessionCookie)) != 1 {
+				if len(r.CookiesNamed(cookies.session)) != 1 {
 					req.Session = ""
 				}
 			}
 		}
+		describeVisitor(r, &req)
 		res := call(&req)
 		// The agent has checked the session. Now name the missed limit.
 		if req.Action == "invalid_post" && res.Code == "invalid" && refused.Code != "" {
@@ -188,7 +195,7 @@ func sessionHTTP(call func(*Request) Response) http.Handler {
 		expiry := rfc(res.Expiry)
 		enc := json.NewEncoder(w)
 		switch res.Code {
-		case "verified", UploadCancel, "job_cancelled", "two_factor_saved":
+		case "verified", UploadCancel, "job_cancelled", "two_factor_saved", ServiceRestart, "account_saved", "storage_saved":
 			w.WriteHeader(http.StatusNoContent)
 		case "audit_chunk":
 			_ = enc.Encode(res.Export)
@@ -247,6 +254,14 @@ func sessionHTTP(call func(*Request) Response) http.Handler {
 			_ = enc.Encode(res.Registries)
 		case UploadBegin, UploadPiece, UploadFinish, "upload":
 			_ = enc.Encode(res.Upload)
+		case DestinationsRead:
+			_ = enc.Encode(res.Destinations)
+		case DestinationTest:
+			_ = enc.Encode(res.Trial)
+		case DestinationKey:
+			_ = enc.Encode(map[string]string{"fingerprint": res.Fingerprint})
+		case DiskLimitsRead:
+			_ = enc.Encode(res.SiteDisks)
 		case Disk:
 			writeDisk(w, res)
 		case CheckBegin, CheckStop, "check":
@@ -311,46 +326,75 @@ func sessionHTTP(call func(*Request) Response) http.Handler {
 			_ = enc.Encode(res.CIKeys)
 		case SFTPRead:
 			_ = enc.Encode(res.SFTP)
+		case MessagesRead:
+			_ = enc.Encode(res.Messages)
+		case SiteCheckRead:
+			_ = enc.Encode(res.SiteCheck)
+		case FirewallRead:
+			_ = enc.Encode(res.Firewall)
+		case PanelRead:
+			_ = enc.Encode(res.Panel)
+		case AccountRead:
+			_ = enc.Encode(res.Account)
+		case TeamRead:
+			_ = enc.Encode(res.Team)
+		case TeamResources:
+			_ = enc.Encode(res.KeptAccess)
 		case "job":
 			_ = enc.Encode(res.Job)
 		case "jobs", "activity":
 			_ = enc.Encode(res.Jobs)
 		case "challenge", "authenticated":
 			if res.Code == "challenge" {
-				setCookie(w, challengeCookie, res.Challenge)
+				setCookie(w, cookies.challenge, res.Challenge)
 				if req.Session != "" {
-					setCookie(w, sessionCookie, "")
+					setCookie(w, cookies.session, "")
 				}
 			}
 			body := map[string]any{"authenticated": res.Code == "authenticated", "csrfToken": res.Proof, "expiresAt": expiry, "twoFactor": res.TwoFactor}
 			if res.Warning != nil {
 				body["warning"] = res.Warning
 			}
+			if res.EmailLogin {
+				body["emailLogin"] = true
+			}
+			if res.Setup {
+				body["setup"] = true
+			}
+			if res.Person != nil {
+				body["account"] = res.Person
+				if fromPublic(r) {
+					body["previews"] = res.Previews
+				}
+			}
 			_ = enc.Encode(body)
 		case "two_factor_key":
 			_ = enc.Encode(map[string]any{"key": res.Factor.Key, "address": res.Factor.Address, "serverTime": rfc(res.ServerTime), "expiresAt": expiry})
 		case "login_ok":
-			setCookie(w, sessionCookie, res.Token)
-			setCookie(w, challengeCookie, "")
+			if res.Known != "" {
+				http.SetCookie(w, &http.Cookie{Name: browserCookie, Value: res.Known, Secure: true, HttpOnly: true, SameSite: http.SameSiteStrictMode, Path: "/", MaxAge: 90 * 24 * 3600})
+			}
+			setCookie(w, cookies.session, res.Token)
+			setCookie(w, cookies.challenge, "")
 			body := map[string]any{"csrfToken": res.Proof, "expiresAt": expiry}
 			if res.Warning != nil {
 				body["warning"] = res.Warning
 			}
 			_ = enc.Encode(body)
 		case "logout_ok":
-			setCookie(w, sessionCookie, "")
-			setCookie(w, challengeCookie, "")
+			setCookie(w, cookies.session, "")
+			setCookie(w, cookies.challenge, "")
 			w.WriteHeader(http.StatusNoContent)
 		default:
 			status := http.StatusServiceUnavailable
 			code := res.Code
-			if site.FolderCode(code) || DiskRefusal(code) {
+			if site.FolderCode(code) || DiskRefusal(code) || MessageRefusal(code) || ToolRefusal(code) || PanelRefusal(code) || CopyProblem(code) {
 				code = "conflict"
 			}
 			switch code {
 			case "login", "session":
 				status = http.StatusUnauthorized
-			case "reauth_denied", "reauth_required", "origin", "csrf":
+			case "forbidden", "reauth_denied", "reauth_required", "origin", "csrf":
 				status = http.StatusForbidden
 			case "review_hold", "loopback_public_cli_only", "stage_attached", "schedule_active", "candidate_pending", "removal_pending", "change_pending", "database_exists", "stage_candidate_pending", "production_candidate_pending", "site_stopped", "settings_pending", "production_changed", "deployment_required",
 				"ledger_pending", "same_release", "checks_failed", "capacity", "repository_locked", "drain_pending", "network_capacity", "definition_missing", "php_missing", "artisan_missing", "image_unverified", "managed_setting", "setting_conflict", "draft_expired", "port_reserved", "port_range_overlap", "conflict", "stale_plan", "domain_taken", "migration_target", "address_expired", "database_incomplete", "user_incomplete", "dispatch_paused", "dispatch_blocked", "stale_revision":
@@ -376,6 +420,8 @@ func sessionHTTP(call func(*Request) Response) http.Handler {
 				// Nothing sends these two since v0.4.7. The dashboard still has a text for them.
 				"two_factor_required", "credentials_stored",
 				"needs_32", "domain_limit", "certificate_waiting", "key_mismatch", "not_covered", "expired", "chain_broken", "key_protected", "covers_other_site", "still_listed":
+				status = http.StatusConflict
+			case "setup_invalid", "setup_expired", "email_taken", "last_administrator", "account_incomplete":
 				status = http.StatusConflict
 			case "access_exists", "token_refused", "pending_approval", "github_unreachable", "no_repository", "no_php_image", "no_node_image", "packages_missing", "helper_missing", "commit_not_on_branch", "not_ready", "prepared_changed", "piece_order", "wrong_size", "wrong_sum":
 				status = http.StatusConflict

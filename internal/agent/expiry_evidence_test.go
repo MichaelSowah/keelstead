@@ -125,6 +125,8 @@ func TestExpiryGeneration(t *testing.T) {
 					l.at = l.at.Add(15 * 24 * time.Hour)
 				}
 				must(t, l.admin.Control(ctx, "api.enable"))
+			case "operator.revoke":
+				must(t, l.admin.Revoke(ctx, ""))
 			default:
 				must(t, l.admin.Control(ctx, op))
 			}
@@ -136,7 +138,7 @@ func TestExpiryGeneration(t *testing.T) {
 			if op == "api.disable" {
 				must(t, l.admin.Control(ctx, "api.enable"))
 			}
-			must(t, l.s.db.QueryRow("SELECT generation FROM operator").Scan(&l.generation))
+			must(t, l.s.db.QueryRow("SELECT generation FROM accounts").Scan(&l.generation))
 			a := l.policy(f, "stage-expire-7", Success)
 			got, d, e = readExpiry(t, l.s, f)
 			must(t, e)
@@ -159,7 +161,7 @@ func TestExpiryProofIsolation(t *testing.T) {
 	if !strings.Contains(good, proofSeparator) {
 		t.Fatal("missing proof")
 	}
-	job, e := l.queue.managementJob(t.Context(), &readHost{fake: &fake{}, wrong: true}, second.Job)
+	job, e := l.queue.managementJob(t.Context(), &readHost{fake: &fake{}, wrong: true}, everything, second.Job)
 	must(t, e)
 	encoded, e := json.Marshal(job)
 	must(t, e)
@@ -307,7 +309,7 @@ func TestExpiryAdmissionAndClaim(t *testing.T) {
 	if count != 2 {
 		t.Fatal(count)
 	}
-	_, e = tx.Exec("UPDATE operator SET generation=generation+1")
+	_, e = tx.Exec("UPDATE accounts SET generation=generation+1")
 	must(t, e)
 	if _, _, e = l.s.duePolicy(ctx, tx, f, p, deadline); e == nil {
 		t.Fatal("revoked intent")

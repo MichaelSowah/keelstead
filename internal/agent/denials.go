@@ -27,12 +27,14 @@ type denialBuffer struct {
 }
 
 func denialReason(reason string) string {
-	if site.FolderCode(reason) || management.DiskRefusal(reason) || management.ImageResult(reason) {
+	if site.FolderCode(reason) || management.DiskRefusal(reason) || management.MessageRefusal(reason) || management.ToolRefusal(reason) || management.PanelRefusal(reason) || management.ImageResult(reason) {
 		return reason
 	}
 	switch reason {
 	case "access_exists", "token_refused", "pending_approval", "rate_limited", "github_unreachable", "no_repository", "no_php_image", "no_node_image", "packages_missing", "not_ready", "prepared_changed",
 		"upload_limit", "piece_order", "wrong_size", "wrong_sum", "too_large", "disk_full", "check_limit", "check_running", "lock_missing", "helper_missing", "commit_not_on_branch":
+		return reason
+	case "setup_invalid", "setup_expired", "email_taken", "last_administrator", "account_incomplete":
 		return reason
 	case "credential_refused", "credential_exists", "backup_list_full":
 		return reason
@@ -42,7 +44,7 @@ func denialReason(reason string) string {
 	case "two_factor_required", "credentials_stored":
 		return reason
 	case "two_factor_denied", "code_throttled", "two_factor_on", "two_factor_off", "code_required", "code_used", "code_wrong", "clock_wrong", "enrollment_expired", "upgrade_required", "reauth_expired", "reauth_throttled", "reauth_denied", "reauth_required", "drain_pending", "network_capacity", "definition_missing", "php_missing", "artisan_missing", "image_not_found", "image_private", "wrong_platform", "registry_unreachable", "dns_missing", "dns_unavailable", "setup_upgrade", "database_upgrade", "engine_missing", "mysql_driver_missing", "database_limit", "user_limit", "name_taken", "name_reserved", "setup_pending", "migration_target", "address_expired", "database_incomplete", "user_incomplete", "image_unverified", "managed_setting", "setting_conflict", "link_unavailable", "too_many_variables", "draft_expired", "port_reserved", "port_range_overlap", "stage_attached", "schedule_active", "candidate_pending", "removal_pending", "change_pending", "database_exists", "stage_candidate_pending", "production_candidate_pending", "site_stopped", "settings_pending", "production_changed", "deployment_required",
-		"ledger_pending", "same_release", "checks_failed", "capacity", "repository_locked", "review_hold", "action_limit", "domain_taken", "dispatch_paused", "dispatch_blocked", "stale_plan", "origin", "csrf", "session", "login", "throttled", "invalid", "unavailable", "anonymous", "busy", "not_found", "backup_limit", "conflict", "stale_revision", "insufficient_storage",
+		"ledger_pending", "same_release", "checks_failed", "capacity", "repository_locked", "review_hold", "action_limit", "domain_taken", "dispatch_paused", "dispatch_blocked", "stale_plan", "origin", "csrf", "session", "login", "forbidden", "throttled", "invalid", "unavailable", "anonymous", "busy", "not_found", "backup_limit", "conflict", "stale_revision", "insufficient_storage",
 		"needs_32", "commands_unapproved", "migration_untested", "migration_needs_deployment", "job_running", "cron_unapproved", "cron_limit", "not_online", "not_running", "domain_limit", "certificate_waiting", "key_mismatch", "not_covered", "expired", "chain_broken", "key_protected", "covers_other_site", "still_listed":
 		return reason
 	default:

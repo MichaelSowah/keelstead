@@ -402,6 +402,7 @@ func (m SiteManager) serveFiles(ctx context.Context, tick <-chan time.Time) {
 	for {
 		_ = m.cleanFiles(ctx)
 		_ = m.cleanVersions(ctx)
+		m.watchSpace(ctx)
 		select {
 		case <-w.clean:
 		case <-ctx.Done():

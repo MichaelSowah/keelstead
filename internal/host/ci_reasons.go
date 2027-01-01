@@ -9,6 +9,7 @@ import (
 
 	"github.com/keelstead/keelstead/internal/archive"
 	"github.com/keelstead/keelstead/internal/inventory"
+	"github.com/keelstead/keelstead/internal/management"
 	"github.com/keelstead/keelstead/internal/site"
 )
 
@@ -23,6 +24,7 @@ const (
 	CIBusy           CIReason = "busy"
 	CITooLarge       CIReason = "too_large"
 	CIDiskFull       CIReason = "disk_full"
+	CISiteLimit      CIReason = management.SiteLimit
 	CIVendorMissing  CIReason = "vendor_missing"
 	CIArchiveRefused CIReason = "archive_refused"
 	CICheckFailed    CIReason = "check_failed"
@@ -47,6 +49,7 @@ var ciSentences = map[CIReason]string{
 	CIBusy:           "Another change goes on, on this site or on the server. Nothing was changed. Run the workflow again later.",
 	CITooLarge:       "The project is too large. A site takes 100 MiB as a ZIP and 500 MiB unpacked, with 50,000 files.",
 	CIDiskFull:       "The disk of the server does not have enough room. Nothing was changed.",
+	CISiteLimit:      "This site has reached its disk limit. Nothing was changed. Remove something, or raise the limit in the dashboard, on the page Disk usage of the server.",
 	CIVendorMissing:  "The packages of the project are missing or not complete: the folder vendor for PHP, or python_packages for Python. Install them before you send the files.",
 	CIArchiveRefused: "Keelstead cannot use this archive. The page Deployments shows the reason if the archive arrived complete.",
 	CICheckFailed:    "The check of the files failed. The page Deployments shows the reason.",
@@ -132,6 +135,8 @@ func ciCode(err error) CIReason {
 		return CITooLarge
 	case archive.DiskFull:
 		return CIDiskFull
+	case management.SiteLimit:
+		return CISiteLimit
 	case "vendor_missing", "lock_missing":
 		return CIVendorMissing
 	case archive.Refused, "wrong_size", "wrong_sum",

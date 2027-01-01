@@ -14,7 +14,7 @@ function tools({ p, base, report }) {
   const sent = () => report.writes.filter((path) => /setup|images/.test(path)).map((path) => path.replace(/[a-f0-9-]{36}/, 'ID').slice(8))
   const create = draft.getByRole('button', { name: 'Create site and put it online', exact: true })
   // Laravel's migration is a saved command, so the password approves it once.
-  const approve = () => field('Operator password').fill('fixture long password')
+  const approve = () => field('Your password').fill('fixture long password')
   const steps = async () => (await draft.locator('.flowSteps li').allInnerTexts()).map(squash)
   const form = async (domain, image) => {
     await p.goto(base + '/environments')
@@ -25,7 +25,7 @@ function tools({ p, base, report }) {
     await click('Docker image')
     await p.getByPlaceholder('ghcr.io/team/shop:1.0').fill(image)
     if (domain) await p.getByPlaceholder('shop.example.com').fill(domain)
-    else await draft.getByRole('button', { name: /^Only me for now/ }).click()
+    else await draft.getByRole('button', { name: /^Private for now/ }).click()
     await draft.getByText('Environment variables', { exact: true }).click()
     await click('Add variable')
     await field('Variable name').fill('MAIL_TOKEN')
@@ -50,6 +50,7 @@ async function createSite({ p, base, report, check, sizes, signIn, launch }) {
   const saved = p.waitForRequest((r) => r.url().endsWith('/setup/preview'))
   writeFileSync('/tmp/hold', '')
   await approve()
+  await create.click({ trial: true })
   await create.evaluate((b) => { b.click(); b.click() })
   await draft.getByRole('heading', { name: 'Creating new.example.test' }).waitFor()
   assert.match(p.url(), /#add-site\/progress\/[a-f0-9-]{36}$/)
@@ -97,17 +98,17 @@ async function createSite({ p, base, report, check, sizes, signIn, launch }) {
   assert.equal(await draft.getByText('MySQL', { exact: false }).count(), 0)
   await sizes('create-continue', async () => {})
   await field('MAIL_TOKEN').fill('typed-again')
-  await field('Operator password').fill('wrong password here')
+  await field('Your password').fill('wrong password here')
   await click('Continue')
   const alert = draft.locator('form').getByRole('alert')
   await alert.filter({ hasText: /password/i }).waitFor()
   assert(await alert.evaluate((el) => el.getBoundingClientRect().bottom <= innerHeight), 'the reason must be in view')
-  assert.equal(await field('Operator password').inputValue(), '')
+  assert.equal(await field('Your password').inputValue(), '')
   assert.equal(await field('MAIL_TOKEN').inputValue(), 'typed-again')
   // The server asks for a short wait after a wrong password.
   const done = p.waitForURL(/\/environments\/[a-f0-9-]{36}$/, { timeout: 40000 })
   for (let left = 3; left && new URL(p.url()).hash; left--) {
-    await field('Operator password').fill('fixture long password')
+    await field('Your password').fill('fixture long password')
     await click('Continue')
     const wait = await alert.filter({ hasText: /wait \d+ seconds/ }).innerText({ timeout: 2500 }).catch(() => '')
     if (!wait) break
@@ -210,7 +211,7 @@ async function databaseSite({ p, base, report, check, sizes }) {
   await create.click()
   await draft.getByRole('heading', { name: 'The site didn’t go online' }).waitFor({ timeout: 12000 })
   await click('Continue')
-  await field('Operator password').waitFor()
+  await field('Your password').waitFor()
   await draft.getByText('MySQL may keep partial table changes if a migration fails. Use the verified backup to recover.', { exact: true }).waitFor()
   await sizes('create-mysql-continue', async () => {})
 }
@@ -231,6 +232,7 @@ async function reopened({ base, report, launch }) {
     ctx.on('request', (r) => { if (r.method() !== 'GET') seen.writes.push(new URL(r.url()).pathname) })
     ctx.on('weberror', (issue) => report.errors.push(issue.error().message))
     await p.goto(base + '/')
+    await require('./session.cjs').email(p)
     await p.getByLabel('Password', { exact: true }).fill('fixture long password')
     await p.getByRole('button', { name: 'Sign in', exact: true }).click()
     await p.locator('.workSpace').waitFor()
@@ -387,7 +389,7 @@ async function publish({ p, report, sizes, name }) {
   assert.equal(await domain.inputValue(), '')
   await enter('failed.example.org')
   await result.filter({ hasText: 'The site is still private. HTTPS did not start for the domain' }).waitFor({ timeout: 12000 })
-  await p.locator('.flowBanner').getByText('Only you can open this site').waitFor()
+  await p.locator('.flowBanner').getByText('This site is private').waitFor()
   await sizes('publish-failed', async () => {})
   // A lost reply repeats the same request.
   const keys = []
@@ -444,7 +446,7 @@ async function privateSite({ p, ctx, base, report, sizes, signIn }) {
   await p.locator('.reviewResult').filter({ hasText: 'Your private preview is ready.' }).waitFor()
   await p.getByRole('heading', { name: second.split(':')[0] }).first().waitFor()
   const banner = p.locator('.flowBanner')
-  await banner.getByText('Only you can open this site').waitFor()
+  await banner.getByText('This site is private').waitFor()
   assert.equal(await p.getByRole('button', { name: 'Visit site', exact: true }).count(), 0)
   await sizes('private-site', async () => {})
   await publish({ p, report, sizes, name: second.split(':')[0] })

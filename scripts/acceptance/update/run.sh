@@ -1,8 +1,8 @@
 #!/bin/bash
 # SPDX-License-Identifier: AGPL-3.0-only
-# The queue stays at schema 6 until inventory 31. Finished update jobs must survive a trip to
-# the tagged v0.3.14 agent and back. That agent must refuse a queue with an
-# unfinished one, and leave the file as it was.
+# The tagged v0.3.14 agent knows queues up to schema 6. It must refuse the queue
+# of today and leave the file as it was. The current agent opens it again then,
+# with every update job as it ended.
 set -euo pipefail
 cd "$(dirname "$0")/../../.."
 base=$PWD/scripts/acceptance/update

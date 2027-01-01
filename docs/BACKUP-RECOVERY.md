@@ -152,7 +152,7 @@ journalctl -u "keelstead-backup-$SCHEDULE_ID.service"
 keelstead backup unschedule "$SCHEDULE_ID"
 ```
 
-Use the printed schedule UUID for `SCHEDULE_ID`. Each host or environment gets one persistent systemd timer. Repeat the command to update the time. Saving a schedule or turning it back on can start a missed backup immediately, even while dispatch is paused. A missed run can also start after downtime. If a run started before the change, refresh the stale preview. A verified catch-up after saving requires no second save. Check the journal for a new backup ID and checksum. Check disk space and alert on failed or overdue runs externally. Timers queue behind other scheduled captures. Each service has a six-hour limit including queue time. Ordinary changes can still make capture fail, so check the result after a busy deployment window.
+Use the printed schedule UUID for `SCHEDULE_ID`. Each host or environment gets one persistent systemd timer. Repeat the command to update the time. Saving a schedule or turning it back on can start a missed backup immediately, even while dispatch is paused. A missed run can also start after downtime. If a run started before the change, refresh the stale preview. A verified catch-up after saving requires no second save. Check the journal for a new backup ID and checksum. Check disk space. From v0.8.1 the agent can [send an alert](JOBS.md#alerts) when a run fails or is overdue. Otherwise watch for that externally. Timers queue behind other scheduled captures. Each service has a six-hour limit including queue time. Ordinary changes can still make capture fail, so check the result after a busy deployment window.
 
 **Last run failed** describes the backup service. A recognized timer remains editable. Check the service journal for the failure. You can change the time or disable the timer without `systemctl reset-failed`. An inconsistent schedule still needs inspection.
 
@@ -181,7 +181,7 @@ If the backup of the whole host fails, the fallback archives of the sites belong
 
 Every deleted backup is in the activity list as `backup.deleted`. A deletion that was cut off is finished by the next run, and each backup still has one entry. After a restore of the host all schedules are gone. Make them again and choose the period.
 
-**Off-site copies are never deleted.** Set an expiry rule at your provider, with a period at least as long as the one here.
+Copies at a [destination](#destinations) have a period of their own. Nothing is ever deleted at the one of `offsite.json`. Set an expiry rule at your provider there, with a period at least as long as the one here.
 
 Before you save, the dashboard compares the size of the last backup with the free space, without the reserve and without what the other schedules will still need. A schedule that cannot fit is refused. The size can grow later. A run without enough room fails before it writes and deletes nothing.
 
@@ -210,6 +210,65 @@ keelstead backup schedule orders.example.com --daily=03:30 --offsite
 The CLI checks the local ciphertext, writes `ID.tar.age` and reads it back to compare its size and SHA-256. Only then does it publish and verify `ID.json`. This unencrypted receipt contains UUIDs, scope, time, size and checksum. The manifest and application data stay encrypted. Allow bandwidth for a full read-back. Only count a pair with a matching receipt as complete.
 
 On failure the command exits unsuccessfully and keeps the local set. Inspect the service journal and retry `keelstead backup push "$ID"`. An identical remote object is reused. A conflicting object stops the transfer. Investigate storage errors before creating a new set. A later scheduled run creates a new ID and does not retry earlier failures. Retrieving an archive uses your storage provider's tools. Compare it against an independently retained checksum and [verify it off-host](#check-a-downloaded-archive).
+
+## Destinations
+
+**New in v0.8.1.** An administrator adds destinations under **Storage & backups → Destinations**. It needs inventory schema 40. Nothing leaves the server before somebody chooses a destination for a schedule or for one backup. Backups are encrypted before they leave, as always, and you need your recovery key to open them.
+
+| Type | What it needs |
+|---|---|
+| S3 | Endpoint, region, bucket, access key and secret key. Any provider with this interface works, also one in your own network. Keelstead writes addresses as `https://ENDPOINT/BUCKET/NAME`. |
+| SFTP | Server, port, user, and a password or the public key that the form shows |
+| WebDAV | The address of a collection that exists, user and password. The rules for the receiver are those of [off-site storage](#off-site-storage). |
+
+**Test and save** writes a small file, reads it back, compares it and removes it. Nothing is saved if a step fails, and the page names the step and the reason. With **Always** no right to delete is needed. Then the small test file may stay, and the page says so. With a period the access must be able to delete.
+
+For a new SFTP server the first click only asks for its host key. Compare the fingerprint with the one of the server, confirm it and save. From then on Keelstead accepts only this key. If the server gets another one, every copy fails with `copy_host_key` and no password is sent. Edit the destination, enter the server again and confirm the new fingerprint.
+
+Keelstead reads every copy back in full and compares it. Some providers charge for that traffic. A file larger than 256 MiB goes to S3 in parts of 64 MiB or more. If that is cut off, Keelstead ends the upload at the provider, so that no hidden parts stay.
+
+### What is deleted at a destination
+
+After each run of a schedule, its copies older than the period of the destination are deleted there, also if the new copy failed. The rules are strict:
+
+- Only copies that this schedule made and that Keelstead has in its own list. Any other file stays, also one with a similar name.
+- The newest two copies of the schedule always stay, even if newer ones have failed for weeks. The newest are those that were sent last, also if the clock of the server was wrong.
+- Copies sent by hand, of a schedule that was removed, and at a destination that the schedule used before stay. Delete them at the provider.
+- A bucket that keeps old versions still has the deleted files, and they cost space. Set a rule for that at the provider.
+
+A deletion that was cut off goes on with the next run. A destination that a schedule uses cannot be removed. Removing one deletes no copy there.
+
+### A copy that failed
+
+The local backup stays. The job ends with `copy_failed`, and the list of destinations and `keelstead backup history` say why:
+
+| Code | Meaning |
+|---|---|
+| `copy_unreachable` | No answer from this address |
+| `copy_certificate` | The certificate is not valid for the address |
+| `copy_denied` | The access was refused or lacks a right |
+| `copy_full` | No space left |
+| `copy_changed` | What came back is not what was sent |
+| `copy_interrupted` | The connection was cut off |
+| `copy_host_key` | The SFTP server showed another key |
+| `copy_region` | The bucket is in another region or at another endpoint |
+| `copy_folder` | The folder or bucket does not exist |
+| `copy_clock` | The clock of this server is wrong |
+| `copy_failing` | The provider has a problem |
+| `copy_stopped` | The change was no longer allowed |
+| `copy_refused` | Any other refusal |
+
+### Together with offsite.json
+
+`/etc/keelstead/offsite.json` keeps working unchanged, also for its schedules. It is in the list as **Off-site**. You can test it and send a backup there. Only root can change or remove it, in the file. Keelstead never copies its token into the inventory. To replace it, add a destination, choose it in the schedules and then remove the file.
+
+## Disk limits
+
+**New in v0.8.1.** **Storage & backups → Disk usage** shows the space of each site: its versions, its files, its database, its local backups and the images that no other site uses. A limit counts the total of that row.
+
+At the limit Keelstead refuses a new upload in the dashboard, a new version, also from CI, and a new staging copy. The refusal names the limit. An upload that reaches it on the way ends, and its files are removed. Running sites, backups, rollback, deleting, SFTP and commands in the terminal go on. A limit does not stop an application that writes by itself.
+
+The numbers come from a measurement in the background. It looks again after 10 minutes while the page is open, and every hour if a site has a limit. Before an upload or a new version Keelstead also looks at the files of that one site again, for two seconds at most. Packages that are installed during a deployment can still go over the limit.
 
 ## Persistent uploads
 
@@ -324,7 +383,7 @@ The replacement pulls the retained digests for active sites and recreates manage
 
 Treat the replacement as sensitive. It contains real data and settings. Recovery uses [staging integration controls](CLI.md#staging-integration-controls) at runtime. Keep the machine isolated and confirm each application respects those controls. Workers and schedulers remain suspended. Previous migration IDs remain reserved. A fingerprint made with the original host key cannot authenticate a newly submitted command under the replacement key. Never replay a migration solely because its fingerprint differs.
 
-After checking records and new writes, remove the private plaintext tar from the target. Retain the encrypted set and both hosts’ separate recovery material. This command does not perform public cutover, resume background work or merge a site into an existing installation. If a preflight fails, correct the dependency and rerun the check. After provisioning starts, an interrupted restore can leave private files, databases or containers. Keep the host isolated and discard that disposable target before retrying. Never remove the pending marker to bypass recovery checks.
+After checking records and new writes, remove the private plaintext tar from the target. Retain the encrypted set and both hosts’ separate recovery material. If a [destination](#destinations) is an SFTP server with the key of Keelstead, the new server has another one: open the destination, copy its public key and allow it there. This command does not perform public cutover, resume background work or merge a site into an existing installation. If a preflight fails, correct the dependency and rerun the check. After provisioning starts, an interrupted restore can leave private files, databases or containers. Keep the host isolated and discard that disposable target before retrying. Never remove the pending marker to bypass recovery checks.
 
 ## Public cutover
 
@@ -339,6 +398,10 @@ keelstead backup cutover "$PRIVATE_DOMAIN" --confirm="$TOKEN"
 Only a recovered production site with its original public name available is eligible. Confirmation starts a fresh container with production settings and network access. Integrations may run during startup, before HTTPS verification. Caddy must verify the public route before the hostname and recovery flag commit together. A failed switch restores the private route. After interruption inspect both names and use `site reconcile` until the route and candidate are settled. Re-enable workers and schedules separately after verifying writes. Staging remains private.
 
 ### Names and certificates after a restore
+
+**New in v0.8.1.** No backup holds the firewall of the server. After a restore on another server, turn it on there and add your rules again.
+
+**New in v0.8.1.** After a restore of the whole server the [public address of the dashboard](SECURITY.md#the-public-address-of-the-dashboard) is **off**, and its name is free. Its basic authentication and its networks are kept. Connect through the tunnel, point the domain to the new server and turn the address on again under **Security → Panel access**.
 
 **New in v0.4.7.** Backups hold the SFTP accounts of a site with their public keys. After a restore all of them are **off**. Turn on the ones that you still want, which needs the password. Each gets a new user number then. A name that already exists on the new server is left out, and both the terminal and the panel **SSH & SFTP** name it. The SFTP service of a new server has a new identity, so programs like FileZilla ask once about the new fingerprint.
 

@@ -845,14 +845,14 @@ test('a schedule shows what the server saved and sends only the fields of its fr
   keepOps(curr.value)
   await nextTick()
   assert.deepEqual([m.loading, m.scope, m.state, m.note, m.last, m.locked], [false, 'shop.test', 'Needs attention', 'The last backup is late.', '2026-12-27 02:00 UTC', ''])
-  assert.deepEqual({ ...m.saved }, { frequency: 'Weekly', time: '02:00', minute: 0, weekday: 'Sunday', retention: 30, destination: 'Local + off-site', status: 'Enabled' })
+  assert.deepEqual({ ...m.saved }, { frequency: 'Weekly', time: '02:00', minute: 0, weekday: 'Sunday', retention: 30, destination: 'Off-site', status: 'Enabled' })
   api.plans['site-schedule'] = () => ({ requires: ['password'] })
   await m.save(form({ password: 'test' }))
   assert.deepEqual(api.sent[0], ['site-schedule', { schedule: { frequency: 'Hourly', minute: 5, retention: 7, enabled: true }, mode: 'local' }, shop])
   assert.deepEqual(api.sent[1].slice(0, 1).concat(api.sent[1][2], api.sent[1][1].password), ['reauth!', shop, 'test'])
   assert.equal(api.sent[2][0], 'site-schedule!')
   assert.equal(m.done, 'Schedule saved.')
-  assert.deepEqual(scheduleChoice(form({ frequency: 'Weekly', destination: 'Local + off-site', status: 'Disabled', retention: 0 })),
+  assert.deepEqual(scheduleChoice(form({ frequency: 'Weekly', destination: 'Off-site', status: 'Disabled', retention: 0 }), [{ id: 'offsite.json', name: 'Off-site' }]),
     { schedule: { frequency: 'Weekly', time: '02:00', weekday: 'Sunday', retention: 0, enabled: false }, mode: 'offsite' })
   assert.deepEqual(scheduleChoice(form({ frequency: 'Daily' })).schedule, { frequency: 'Daily', time: '02:00', retention: 7, enabled: true })
 })
@@ -929,7 +929,7 @@ test('one changed rule sends the whole list and nothing of the other screen', as
   // The server knows more reasons than the form.
   api.plans['protection-save'] = () => ({ draftId: draft, requires: ['password'], loosens: ['Allow added: 10.0.0.1'] })
   await m.save({ type: 'IP address', match: '10.0.0.1', action: 'Deny' })
-  assert.deepEqual([[...m.asks], m.error], [['Allow added: 10.0.0.1'], 'This change needs the operator password. Try again.'])
+  assert.deepEqual([[...m.asks], m.error], [['Allow added: 10.0.0.1'], 'This change needs your password. Try again.'])
   for (const [code, text] of [['password_missing', /needs a password/], ['https_required', /Force HTTPS/], ['draft_expired', /expired/]]) {
     api.refuse['protection-save'] = new Failure(409, code)
     await m.save({ type: 'Bot', match: 'x', action: 'Deny' })
@@ -1070,4 +1070,19 @@ test('an export is saved only when every byte arrived', async (t) => {
   s.page = 'Backups'
   await settled(() => stops() > before)
   assert.deepEqual([m.busy, m.error], [false, 'Not complete. No file was saved.'])
+})
+
+test('a part that the role cannot read is not asked for and does not wait', async (t) => {
+  const { allRights, setRights } = await vite.ssrLoadModule('/src/rights.ts')
+  t.after(() => setRights(null))
+  const pages = { Settings: ['cache', 'traffic', 'trafficRules'], Domains: ['routing'], 'Workers & Cron': ['cron'], 'Files & SSH': ['sftp'] }
+  for (const [page, parts] of Object.entries(pages)) {
+    setRights(allRights.slice(0, 1))
+    const { api, ops, s } = await openConsole(t, page)
+    assert.deepEqual([api.reads, parts.filter((p) => ops[p].loading)], [[], []], page)
+    s.login = true
+    await nextTick()
+    setRights(allRights)
+    assert((await openConsole(t, page)).api.reads.length, page + ' reads nothing at all')
+  }
 })

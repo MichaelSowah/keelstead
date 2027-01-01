@@ -169,7 +169,7 @@ async function run(browser, width) {
     await dialog.getByLabel('Public key label').fill('Mac')
     await input('password', 'wrong')
     await click('Add account', dialog)
-    await see('Check your operator password and try again.')
+    await see('Check your password and try again.')
     assert.equal(await key.inputValue(), generated)
     assert.equal(await dialog.locator('[name=password]').inputValue(), '')
     assert.equal(await dialog.getByText(/PRIVATE KEY/).count(), 0)

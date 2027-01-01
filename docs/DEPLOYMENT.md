@@ -413,7 +413,7 @@ Later releases keep the files until you replace them or pass `--no-files`. Promo
 
 ## Private preview
 
-**New in v0.4.1.** Choose **Only me for now** on **Add site** to try a site before it has a domain. Keelstead gives it a temporary address such as `site-3f9a1c20.localhost` and never adds it to the public web server configuration. It needs [inventory schema 29](CLI.md#inventory-schema-29) and the dashboard.
+**New in v0.4.1.** Choose **Private for now** on **Add site** to try a site before it has a domain. Keelstead gives it a temporary address such as `site-3f9a1c20.localhost` and never adds it to the public web server configuration. It needs [inventory schema 29](CLI.md#inventory-schema-29) and the dashboard.
 
 - **Opening it.** Choose **Open preview** on the site. It opens in a new tab, through the same SSH tunnel and certificate as the dashboard. Only that browser gets access. The address holds no secret, so typing or sharing `https://site-….localhost:9443` shows "This private preview is closed" to anyone without access.
 - **Who can open it.** Only the browser that is signed in to the dashboard. Keelstead checks this for every request. Signing out, an expired session, an agent restart and `keelstead api disable` all end access. So does retiring the site, even if another site gets the same address later. Looking at a preview does not keep you signed in. If **Open preview** is refused, tabs of that site that were already open stay on screen but lose access. Open the preview again.

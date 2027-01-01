@@ -131,7 +131,7 @@ func TestFilesNow(t *testing.T) {
 	for event, n := range map[string]int{"files.upload": 1, "files.cancel": 1, "files.check": 2, "files.stop": 1, "files.php": 1} {
 		assertCount(t, x.s.db, n, "audit WHERE event=? AND outcome='accepted'", event)
 	}
-	events, err := x.s.auditEvents(t.Context(), auditPage)
+	events, err := x.s.auditEvents(t.Context(), everything, auditFilter{}, auditPage)
 	must(t, err)
 	if !slices.ContainsFunc(events, func(e management.AuditEvent) bool { return e.Event == "files.check" && e.Target == id }) {
 		t.Fatal("the page does not show it", events)
@@ -269,7 +269,7 @@ func admitAccess(t *testing.T, on bool) {
 	}
 	run(t, x.queue)
 	state(t, x.queue, j.ID, Success)
-	status, err := x.queue.managementJob(t.Context(), &readHost{binding: j.Binding}, j.ID)
+	status, err := x.queue.managementJob(t.Context(), &readHost{binding: j.Binding}, everything, j.ID)
 	must(t, err)
 	x.noToken(status)
 }

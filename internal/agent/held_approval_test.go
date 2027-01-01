@@ -56,7 +56,7 @@ func TestDeploymentHeldApproval(t *testing.T) {
 					case "reset":
 						must(t, l.admin.password(t.Context(), true, []byte(testPassword), testHash))
 					case "revoke":
-						must(t, l.admin.Control(t.Context(), "operator.revoke"))
+						must(t, l.admin.Revoke(t.Context(), ""))
 					}
 					return Result{Success, "ok"}
 				case "approve-origin":

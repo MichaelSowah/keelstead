@@ -24,9 +24,11 @@ import (
 	"github.com/google/uuid"
 	"github.com/keelstead/keelstead/internal/agent"
 	"github.com/keelstead/keelstead/internal/engine"
+	"github.com/keelstead/keelstead/internal/firewall"
 	"github.com/keelstead/keelstead/internal/helper"
 	"github.com/keelstead/keelstead/internal/inventory"
 	"github.com/keelstead/keelstead/internal/management"
+	"github.com/keelstead/keelstead/internal/messages"
 	"github.com/keelstead/keelstead/internal/sftp"
 	"github.com/keelstead/keelstead/internal/site"
 	"github.com/keelstead/keelstead/internal/sitefiles"
@@ -50,6 +52,7 @@ type siteTools struct {
 	reaches  ownPorts
 	clock    func() time.Time
 	ssh      func() sshkeys.Service
+	firewall func() firewall.Service
 	address  func() string
 	// additions replaces phpAddition in a test.
 	additions func(site.Site, site.Candidate) (site.Addition, error)
@@ -72,6 +75,8 @@ type siteTools struct {
 	pythonImages func() []engine.OwnImage
 	goImages     func() []engine.OwnImage
 	packages     packageTools
+	// messages are the addresses of the email services and Slack. Only tests set it.
+	messages *messages.Sender
 	// agent answers in place of the running one. Only tests set it.
 	agent func(agent.Message) (agent.Reply, error)
 }
@@ -1205,7 +1210,7 @@ func (x setupRun) schedule(s site.Site) error {
 	if row, e := x.db.BackupSchedule(s.ID); e != nil || row.ID != "" {
 		return e
 	}
-	return saveScheduleRow(x.db, s.ID, x.form.Daily, management.ScheduleSettings{Frequency: management.Daily})
+	return saveScheduleRow(x.db, s.ID, x.form.Daily, management.ScheduleSettings{Frequency: management.Daily}, "")
 }
 
 // resumeStageCommand settles the command of a killed agent. One that is

@@ -3,8 +3,8 @@ defineProps({ code: Boolean, password: { type: Boolean, default: true }, sample:
 </script>
 <template>
   <label v-if="password" class="taskField"
-    >Operator password
-    <input class="taskInput" name="password" aria-label="Operator password" type="password" required autocomplete="current-password" />
+    >Your password
+    <input class="taskInput" name="password" aria-label="Your password" type="password" required autocomplete="current-password" />
     <small v-if="sample">Design review only. Use a test password.</small>
   </label>
   <label v-if="code" class="taskField"

@@ -67,7 +67,7 @@ async function create(lab) {
   assert(await create.isDisabled())
   await field('Public folder').selectOption('dist')
   assert.equal(await draft.getByRole('checkbox', { name: 'Serve index.html for unknown paths' }).isChecked(), false)
-  assert.equal(await field('Operator password').count(), 0)
+  assert.equal(await field('Your password').count(), 0)
   await sizes('static-ready', async () => {})
   asked = request('/environments/setup/preview')
   await create.click()
@@ -177,7 +177,7 @@ async function power(lab, site) {
 async function confirm(lab, name) {
   const { button, dialog } = tools(lab)
   await button(name, dialog).waitFor()
-  if (await dialog.getByLabel('Operator password').count()) await dialog.getByLabel('Operator password').fill('fixture long password')
+  if (await dialog.getByLabel('Your password').count()) await dialog.getByLabel('Your password').fill('fixture long password')
   await button(name, dialog).click()
   await dialog.getByText(/Succeeded/).first().waitFor({ timeout: 20000 })
   await button('Done', dialog).click()
@@ -236,7 +236,7 @@ async function staging(lab, site) {
   // No database and no saved settings, so nothing about them.
   assert.equal(await dialog.getByRole('checkbox').count(), 0)
   for (const name of ['Schema', 'Production settings']) assert.equal(await dialog.getByText(name, { exact: true }).count(), 0, name)
-  for (const [name, text] of [[/^Type .* to confirm/, 'docs.example.test'], ['Operator password', 'fixture long password']])
+  for (const [name, text] of [[/^Type .* to confirm/, 'docs.example.test'], ['Your password', 'fixture long password']])
     if (await dialog.getByLabel(name).count()) await dialog.getByLabel(name).fill(text)
   await button('Promote release', dialog).click()
   await dialog.getByText(/Succeeded/).first().waitFor({ timeout: 20000 })

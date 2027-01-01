@@ -477,6 +477,7 @@ func (h demoHost) ManagementSave(_ context.Context, id string, restart bool, sta
 func (h demoHost) ManagementBackups(ctx context.Context, id string) (management.BackupList, error) {
 	list, err := h.backupsOf(ctx, id)
 	if err == nil {
+		list.Destinations = labPlaces()
 		id = known(id)
 		e, _ := h.ManagementEnvironment(ctx, id)
 		list.Schedule, list.ScheduleFacts = labScheduleRead(id, e.Type == "php" && labFiles(id) == nil)
@@ -535,6 +536,7 @@ func (h demoHost) ManagementServerBackups(context.Context) (management.ServerBac
 			{ID: "8c4b1d2e-3f5a-4b6c-8d7e-9f0a1b2c3d4e", CompletedAt: "2026-12-18T02:15:07Z", SizeBytes: 2900 << 20, Check: "unchecked"},
 		},
 		Offsite:  "configured",
+		Destinations: labPlaces(),
 		Retired: []management.RetiredSite{
 			{ID: "1d2e3f40-5a6b-4c7d-8e9f-0a1b2c3d4e5f", Domain: "old.example.test", Type: "static", Environment: "production", RetiredAt: "2026-12-10T09:00:00Z"},
 			{ID: "2e3f4051-6b7c-4d8e-9f0a-1b2c3d4e5f60", Domain: "stage.old.test", Type: "php", Environment: "staging", RetiredAt: "2026-12-11T09:00:00Z", PurgePending: true},
@@ -620,9 +622,6 @@ func (h demoHost) ManagementLogs(_ context.Context, id string, since, until time
 		return out, before, nil
 	}
 	return out, before, site.ErrMissing
-}
-func (h demoHost) ManagementServerSettings(context.Context) (management.ServerSettings, error) {
-	return management.ServerSettings{InventorySchema: 39, Recovery: "confirmed", Arch: "arm64"}, nil
 }
 func (h demoHost) ManagementServer(context.Context) (management.ServerFacts, error) {
 	cpu, load := 23.8, 0.82
@@ -1006,8 +1005,9 @@ func TestLocalDashboard(t *testing.T) {
 	must(t, err)
 	must(t, json.Unmarshal(data, &host))
 	l.queue.host = host
+	go l.queue.RunTests(t.Context())
 	var actor string
-	must(t, l.s.db.QueryRow("SELECT id FROM operator").Scan(&actor))
+	must(t, l.s.db.QueryRow("SELECT id FROM accounts").Scan(&actor))
 	job := submit(t, l.queue, request("backup"))
 	binding, _ := json.Marshal(h.binding)
 	_, err = l.s.db.Exec("UPDATE requests SET actor=?,state=?,binding=? WHERE id=?", actor, Success, string(binding), job.ID)

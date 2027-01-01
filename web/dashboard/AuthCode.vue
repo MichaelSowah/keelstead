@@ -12,7 +12,7 @@ const pin = useTemplateRef('pin')
 const problem = computed(() => error.value ||
   (props.retryAfter && props.failure !== 'code_used' ? waitMessage(props.retryAfter)
     : props.failure === 'login' ? 'The password or code is not correct. Enter a new code, or go back and check your password.'
-    : codeMessage(props.failure, props.retryAfter)))
+      : codeMessage(props.failure, props.retryAfter)))
 
 const first = () => pin.value?.inputsRef[0]?.$el.focus()
 // Its own autofocus comes a moment later, and then takes a digit that was already typed.
