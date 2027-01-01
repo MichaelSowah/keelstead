@@ -63,7 +63,8 @@ Everything here is off until you set it up.
 - **[Alerts](JOBS.md#alerts)** begin with the first email service or Slack. From then on Keelstead asks the health path of every public site every five minutes.
 - **[The firewall](SECURITY.md#the-firewall-of-the-server)** is the one of Ubuntu (UFW). Rules you made in the terminal stay and are in the list.
 - **[Destinations](BACKUP-RECOVERY.md#destinations)** do not replace `offsite.json`, which keeps working.
-- **[The public address](SECURITY.md#the-public-address-of-the-dashboard)** is open to everybody who knows it, with the password of an account. The tunnel keeps working beside it.
+- **[The public address](SECURITY.md#the-public-address-of-the-dashboard)** is open to everybody who knows it, with the password of an account. The tunnel keeps working beside it. [Setting a panel domain](INSTALLATION.md#open-the-dashboard-at-your-own-domain) is recommended, not required.
+- **Private WordPress sites** open at the public address after the next change of WordPress, a plugin or a theme in the dashboard, which brings the files of v0.8.1. Until then they open through the tunnel.
 
 ## Restores
 

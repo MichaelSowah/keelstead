@@ -1,7 +1,7 @@
 // The public address of the dashboard. Turning it on takes longer than one request,
 // so the server goes on by itself and this page asks how far it is. It may also be
 // open at the address that is being turned off.
-import { reactive, watch } from 'vue'
+import { reactive, ref, watch } from 'vue'
 import { codeWarning, Failure } from '../api'
 import { refusal } from './refusals.js'
 import { sleep } from './updates.js'
@@ -50,9 +50,15 @@ const unread = { on: false, domain: '', expires: '', wildcard: false, basic: fal
 const idle = { busy: false, section: '', step: '', error: '', done: '' }
 const times = { poll: 1500, work: 420000, again: 10000 }
 
+// This browser remembers that nobody wants the suggestion.
+const later = 'keelstead:panel-domain-later'
+const storage = () => { try { return globalThis.localStorage } catch { return undefined } }
+
 // place is the address that this page was opened at.
-export function panelAccess({ s, c, t = times, place = globalThis.location }) {
+export function panelAccess({ s, c, t = times, place = globalThis.location, store = storage() }) {
   let life = new AbortController(), asked = 0
+  const dismissed = ref(false)
+  try { dismissed.value = !!store?.getItem(later) } catch { /* It is suggested again. */ }
   // In the tunnel the name says nothing about the server.
   const outside = () => !!place && place.port !== '9443' && m.on && place.hostname === m.domain
   const m = reactive({
@@ -61,6 +67,11 @@ export function panelAccess({ s, c, t = times, place = globalThis.location }) {
       const port = s.tools?.ssh?.split(', ')[0], known = s.settings?.Hostname
       const name = m.on && m.domain || (/^[\w.-]+$/.test(known || '') ? known : 'server.example')
       return 'ssh -N -L 9443:127.0.0.1:9443 ' + (port && port !== '22' ? '-p ' + port + ' ' : '') + 'operator@' + name
+    },
+    get suggest() { return !!s.rights?.server && !dismissed.value && !m.loading && !m.readError && !m.on && !m.busy },
+    dismiss() {
+      dismissed.value = true
+      try { store?.setItem(later, '1') } catch { /* It is suggested again next time. */ }
     },
     async save(action, fields) {
       if (m.busy || m.loading) return
@@ -74,6 +85,7 @@ export function panelAccess({ s, c, t = times, place = globalThis.location }) {
     }
   })
   s.panelAccess = m
+  s.endPanelStep = () => { s.panelStep = false }
 
   const proof = ({ password, code }) => ({ ...(password && { password }), ...(code && { code: code.replaceAll(' ', '') }) })
   const show = (x) => { Object.assign(m, panelView(x), { loading: false, readError: '' }); return x }
@@ -159,10 +171,14 @@ export function panelAccess({ s, c, t = times, place = globalThis.location }) {
     asked = 0
     Object.assign(m, unread, idle, { loading: true, readError: '' })
   }, { flush: 'sync' })
-  watch(() => [s.login, s.area, s.tab], () => {
-    if (s.login || s.area !== 'server' || s.tab !== 'Panel access' || m.busy) return
+  // The page itself, the step after the first account and the overview with its suggestion.
+  const needed = () => !s.login && (s.panelStep || s.area === 'server' && (s.tab === 'Panel access' || s.page === 'Overview' && !!s.rights?.server && !dismissed.value))
+  watch(() => [s.login, s.area, s.tab, s.page, s.panelStep, s.rights?.server], () => {
+    if (!needed() || m.busy) return
     Object.assign(m, { section: '', step: '', error: '', done: '' })
     if (m.loading || m.readError || Date.now() - asked >= t.again) void load()
   }, { immediate: true })
+  // This server cannot do it yet, or did not say.
+  watch(() => s.panelStep && m.readError, (no) => { if (no) s.endPanelStep() })
   return m
 }

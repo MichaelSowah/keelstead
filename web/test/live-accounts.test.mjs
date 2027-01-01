@@ -103,11 +103,20 @@ test('without an account there is only the page for the first one', async (t) =>
   x.accounts.enter(form)
   await until(() => x.c.refused.value, 'no answer')
   assert.equal(entryProblem(x.c.refused.value, ''), 'setup_expired')
+  assert(!x.s.panelStep)
   x.api.refuse = {}
   x.accounts.enter(form)
   await until(() => x.c.session.value && !x.c.busy.value, 'not signed in')
   assert.deepEqual(x.last(), ['setup', form, 'proof'])
   assert.deepEqual([x.s.login, x.s.role, x.m.me.Name], [false, 'Administrator', 'Esi'])
+  assert.equal(x.s.panelStep, true, 'next comes the optional panel domain')
+  x.s.login = true
+  assert.equal(x.s.panelStep, false)
+})
+
+test('a normal sign-in has no step after it', async (t) => {
+  const x = await open(t)
+  assert(!x.s.login && !x.s.panelStep)
 })
 
 test('a refused first account says which entry is wrong', () => {

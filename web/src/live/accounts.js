@@ -134,7 +134,11 @@ export function siteAccounts({ s, c, auditFilter, logout }) {
   watch([team, c.account, () => s.sites], () => {
     s.roles = team.value ? team.value.map((x) => row(x, { Sites: sitesOf(x), Status: x.enabled ? 'Active' : 'Disabled', otp: x.twoFactor })) : m.me ? [m.me] : []
   }, { immediate: true })
+  // After the first account comes the optional panel domain.
+  let first = false
   watch(() => s.login, (login) => {
+    s.panelStep = !login && first
+    first = false
     if (!login) return
     flight.abort()
     reading.abort()
@@ -168,7 +172,7 @@ export function siteAccounts({ s, c, auditFilter, logout }) {
     // The one account from before v0.8.1, until it has a name and an email.
     unnamed: () => !!c.account.value && !c.account.value.email,
     // The first account, or the name and the email of the one from before v0.8.1.
-    enter({ name, email, setupCode, password }) { c.claim({ setupCode, name, email, password }) },
+    enter({ name, email, setupCode, password }) { first = true; c.claim({ setupCode, name, email, password }) },
     async complete({ name, email }) {
       if (completing.value) return
       completing.value = true

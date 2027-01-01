@@ -23,9 +23,9 @@ const times = { poll: 4, work: 400, again: 10000 }
 const proof = { password: 'long password', code: '123 456' }
 
 // answers are what the reads say one after the other. The last one stays.
-async function open(t, answers = [state()], { change = () => state(), place } = {}) {
+async function open(t, answers = [state()], { change = () => state(), place, store, ready = true, ...more } = {}) {
   const x = { answers: [answers].flat(), change, sent: [], reads: 0 }
-  const s = reactive({ login: false, area: 'server', tab: 'Panel access', settings: { Hostname: 'server.example.com' }, tools: { ssh: '22' } })
+  const s = reactive({ login: false, area: 'server', tab: 'Panel access', settings: { Hostname: 'server.example.com' }, tools: { ssh: '22' }, ...more })
   const give = (y) => { if (y instanceof Error || y instanceof Failure) throw y; return structuredClone(y) }
   const c = {
     async toolRequest(path, signal, body) {
@@ -35,9 +35,9 @@ async function open(t, answers = [state()], { change = () => state(), place } = 
       return give(x.answers.length > 1 ? x.answers.shift() : x.answers[0])
     }
   }
-  const m = panelAccess({ s, c, t: times, place })
+  const m = panelAccess({ s, c, t: times, place, store })
   t.after(() => { s.login = true })
-  await until(() => !m.loading)
+  if (ready) await until(() => !m.loading)
   return { x, s, m }
 }
 
@@ -181,6 +181,49 @@ test('signing out forgets the page, and nothing is asked on other pages', async 
   s.login = false
   await pause()
   assert.equal(x.reads, reads)
+})
+
+const overview = { page: 'Overview', tab: 'Summary', rights: { server: true } }
+const memory = (kept = {}) => ({ getItem: (k) => kept[k] ?? null, setItem(k, v) { kept[k] = v } })
+
+test('the server overview suggests a domain until there is one, or until it was dismissed', async (t) => {
+  const store = memory()
+  const { m } = await open(t, state(), { ...overview, store })
+  assert.equal(m.suggest, true)
+  m.dismiss()
+  assert.equal(m.suggest, false)
+  const later = await open(t, state(), { ...overview, store, ready: false })
+  await pause(20)
+  assert.deepEqual([later.m.suggest, later.x.reads], [false, 0], 'this browser remembers it')
+  const on = await open(t, state({ on: true, domain: 'panel.example.com' }), { ...overview, store: memory() })
+  assert.equal(on.m.suggest, false)
+  const old = await open(t, state({ upgradeCommand: 'keelstead upgrade' }), { ...overview, store: memory() })
+  await until(() => old.m.readError)
+  assert.equal(old.m.suggest, false, 'not possible here yet')
+  const broken = { getItem() { throw new Error('closed') }, setItem() { throw new Error('closed') } }
+  const closed = await open(t, state(), { ...overview, store: broken })
+  closed.m.dismiss()
+  assert.equal(closed.m.suggest, false)
+})
+
+test('others are not asked about a domain', async (t) => {
+  const { m, x } = await open(t, state(), { ...overview, rights: { server: false }, store: memory(), ready: false })
+  await pause(20)
+  assert.deepEqual([x.reads, m.suggest], [0, false])
+})
+
+test('the step after the first account turns it on, or is left at any time', async (t) => {
+  const on = state({ on: true, domain: 'panel.example.com' })
+  const first = { area: 'sites', tab: '', page: 'Sites', rights: { server: true }, panelStep: true, store: memory() }
+  const { m, s, x } = await open(t, state(), { ...first, change: () => working('points') })
+  x.answers = [working('points'), working('certificate'), on]
+  const done = m.save('Turn on', { domain: 'panel.example.com', password: 'long password' })
+  await until(() => m.step === 'Certificate')
+  s.endPanelStep()
+  await done
+  assert.deepEqual([s.panelStep, m.on, m.error], [false, true, ''], 'skipped, and the work went on')
+  const old = await open(t, state({ upgradeCommand: 'keelstead upgrade' }), { ...first })
+  await until(() => !old.s.panelStep)
 })
 
 test('the activity has words for the three events', () => {

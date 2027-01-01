@@ -266,6 +266,17 @@ keelstead api enable
 
 Use [operator reset or revoke](CLI.md#management-probe) for an existing account. The password socket serves root and stays available for offline recovery. Its isolated helper runs once per password. The archive socket, from v0.4.5, starts a helper of its own for each ZIP or GitHub archive. systemd gives that helper a user of its own for as long as it runs, so there is no account to create. Without it every site keeps working, but no PHP files can be unpacked, and `keelstead doctor` says so. The file socket, from v0.4.7, starts a helper for each work with the files of a site. Its user `keelstead-files` comes from the same sysusers file as the user of the API service, so install that file again when you upgrade. Without the helper only the page **Files** does not open. Do not enable `keelstead-sftp.service`: the agent starts it with the first [SFTP account](SECURITY.md#sftp-accounts) and after each restart of the server, once the folders are in place. It uses the OpenSSH server that Ubuntu already has, at port 2222. If your provider has a firewall, or you use UFW, open that port yourself. Do not enable the two `keelstead-firewall-undo` units, from v0.8.1, either: the agent does that with the first [firewall change](SECURITY.md#the-firewall-of-the-server) that could lock you out. Keep the two runtime directories owned by root. Do not start the service directly or edit the Caddyfile. Caddy connects to a systemd socket. The API service can only use Unix sockets. The main agent has a separate bounded listener for this channel. If the account or runtime directories are wrong, repair the dedicated account and reapply the tmpfiles definition. The CLI and jobs remain available.
 
+### Open the dashboard at your own domain
+
+**New in v0.8.1. Recommended, not required.** Create the [first account](SECURITY.md#the-first-account) through the [SSH tunnel](#reach-the-probe-from-a-workstation). Then give the dashboard a name that you can remember, with a certificate that every browser accepts:
+
+1. At your DNS provider, point a domain such as `panel.example.com` to this server. Point `*.panel.example.com` here too if private sites should open without the tunnel.
+2. In the dashboard open **Security → Panel access**, enter it as **Panel domain** and choose **Turn on**. Keelstead gets the certificate and renews it.
+
+From then on everybody can open the sign-in page, and only the password of an account keeps strangers out. Two-factor login, basic authentication and **Only these networks** are there if you want more. A domain does not hide the address of the server, unless a proxy such as Cloudflare is in front of it. [What holds at the public address](SECURITY.md#the-public-address-of-the-dashboard) has the details.
+
+The tunnel always works, also if something is wrong with the domain or the certificate. Without a panel domain it is the only way in.
+
 ### Reach the probe from a workstation
 
 Keep the printed URL and SHA-256 fingerprint. Replace `HOST` with the SSH destination. Verify the SSH host key. In one terminal keep the following tunnel running.
