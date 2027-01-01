@@ -20,7 +20,7 @@ const messages = {
   firewall_missing: 'UFW is not installed. Run sudo apt install ufw on the server, then refresh.',
   firewall_other: 'Another firewall is active on this server. Keelstead only works with UFW. Turn the other one off first, or keep using it.',
   firewall_broken: 'UFW does not answer as expected. Run sudo ufw status verbose on the server to see why, then refresh.',
-  firewall_name: 'Use a name of up to 80 characters without quotes.',
+  firewall_name: 'Use a name of up to 64 characters without an apostrophe.',
   firewall_family: 'The source and the family do not match.',
   firewall_ipv6: 'UFW leaves out IPv6 on this server. Set IPV6=yes in /etc/default/ufw first.',
   firewall_exists: 'There is already a rule for this port, protocol and source. Edit that one.',

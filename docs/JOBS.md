@@ -107,6 +107,13 @@ keelstead job journal "$id"
 
 An operator pause persists across restarts. It accepts ordinary submissions while a running change finishes. A new rollback is refused with the direct CLI command. Check the current revision and pending operations before using it. `Active` becomes null when idle. `Queued` counts requests waiting outside both executors. `systemctl stop keelstead-agent` closes admission and waits for running work. The unit uses [mixed signal delivery](https://man7.org/linux/man-pages/man5/systemd.kill.5.html) and [an unlimited stop timeout](https://man7.org/linux/man-pages/man5/systemd.service.5.html). The process ignores `SIGHUP`. Each PostgreSQL dump, validation, restore and staging mask gets up to six hours within the caller’s remaining budget. Administrative queries have two minutes, Caddy validation and reload have 45 seconds each, and the IP route helper has ten seconds.
 
+**New in v0.8.1: restart from the dashboard.** An administrator can restart the agent, the API and file transfer under **Services**, each after one confirmation, with a code if two-factor login is on. There is no stop, and the other services only restart in the terminal.
+
+- **The agent waits for running jobs.** No new job starts meanwhile, but you can still add some, and a rollback still goes first. If a job is still running after ten minutes, nothing is restarted and the page says so. This waiting is not a pause: it ends with the restart.
+- **Some work is not a job,** such as a check of uploaded files or a copy in the file manager. It ends with the agent, as with `systemctl restart`.
+- **File transfer** ends its open connections. Somebody who is sending a file has to send it again.
+- **The sites keep serving.** The page finds the server again by itself.
+
 **Before a reboot**, pause dispatch and check the active request. Shutdown waits for it to drain, which can take longer than six hours across several databases. For a genuinely stalled standalone backup, request `keelstead job cancel ID` and check the result. If the socket is already closed during shutdown, use the [database helper recovery procedure](BACKUP-RECOVERY.md#stopping-a-stalled-database-helper). Avoid killing the agent or interrupting a promotion to speed up a reboot.
 
 | Job state | Operator action |

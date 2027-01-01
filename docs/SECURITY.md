@@ -36,6 +36,22 @@ The file of `nftables.service` on Ubuntu removes every rule of the server when i
 - **After its first start, after a stop and after `nft flush ruleset`,** it is not. Run `keelstead network protect --apply`. `keelstead doctor` reports the missing rules.
 - **Docker's own rules** are removed too. They keep sites apart from each other, and Keelstead cannot load them. Restart Docker after each of these, which interrupts the sites. So avoid this service on a server with sites, or enable it before a reboot: then it runs before Docker.
 
+### The firewall of the server
+
+**New in v0.8.1.** The dashboard shows and changes the firewall through UFW, the firewall that Ubuntu brings. It stays off until an administrator turns it on under **Security → Firewall**. Every change needs the password and, with two-factor login, a code.
+
+- **Turning it on** refuses all incoming connections except the web (80 and 443, also UDP 443 for HTTP/3), the ports where SSH really listens, file transfer on 2222 while an account is on, and the programs you tick. If you already have a rule for one of these ports, Keelstead leaves that rule as it is. Outgoing connections stay allowed.
+- **Ports that Docker publishes stay open.** Docker has its own rules, which come before those of UFW. Keelstead publishes its containers only on the server itself, so this is only about containers you started yourself. Publish those on `127.0.0.1` to close them.
+- **A change that could lock you out is undone after two minutes** unless somebody chooses **Keep**. That is every change that turns the firewall on, or closes or narrows SSH, 80 or 443. An open SSH connection goes on even if the new rules would refuse it, so it proves nothing. If the rules do not clearly let your SSH address in, **Keep** first asks you to connect once more. Keep and Undo need only a signed-in administrator.
+- **The undo needs only the disk.** `keelstead-firewall-undo.timer` starts it, so it also works while the agent is stopped. After a restart of the server within the two minutes the change is undone at once. `keelstead doctor` warns if the two units are missing. Until they are there, such a change is refused.
+- **Rules from the terminal stay.** They are in the list with the word Terminal. Keelstead can change simple ones, which makes them its own. Others, for example with a network interface or `limit`, are only shown. A rule that changed since you saw it is not touched.
+- **Keelstead only uses single UFW commands.** It never uses `ufw reset`, never writes the files of UFW and never starts `nftables.service`, which would [remove the rules of Docker](#other-network-rules). The rules between sites and server stay beside it.
+- **IPv6:** if UFW leaves it out while the server uses it, Keelstead does not turn the firewall on, because every port would stay open there. Set `IPV6=yes` in `/etc/default/ufw` first.
+- **If you turn on file transfer later,** add a rule for port 2222 yourself.
+- **If UFW is missing,** run `sudo apt install ufw`. If another firewall such as firewalld is active, Keelstead changes nothing.
+
+If you are locked out after all, use the console of your provider and run `sudo ufw disable`.
+
 ### Files and signals of a site
 
 Keep `/etc/caddy/keelstead/` and its site directories root-owned. They select the live backend. The CLI checks the recorded image, ownership labels and port mapping before lifecycle operations. Log filtering is best effort. Prevent applications from writing credentials to stdout or stderr.

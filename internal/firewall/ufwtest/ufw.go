@@ -3,8 +3,8 @@
 
 // Package ufwtest plays UFW 0.36 of Ubuntu 24.04 and the parts of systemd and
 // ss beside it, for tests. It keeps its rules in the same files as UFW, and
-// apart from them what the running server uses. docs/SECURITY.md lists what it
-// takes for granted and a real server has to show.
+// apart from them what the running server uses. TestRealUFW proves on a real server
+// what this takes for granted.
 package ufwtest
 
 import (

@@ -26,6 +26,8 @@ A successful change normally reloads Caddy once. Repeating the same setting requ
 
 Use 15 or more characters, up to 1,024 UTF-8 bytes. Use an interactive root terminal for create and reset. Keep the password out of flags, environment variables and shell history. First start the matching agent once to upgrade the queue. Leave `keelstead-password.socket` running for offline reset. To recover from a suspected compromise, disable management, revoke sessions, reset the password, inspect queued work, and export audit history before replacing the service and restoring access.
 
+The **firewall** and the **restart** of Keelstead's own services are in the dashboard only. In the terminal use `ufw` and `systemctl` as usual: the dashboard shows [rules from the terminal](SECURITY.md#the-firewall-of-the-server) too. `keelstead-agent firewall-undo` is the work of `keelstead-firewall-undo.service`. It takes back a change that nobody confirmed in time, and does nothing otherwise. **New in v0.8.1.**
+
 ## Local job controls
 
 The [job guide](JOBS.md) covers the optional `v0.3.4-rc.1` agent, request JSON and upgrade order. The first dispatched job can upgrade the inventory to schema 24. Existing commands remain synchronous.
