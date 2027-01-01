@@ -516,6 +516,8 @@ var AuditEvents = map[string]bool{
 	"sftp-add.accepted": true, "sftp-add.transition": true,
 	"sftp-key.accepted": true, "sftp-key.transition": true,
 	"sftp-on.accepted": true, "sftp-on.transition": true,
+	"messages.email_saved": true, "messages.email_removed": true, "messages.slack_connected": true, "messages.slack_removed": true,
+	"alerts.save": true, "alerts.remove": true, "alerts.events": true, "site.check": true,
 	"sftp.edit": true, "sftp.off": true, "sftp.remove": true,
 	"uploads-enable.accepted": true, "uploads-enable.transition": true,
 	"routing-apply.accepted": true, "routing-apply.transition": true,
@@ -900,6 +902,10 @@ func parseRead(r *http.Request, req *Request) {
 		req.Action = CloudflareRead
 		return
 	}
+	if r.URL.Path == "/api/v1/server/messages" {
+		req.Action = MessagesRead
+		return
+	}
 	if r.URL.Path == "/api/v1/server/ci" {
 		req.Action = CIKeysRead
 		return
@@ -929,7 +935,7 @@ func parseRead(r *http.Request, req *Request) {
 			}
 			return
 		}
-		for suffix, action := range map[string]string{"/routing": "routing", "/protection": ProtectionRead, "/cache": CacheRead, "/commands": "commands", "/folders": "folders", "/wordpress": WordPressRead, "/cron": "cron", "/sources": "sources", "/activity": "activity", "/candidate": "candidate", "/ci": "ci", "/ci/access": CIAccessRead, "/sftp": SFTPRead, "/rollback/preview": "rollback_preview", "/releases": "releases", "/domains": "domains", "/databases": "databases", "/files": "files", "/backups": "backups", "/processes": "processes", "/settings": "settings", "/staging": "staging"} {
+		for suffix, action := range map[string]string{"/routing": "routing", "/protection": ProtectionRead, "/cache": CacheRead, "/commands": "commands", "/folders": "folders", "/wordpress": WordPressRead, "/cron": "cron", "/sources": "sources", "/activity": "activity", "/candidate": "candidate", "/ci": "ci", "/ci/access": CIAccessRead, "/sftp": SFTPRead, "/check": SiteCheckRead, "/rollback/preview": "rollback_preview", "/releases": "releases", "/domains": "domains", "/databases": "databases", "/files": "files", "/backups": "backups", "/processes": "processes", "/settings": "settings", "/staging": "staging"} {
 			if id, ok := strings.CutSuffix(rest, suffix); ok && len(id) == 36 && !strings.Contains(id, "/") {
 				req.Action, req.Target = action, id
 				return

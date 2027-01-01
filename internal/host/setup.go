@@ -27,6 +27,7 @@ import (
 	"github.com/keelstead/keelstead/internal/helper"
 	"github.com/keelstead/keelstead/internal/inventory"
 	"github.com/keelstead/keelstead/internal/management"
+	"github.com/keelstead/keelstead/internal/messages"
 	"github.com/keelstead/keelstead/internal/sftp"
 	"github.com/keelstead/keelstead/internal/site"
 	"github.com/keelstead/keelstead/internal/sitefiles"
@@ -72,6 +73,8 @@ type siteTools struct {
 	pythonImages func() []engine.OwnImage
 	goImages     func() []engine.OwnImage
 	packages     packageTools
+	// messages are the addresses of the email services and Slack. Only tests set it.
+	messages *messages.Sender
 	// agent answers in place of the running one. Only tests set it.
 	agent func(agent.Message) (agent.Reply, error)
 }

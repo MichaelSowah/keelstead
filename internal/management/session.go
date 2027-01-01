@@ -160,6 +160,7 @@ func sessionHTTP(call func(*Request) Response) http.Handler {
 			req.Action = "invalid"
 		}
 		defer clear(req.Code)
+		defer clear(req.Password)
 		if site := r.Header.Get("Sec-Fetch-Site"); site != "" && site != "same-origin" && site != "none" {
 			req.Origin = "null"
 		}
@@ -311,6 +312,10 @@ func sessionHTTP(call func(*Request) Response) http.Handler {
 			_ = enc.Encode(res.CIKeys)
 		case SFTPRead:
 			_ = enc.Encode(res.SFTP)
+		case MessagesRead:
+			_ = enc.Encode(res.Messages)
+		case SiteCheckRead:
+			_ = enc.Encode(res.SiteCheck)
 		case "job":
 			_ = enc.Encode(res.Job)
 		case "jobs", "activity":
@@ -350,7 +355,7 @@ func sessionHTTP(call func(*Request) Response) http.Handler {
 		default:
 			status := http.StatusServiceUnavailable
 			code := res.Code
-			if site.FolderCode(code) || DiskRefusal(code) {
+			if site.FolderCode(code) || DiskRefusal(code) || MessageRefusal(code) {
 				code = "conflict"
 			}
 			switch code {

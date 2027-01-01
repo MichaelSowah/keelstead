@@ -1425,6 +1425,11 @@ func (m SiteManager) ServeAgent(ctx context.Context) error {
 			m.watchProxies(following, tick.C, q)
 		}()
 		defer func() { stopFollowing(); <-followed }()
+		// Alerts by email and Slack.
+		alerting, stopAlerting := context.WithCancel(ctx)
+		alerted := make(chan struct{})
+		go func() { defer close(alerted); m.newAlertWatch(q).run(alerting) }()
+		defer func() { stopAlerting(); <-alerted }()
 		// Cron jobs of the sites.
 		starting, stopStarting := context.WithCancel(ctx)
 		started := make(chan struct{})

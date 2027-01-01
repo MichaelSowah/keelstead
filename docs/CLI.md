@@ -1251,7 +1251,7 @@ keelstead inventory upgrade --to=40 --backup="$ID"
 keelstead doctor
 ```
 
-The upgrade restarts no site, reloads nothing and sends no message. An interrupted upgrade leaves 39 or 40 complete. Repeat the command to see which.
+The upgrade restarts no site, reloads nothing and sends no message. Afterwards email and Slack can be set up under **Server → Settings → Notifications**. They have no command. An interrupted upgrade leaves 39 or 40 complete. Repeat the command to see which.
 
 ### Recover an interrupted SQLite write
 

@@ -35,6 +35,7 @@ CREATE TABLE accounts(
  salt BLOB NOT NULL CHECK(length(salt)=16), verifier BLOB NOT NULL CHECK(length(verifier)=32),
  enabled INTEGER NOT NULL DEFAULT 1 CHECK(enabled IN (0,1)), generation INTEGER NOT NULL DEFAULT 1,
  failures INTEGER NOT NULL DEFAULT 0, last_failure INTEGER NOT NULL DEFAULT 0, retry INTEGER NOT NULL DEFAULT 0,
+ notify INTEGER NOT NULL DEFAULT 1 CHECK(notify IN (0,1)),
  CHECK(role<>'administrator' OR all_sites=1)
 ) STRICT;
 CREATE UNIQUE INDEX account_email ON accounts(email) WHERE email<>'';
@@ -105,10 +106,11 @@ var teamSteps = []string{
 	`DROP TABLE old_factor`,
 	`DROP TABLE operator`,
 	teamWithdraw,
+	alertTables,
 	`PRAGMA user_version=8`,
 }
 
-const teamHash = "8c53b2dfae30fc1f1c66a06e98f6e45322503dbffd686243bffd3c732e9bd065"
+const teamHash = "8271b3203af30b4eb91d11b73bdfb219623f31ebecb7a55442bfeb99cc721c21"
 
 // moveToTeam takes queue 6 or 7 to 8. It checks the layout before and after, so a
 // queue that is not exactly what an earlier release left is not changed. Only

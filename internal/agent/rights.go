@@ -149,10 +149,10 @@ func init() {
 	allowReviewed(rightPublish, targeted, "publish", "stage-promote", management.AddNames, management.EditNames, management.RemoveNames, management.ChangeMainName,
 		management.InstallCertificate, management.AutomaticCertificate, management.RoutingApply, management.SaveProtection, management.SaveCache)
 
-	allow(rightConfigure, targeted, false, "settings", "databases", "processes", management.CIAccessRead, management.SFTPRead)
+	allow(rightConfigure, targeted, false, "settings", "databases", "processes", management.CIAccessRead, management.SFTPRead, management.SiteCheckRead)
 	allow(rightConfigure, listed, false, management.CIKeysRead)
 	allow(rightConfigure, targeted, true, management.CIAddKey, management.CIDiscardKey, management.CIStopKey, management.CICommandsOff,
-		management.EditSFTP, management.StopSFTP, management.RemoveSFTP, "env-set_lookup", "env-set_cancel")
+		management.EditSFTP, management.StopSFTP, management.RemoveSFTP, management.SiteCheckSave, "env-set_lookup", "env-set_cancel")
 	allowReviewed(rightConfigure, targeted, "env-set", "env-unset", "uploads-enable", "memory", "runtime",
 		"database-create", "database-user-add", "database-user-password", "database-user-remove", management.ApplicationPassword,
 		management.SaveWorker, "worker-scale", "worker-disable", "worker-enable", "scheduler-disable", "scheduler-enable",
@@ -176,9 +176,12 @@ func init() {
 	allow(rightSource, whole, true, management.UpstreamCheckAction)
 
 	allow(rightServer, whole, false, "server", "server_history", "services", "server_backups", "storage", "server_settings", "host_catalogue", "retention", "backup_capacity",
-		"credentials", "access", management.CloudflareRead)
+		"credentials", "access", management.CloudflareRead, management.MessagesRead)
 	// Every site shows the one address of CI and SFTP.
 	allow(rightServer, whole, true, management.PHPInstall, management.CISetAddress)
+	// Where messages go, and what they are about.
+	allow(rightServer, whole, true, management.EmailTest, management.EmailSave, management.EmailRemove, management.SlackConnect, management.SlackRemove, management.SlackTest,
+		management.AlertSave, management.AlertRemove, management.EventSave)
 	allowReviewed(rightServer, whole, "register", "host-backup", "host-verify", "host-push", "host-schedule", "host-unschedule",
 		"credential-add", "credential-replace", "credential-remove", management.AddAccess, management.ReplaceAccess, management.RemoveAccess, management.AcceptCloudflare)
 }

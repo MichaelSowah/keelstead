@@ -300,13 +300,14 @@ var plannedRoles = map[string]string{
  processes worker-save worker-scale worker-disable worker-enable scheduler-disable scheduler-enable
  cron-save cron-remove cron-pause cron-resume site-schedule site-unschedule site-verify site-push commands-save folders-save folder-delete
  ci_access ci_keys ci_key_add ci_key_discard ci_key_stop ci_commands_off ci-allow ci-commands-on
- sftp sftp-add sftp-key sftp-on sftp_edit sftp_off sftp_remove
+ sftp sftp-add sftp-key sftp-on sftp_edit sftp_off sftp_remove site_check site_check_save
  wordpress wordpress_check wordpress_search wordpress_login wordpress-password wordpress-updates
  audit export_preview export_start export_page`,
 	"manager with all sites": "preview_address setup setup-continue",
 	"administrator": `retire approve-repository approve-origin stage-approve-repository stage-approve-origin source-save upstream_check
  server server_history services server_backups storage server_settings host_catalogue retention backup_capacity
  credentials credential-add credential-replace credential-remove access access-add access-replace access-remove cloudflare cloudflare-accept
+ messages email_test email_save email_remove slack_connect slack_remove slack_test alert_save alert_remove alert_event
  php_install ci_address register host-backup host-verify host-push host-schedule host-unschedule`,
 }
 

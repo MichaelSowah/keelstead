@@ -216,6 +216,8 @@ type Response struct {
 	CIAccess       *CIAccess         `json:",omitempty"`
 	CIKeys         *CIKeyList        `json:",omitempty"`
 	SFTP           *SFTPAccess       `json:",omitempty"`
+	Messages       *Messages         `json:",omitempty"`
+	SiteCheck      *SiteCheck        `json:",omitempty"`
 	Code           string
 
 	Routing        *RoutingState         `json:",omitempty"`
