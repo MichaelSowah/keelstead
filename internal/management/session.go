@@ -33,7 +33,7 @@ func setCookie(w http.ResponseWriter, name, value string) {
 	if value == "" {
 		c.MaxAge = -1
 	}
-	if name == challengeCookie && value != "" {
+	if (name == tunnelCookies.challenge || name == publicCookies.challenge) && value != "" {
 		c.MaxAge = 300
 	}
 	http.SetCookie(w, c)
@@ -97,12 +97,13 @@ func sessionHTTP(call func(*Request) Response) http.Handler {
 			probe.ServeHTTP(w, r)
 			return
 		}
+		cookies := cookiesFor(r)
 		req := Request{Host: r.Host, Origin: r.Header.Get("Origin"), Proof: r.Header.Get("X-CSRF-Token")}
 		for _, c := range r.Cookies() {
 			switch c.Name {
-			case sessionCookie:
+			case cookies.session:
 				req.Session = c.Value
-			case challengeCookie:
+			case cookies.challenge:
 				req.Challenge = c.Value
 			}
 		}
@@ -157,7 +158,7 @@ func sessionHTTP(call func(*Request) Response) http.Handler {
 				parseRead(r, &req)
 			}
 		}
-		if len(r.Header.Values("Origin")) > 1 || len(r.Header.Values("X-CSRF-Token")) > 1 || len(r.CookiesNamed(sessionCookie)) > 1 || len(r.CookiesNamed(challengeCookie)) > 1 || len(r.Header.Values("Origin")) == 1 && req.Origin == "" {
+		if len(r.Header.Values("Origin")) > 1 || len(r.Header.Values("X-CSRF-Token")) > 1 || len(r.CookiesNamed(cookies.session)) > 1 || len(r.CookiesNamed(cookies.challenge)) > 1 || len(r.Header.Values("Origin")) == 1 && req.Origin == "" {
 			req.Action = "invalid"
 		}
 		defer clear(req.Code)
@@ -180,11 +181,12 @@ func sessionHTTP(call func(*Request) Response) http.Handler {
 				if len(r.Header.Values("Origin")) != 1 {
 					req.Origin = "null"
 				}
-				if len(r.CookiesNamed(sessionCookie)) != 1 {
+				if len(r.CookiesNamed(cookies.session)) != 1 {
 					req.Session = ""
 				}
 			}
 		}
+		describeVisitor(r, &req)
 		res := call(&req)
 		// The agent has checked the session. Now name the missed limit.
 		if req.Action == "invalid_post" && res.Code == "invalid" && refused.Code != "" {
@@ -322,6 +324,8 @@ func sessionHTTP(call func(*Request) Response) http.Handler {
 			_ = enc.Encode(res.SiteCheck)
 		case FirewallRead:
 			_ = enc.Encode(res.Firewall)
+		case PanelRead:
+			_ = enc.Encode(res.Panel)
 		case AccountRead:
 			_ = enc.Encode(res.Account)
 		case TeamRead:
@@ -334,9 +338,9 @@ func sessionHTTP(call func(*Request) Response) http.Handler {
 			_ = enc.Encode(res.Jobs)
 		case "challenge", "authenticated":
 			if res.Code == "challenge" {
-				setCookie(w, challengeCookie, res.Challenge)
+				setCookie(w, cookies.challenge, res.Challenge)
 				if req.Session != "" {
-					setCookie(w, sessionCookie, "")
+					setCookie(w, cookies.session, "")
 				}
 			}
 			body := map[string]any{"authenticated": res.Code == "authenticated", "csrfToken": res.Proof, "expiresAt": expiry, "twoFactor": res.TwoFactor}
@@ -351,26 +355,32 @@ func sessionHTTP(call func(*Request) Response) http.Handler {
 			}
 			if res.Person != nil {
 				body["account"] = res.Person
+				if fromPublic(r) {
+					body["previews"] = res.Previews
+				}
 			}
 			_ = enc.Encode(body)
 		case "two_factor_key":
 			_ = enc.Encode(map[string]any{"key": res.Factor.Key, "address": res.Factor.Address, "serverTime": rfc(res.ServerTime), "expiresAt": expiry})
 		case "login_ok":
-			setCookie(w, sessionCookie, res.Token)
-			setCookie(w, challengeCookie, "")
+			if res.Known != "" {
+				http.SetCookie(w, &http.Cookie{Name: browserCookie, Value: res.Known, Secure: true, HttpOnly: true, SameSite: http.SameSiteStrictMode, Path: "/", MaxAge: 90 * 24 * 3600})
+			}
+			setCookie(w, cookies.session, res.Token)
+			setCookie(w, cookies.challenge, "")
 			body := map[string]any{"csrfToken": res.Proof, "expiresAt": expiry}
 			if res.Warning != nil {
 				body["warning"] = res.Warning
 			}
 			_ = enc.Encode(body)
 		case "logout_ok":
-			setCookie(w, sessionCookie, "")
-			setCookie(w, challengeCookie, "")
+			setCookie(w, cookies.session, "")
+			setCookie(w, cookies.challenge, "")
 			w.WriteHeader(http.StatusNoContent)
 		default:
 			status := http.StatusServiceUnavailable
 			code := res.Code
-			if site.FolderCode(code) || DiskRefusal(code) || MessageRefusal(code) || ToolRefusal(code) {
+			if site.FolderCode(code) || DiskRefusal(code) || MessageRefusal(code) || ToolRefusal(code) || PanelRefusal(code) {
 				code = "conflict"
 			}
 			switch code {
