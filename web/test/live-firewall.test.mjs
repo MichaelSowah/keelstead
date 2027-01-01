@@ -170,6 +170,28 @@ test('the bar counts down, and goes when the server has undone the change', asyn
   assert.equal(m.firewall, false)
 })
 
+test('the bar also goes while somebody only watches it, but does not ask for ever', async (t) => {
+  const { x, c, m, s } = await open(t, { enabled: true })
+  c.idle = () => true
+  x.state = state({ enabled: true, pending: { seconds: 0 } })
+  s.tab = 'Firewall'
+  await until(() => m.pending)
+  const reads = x.reads
+  await until(() => x.reads > reads + 2)
+  x.state = state({ enabled: true })
+  await until(() => !m.pending)
+  // A server that never gets there is not asked all night.
+  x.state = state({ enabled: true, pending: { seconds: 0 } })
+  s.tab = 'Summary'
+  await until(() => m.pending)
+  await new Promise((done) => setTimeout(done, times.back + 60))
+  const last = x.reads
+  await new Promise((done) => setTimeout(done, 60))
+  assert.equal(x.reads, last)
+  c.idle = () => false
+  await until(() => x.reads > last)
+})
+
 test('keep and undo send only the answer', async (t) => {
   const { m, x } = await open(t, { enabled: true, pending: { seconds: 90 } })
   x.answer = () => new Failure(409, 'firewall_reconnect')

@@ -61,7 +61,7 @@ const unread = { firewall: false, ssh: '', transfer: 0, listeners: [], rules: []
 const times = { poll: 2000, slow: 5000, tick: 500, back: 150000, restart: 720000, again: 10000 }
 
 export function serverTools({ s, c, read = readServices, t = times }) {
-  let life = new AbortController(), timer, until = 0, asked = 0, following = false
+  let life = new AbortController(), timer, until = 0, over = 0, asked = 0, following = false
   const m = reactive({
     panels: toolPanels, loading: true, readError: '', ...unread, pending: null, seconds: 0, settling: false, settleError: '',
     busy: '', section: '', error: '', done: '',
@@ -109,8 +109,9 @@ export function serverTools({ s, c, read = readServices, t = times }) {
     if (x.busy) return
     Object.assign(m, firewallView(x), { loading: false, readError: x.problem ? messages[x.problem] || messages.firewall_broken : '' })
     clearInterval(timer)
-    if (!x.pending) return Object.assign(m, { pending: null, seconds: 0, settleError: '' })
+    if (!x.pending) { over = 0; return Object.assign(m, { pending: null, seconds: 0, settleError: '' }) }
     until = Date.now() + x.pending.seconds * 1000
+    over = x.pending.seconds ? 0 : over || Date.now()
     m.pending ||= {}
     const count = () => { m.seconds = Math.max(0, Math.ceil((until - Date.now()) / 1000)) }
     count()
@@ -127,13 +128,15 @@ export function serverTools({ s, c, read = readServices, t = times }) {
     }
   }
   // Somebody else may answer, and the server does so at the end of the time.
+  // Who only watches the bar sees that too. An abandoned page stops asking later.
   async function follow() {
     if (following) return
     following = true
     const signal = life.signal
     while (!signal.aborted && m.pending) {
       await sleep(m.seconds ? Math.min(t.slow, Math.max(t.poll, m.seconds * 1000)) : t.poll, signal)
-      if (!signal.aborted && m.pending && !m.settling && !(c.idle() && !m.seconds)) await load(signal)
+      if (!m.seconds) over ||= Date.now()
+      if (!signal.aborted && m.pending && !m.settling && !(c.idle() && over && Date.now() - over > t.back)) await load(signal)
     }
     if (!signal.aborted) following = false
   }
