@@ -109,7 +109,8 @@ func ParseMessages(action string, raw []byte) (in MessageInput, field string, ok
 		return in, "", false
 	}
 	for name, good := range map[string]bool{
-		"service":   slices.Contains([]string{messages.Brevo, messages.Resend, messages.Postmark, messages.SMTP}, in.Service),
+		// Resend and Postmark follow once each was tried with a real account.
+		"service":   in.Service == messages.Brevo || in.Service == messages.SMTP,
 		"from":      address(in.From),
 		"server":    mailServer.MatchString(in.Server),
 		"port":      slices.Contains([]int{465, 587, 2525}, in.Port),

@@ -188,11 +188,11 @@ The [original Linux checks](milestones/v0.3.4-step-a.md) and [dev.2 recovery che
 
 ### Alerts by email and Slack
 
-**New in v0.8.1.** Keelstead can send alerts through Brevo, Resend, Postmark, a mail server or Slack. Without one of these it sends nothing and asks no site.
+**New in v0.8.1.** Keelstead can send alerts through Brevo, a mail server or Slack. Without one of these it sends nothing and asks no site.
 
 - **The key is checked before it is saved.** The service has to accept a test message first. The key waits in the memory of the agent until Save, for ten minutes at most, and ends with the session. Then it is sealed like every other secret. No answer, log, audit entry or message has it.
 - **Password and code** are needed to save, replace or remove a service, because it decides who hears of a problem. Adding, changing and removing an alert needs the code where two-factor login is on. What to report and how often a site is checked need nothing. Only administrators change these, except the check of a site, which its site managers change too.
-- **Addresses.** The agent connects to `api.brevo.com`, `api.resend.com`, `api.postmarkapp.com` and `hooks.slack.com` over HTTPS, and to nothing else for this. A mail server is a name that an administrator types. It can be on this server or in a private network.
+- **Addresses.** The agent connects to `api.brevo.com` and `hooks.slack.com` over HTTPS, and to nothing else for this. A mail server is a name that an administrator types. It can be on this server or in a private network.
 - **A mail server needs encryption.** Port 465 uses TLS from the start, and every other port has to offer STARTTLS. The certificate has to be valid for the name. Otherwise neither the password nor a message is sent, and the page says why.
 - **What a message contains:** the name of the server, the site or service, what happened, when, and where to look in the dashboard. It never has a line of a log, a measured value, a setting or a password. An alert for a value names the threshold.
 - **Who gets what.** Administrators get everything, and site managers what is about their sites. Everybody can turn it off for themselves. Users and viewers get nothing, and neither do disabled accounts and those without an email. Slack gets everything, so everybody in that channel sees the names of all sites.

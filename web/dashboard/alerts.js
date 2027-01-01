@@ -1,4 +1,4 @@
-export const services=['Brevo','Resend','Postmark','Other (SMTP)']
+export const services=['Brevo','Other (SMTP)']
 export const events=['A backup failed or is overdue','A copy elsewhere failed','A site is down','A deployment failed','A certificate ends in 14 days','A service stopped','The disk is filling up','An account was added or changed','Many wrong passwords']
 export const intervals=['Every minute','Every 5 minutes','Every 15 minutes','Off']
 export const metrics=['CPU','Memory','Disk usage','Load average']

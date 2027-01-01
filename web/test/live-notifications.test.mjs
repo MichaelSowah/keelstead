@@ -10,7 +10,7 @@ const vite = await createServer({ configFile: false, logLevel: 'error', appType:
 after(() => vite.close())
 const { messagesView, problemText, siteNotifications } = await vite.ssrLoadModule('/src/live/notifications.js')
 const { Failure, actionPath, validAudit } = await vite.ssrLoadModule('/src/api.ts')
-const { events } = await vite.ssrLoadModule('/dashboard/alerts.js')
+const { events, services } = await vite.ssrLoadModule('/dashboard/alerts.js')
 
 const shop = '11111111-1111-4111-8111-111111111111', rule = '22222222-2222-4222-8222-222222222222', tried = '33333333-3333-4333-8333-333333333333'
 const page = (more) => ({ email: { service: 'smtp', from: 'ops@example.com', server: 'mail.example.com', port: 465, user: 'ops' }, slack: true, muted: ['site'],
@@ -71,6 +71,10 @@ test('an email service is saved only with the test that it accepted', async () =
     ['messages/email/save', '', { test: tried, password: 'wrong' }],
     ['messages/email/save', '', { test: tried, password: 'right', code: '123456' }]])
   assert(!JSON.stringify(m).includes('the-key') && !JSON.stringify(m).includes('right'))
+})
+
+test('the page offers only the services that were tried with a real account', () => {
+  assert.deepEqual(services, ['Brevo', 'Other (SMTP)'])
 })
 
 test('a mail server and a slow answer', async () => {
@@ -168,7 +172,7 @@ test('signing out forgets the page, and a lost answer is read again', async () =
 
 test('every problem has a sentence, and the paths and the audit log know the actions', () => {
   for (const code of ['key_refused', 'sender_refused', 'address_refused', 'message_refused', 'service_busy', 'unreachable', 'no_encryption', 'certificate_wrong', 'no_login', 'not_saved', 'other'])
-    assert.match(problemText(code, 'postmark'), /Postmark .*\.$/)
+    assert.match(problemText(code, 'brevo'), /Brevo .*\.$/)
   assert.equal(actionPath('messages/slack/test', ''), 'server/messages/slack/test')
   assert.equal(actionPath('alerts/save', ''), 'server/alerts/save')
   assert.equal(actionPath('check', shop), 'environments/' + shop + '/check')

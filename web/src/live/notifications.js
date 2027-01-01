@@ -10,7 +10,7 @@ const needs = 40
 const pause = 1500, patience = 40000
 const unread = 'Could not read this. Refresh to try again.'
 const lost = 'The answer did not arrive. This page shows how it is now.'
-const serviceCodes = ['brevo', 'resend', 'postmark', 'smtp']
+const serviceCodes = ['brevo', 'smtp']
 const eventCodes = ['backup', 'copy', 'site', 'deployment', 'certificate', 'service', 'disk', 'account', 'passwords']
 const metricCodes = ['cpu', 'memory', 'disk', 'load']
 const minutes = [1, 5, 15, 0]
@@ -72,8 +72,8 @@ function ask(model, section, action, data) {
   const sure = { ...(data.password !== undefined && { password: data.password }), ...(code && { code }) }
   if (section === 'Email') {
     if (action === 'Send test') {
-      const smtp = data.service === services[3]
-      return ['messages/email/test', { service: serviceCodes[services.indexOf(data.service)], from: data.from?.trim(), secret: smtp ? data.smtpPassword : data.key,
+      const service = serviceCodes[services.indexOf(data.service)], smtp = service === 'smtp'
+      return ['messages/email/test', { service, from: data.from?.trim(), secret: smtp ? data.smtpPassword : data.key,
         ...(smtp && { server: data.server?.trim(), port: Number(data.port), user: data.user }) }]
     }
     return action === 'Save' ? ['messages/email/save', { test: model.test.id, ...sure }] : ['messages/email/remove', sure]

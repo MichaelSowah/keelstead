@@ -81,6 +81,9 @@ func TestMessageRequests(t *testing.T) {
 		{"server/messages/slack/connect", `{"secret":"https://hooks.slack.com/a"}`, ""}, // no password
 		{"server/messages/email/remove", `{"password":"the password","code":"12345"}`, ""},
 		{"server/messages/email/test", `{"service":"brevo","from":"ops@example.com","secret":"k",` + sure + `}`, ""},
+		// Not tried with a real account yet.
+		{"server/messages/email/test", `{"service":"resend","from":"ops@example.com","secret":"k"}`, "service"},
+		{"server/messages/email/test", `{"service":"postmark","from":"ops@example.com","secret":"k"}`, "service"},
 		{"server/alerts/save", `{"metric":"cpu","threshold":101,"email":true,"slack":false,"enabled":true}`, "threshold"},
 		{"server/alerts/save", `{"metric":"cpu","threshold":90,"email":false,"slack":false,"enabled":true}`, "email"},
 		{"server/alerts/event", `{"event":"everything","on":false}`, "event"},
