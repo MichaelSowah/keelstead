@@ -187,7 +187,14 @@ type teamHost struct {
 	filesHost
 	owners map[string]string
 	checks map[string]string // The site of each check.
+	mail   bool
 }
+
+func (h *teamHost) ManagementKeptAccess(context.Context) ([]management.KeptAccess, error) {
+	return []management.KeptAccess{{EnvironmentID: "one", CIKeys: []string{"GitHub"}, SFTP: []string{"ama"}, DatabaseUsers: []string{"report"}}}, h.failure
+}
+
+func (h *teamHost) ManagementEmailReady(context.Context) (bool, error) { return h.mail, h.failure }
 
 func (h *teamHost) ManagementOwners(context.Context) (map[string]string, error) {
 	return maps.Clone(h.owners), h.failure
@@ -283,8 +290,9 @@ func (l *teamLab) ask(session, action, target string) management.Request {
 // The table of the plan once more, by hand: the lowest role that may use an action.
 // One with a preview stands here once.
 var plannedRoles = map[string]string{
-	"anybody": "session login preview_check",
+	"anybody": "session login preview_check first_account",
 	"viewer": `logout invalid_post two_factor_enroll two_factor_confirm two_factor_off reauth
+ account account_complete account_profile account_password account_notify session_end sessions_end
  environments recent_releases jobs environment releases release candidate ci activity job`,
 	"user": `logs logs_search logs_export logs_export_page logs_export_stop cron_runs sources files commands folders cron cache
  check upload upload_piece upload_finish upload_cancel upload_begin check_begin check_stop image_lookup job_cancel
@@ -307,6 +315,7 @@ var plannedRoles = map[string]string{
 	"administrator": `retire approve-repository approve-origin stage-approve-repository stage-approve-origin source-save upstream_check
  server server_history services server_backups storage server_settings host_catalogue retention backup_capacity
  credentials credential-add credential-replace credential-remove access access-add access-replace access-remove cloudflare cloudflare-accept
+ team team_resources team_add team_change team_password team_disable team_enable team_factor_off team_remove
  php_install ci_address register host-backup host-verify host-push host-schedule host-unschedule`,
 }
 

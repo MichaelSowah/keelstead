@@ -18,7 +18,10 @@ const teamSchemaVersion = 8
 
 // access is the switch of the whole dashboard, as root sets it with "keelstead api".
 // Whether one person may sign in is a column of their own account. Only
-// active_accounts joins the two, so no query can forget one of them.
+// active_accounts joins the two, so no query can forget one of them. It also
+// says after how many minutes without a request everybody has to sign in again.
+//
+// notify is the own choice to get emails about problems.
 //
 // former_accounts keeps the name for the audit trail after an account is
 // removed. finishing holds what was already running when an account changed: it
@@ -26,7 +29,8 @@ const teamSchemaVersion = 8
 // staging copy after the person who set it was removed.
 const teamTables = `
 CREATE TABLE access(
- singleton INTEGER PRIMARY KEY CHECK(singleton=1), enabled INTEGER NOT NULL CHECK(enabled IN (0,1))
+ singleton INTEGER PRIMARY KEY CHECK(singleton=1), enabled INTEGER NOT NULL CHECK(enabled IN (0,1)),
+ idle_minutes INTEGER NOT NULL DEFAULT 30 CHECK(idle_minutes IN (15,30,60))
 ) STRICT;
 CREATE TABLE accounts(
  id TEXT PRIMARY KEY, name TEXT NOT NULL DEFAULT '', email TEXT NOT NULL DEFAULT '', timezone TEXT NOT NULL DEFAULT '',
@@ -35,6 +39,7 @@ CREATE TABLE accounts(
  salt BLOB NOT NULL CHECK(length(salt)=16), verifier BLOB NOT NULL CHECK(length(verifier)=32),
  enabled INTEGER NOT NULL DEFAULT 1 CHECK(enabled IN (0,1)), generation INTEGER NOT NULL DEFAULT 1,
  failures INTEGER NOT NULL DEFAULT 0, last_failure INTEGER NOT NULL DEFAULT 0, retry INTEGER NOT NULL DEFAULT 0,
+ notify INTEGER NOT NULL DEFAULT 1 CHECK(notify IN (0,1)),
  CHECK(role<>'administrator' OR all_sites=1)
 ) STRICT;
 CREATE UNIQUE INDEX account_email ON accounts(email) WHERE email<>'';
@@ -58,9 +63,12 @@ CREATE TABLE expiry_owners(
 CREATE VIEW active_accounts AS
  SELECT id,generation,role,all_sites FROM accounts WHERE enabled=1 AND EXISTS(SELECT 1 FROM access WHERE enabled=1)`
 
+// browser and address are only for the list that a person sees of the own sessions.
+// Either can be empty.
 const teamSessions = `CREATE TABLE sessions(
  digest BLOB PRIMARY KEY CHECK(length(digest)=32), account TEXT NOT NULL,
- issued INTEGER NOT NULL, seen INTEGER NOT NULL
+ issued INTEGER NOT NULL, seen INTEGER NOT NULL,
+ browser TEXT NOT NULL DEFAULT '' CHECK(length(browser)<=64), address TEXT NOT NULL DEFAULT '' CHECK(length(address)<=45)
 ) STRICT`
 
 const teamFactor = `CREATE TABLE second_factor(
@@ -91,12 +99,13 @@ var teamSteps = []string{
 	`DROP TRIGGER action_withdraw`,
 	`DROP TRIGGER api_withdraw`,
 	teamTables,
-	`INSERT INTO access VALUES(1,coalesce((SELECT enabled FROM operator),0))`,
+	setupTable,
+	`INSERT INTO access(singleton,enabled) VALUES(1,coalesce((SELECT enabled FROM operator),0))`,
 	`INSERT INTO accounts(id,role,all_sites,salt,verifier,generation,failures,last_failure,retry)
  SELECT id,'administrator',1,salt,verifier,generation,failures,last_failure,retry FROM operator`,
 	`ALTER TABLE sessions RENAME TO old_sessions`,
 	teamSessions,
-	`INSERT INTO sessions SELECT s.digest,o.id,s.issued,s.seen FROM old_sessions s CROSS JOIN operator o`,
+	`INSERT INTO sessions(digest,account,issued,seen) SELECT s.digest,o.id,s.issued,s.seen FROM old_sessions s CROSS JOIN operator o`,
 	`DROP TABLE old_sessions`,
 	`ALTER TABLE second_factor RENAME TO old_factor`,
 	teamFactor,
@@ -108,7 +117,7 @@ var teamSteps = []string{
 	`PRAGMA user_version=8`,
 }
 
-const teamHash = "8c53b2dfae30fc1f1c66a06e98f6e45322503dbffd686243bffd3c732e9bd065"
+const teamHash = "273a30c5fd1e6a72c32c2d369a51677f6ba097bba477849714c347970c779b1d"
 
 // moveToTeam takes queue 6 or 7 to 8. It checks the layout before and after, so a
 // queue that is not exactly what an earlier release left is not changed. Only

@@ -113,8 +113,12 @@ func diskRule(reads bool) string {
 }
 
 func init() {
-	allow(rightEverybody, whole, false, "session", "login", "preview_check")
+	// FirstAccount works only with the code from the terminal, and only until there is
+	// an account.
+	allow(rightEverybody, whole, false, "session", "login", "preview_check", management.FirstAccount)
 	allow(rightSignedIn, whole, false, "logout", "invalid_post", "two_factor_enroll", "two_factor_confirm", "two_factor_off")
+	allow(rightSignedIn, whole, false, management.AccountRead, management.AccountComplete, management.AccountProfile, management.AccountPassword,
+		management.AccountNotify, management.SessionEnd, management.SessionsEnd)
 	// It confirms another action, whose own entry counts too. See admit.
 	allow(rightSignedIn, whole, false, "reauth")
 
@@ -177,6 +181,9 @@ func init() {
 
 	allow(rightServer, whole, false, "server", "server_history", "services", "server_backups", "storage", "server_settings", "host_catalogue", "retention", "backup_capacity",
 		"credentials", "access", management.CloudflareRead)
+	allow(rightServer, whole, false, management.TeamRead, management.TeamResources)
+	allow(rightServer, whole, true, management.TeamAdd, management.TeamChange, management.TeamPassword, management.TeamDisable, management.TeamEnable,
+		management.TeamFactorOff, management.TeamRemove)
 	// Every site shows the one address of CI and SFTP.
 	allow(rightServer, whole, true, management.PHPInstall, management.CISetAddress)
 	allowReviewed(rightServer, whole, "register", "host-backup", "host-verify", "host-push", "host-schedule", "host-unschedule",

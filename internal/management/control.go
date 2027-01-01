@@ -132,6 +132,8 @@ type Request struct {
 	Code []byte `json:",omitempty"`
 	// Email says who signs in. It is empty while the only account has none.
 	Email string `json:",omitempty"`
+	// Browser is a short name like "Firefox on macOS", for the list of sessions.
+	Browser string `json:",omitempty"`
 	// Address is where the request came from. Nothing fills it in yet: today all
 	// requests come from this server. The waits for each address read it once the
 	// dashboard has a public address.
@@ -140,7 +142,12 @@ type Request struct {
 
 // Person is who is signed in. Rights are the rows of the table of roles that this
 // person has, so that the dashboard need not know the roles themselves.
+//
+// Access is another number after every change of the role or the sites, so that an
+// open page can tell.
 type Person struct {
+	ID       string   `json:"id"`
+	Access   int64    `json:"access"`
 	Name     string   `json:"name"`
 	Email    string   `json:"email"`
 	TimeZone string   `json:"timezone"`
@@ -167,8 +174,13 @@ type ExportChunk struct {
 type Response struct {
 	// Person comes with an authenticated session. EmailLogin says that the sign-in
 	// needs an email.
-	Person         *Person         `json:",omitempty"`
-	EmailLogin     bool            `json:",omitempty"`
+	Person     *Person `json:",omitempty"`
+	EmailLogin bool    `json:",omitempty"`
+	// Setup says that there is no account yet, and only the page for the first one.
+	Setup          bool            `json:",omitempty"`
+	Account        *OwnAccount     `json:",omitempty"`
+	Team           *Team           `json:",omitempty"`
+	KeptAccess     *KeptAccessList `json:",omitempty"`
 	Export         *ExportChunk    `json:",omitempty"`
 	Catalogue      *CataloguePage  `json:",omitempty"`
 	BackupCapacity *BackupCapacity `json:",omitempty"`

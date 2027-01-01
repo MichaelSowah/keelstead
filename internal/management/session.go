@@ -148,10 +148,11 @@ func sessionHTTP(call func(*Request) Response) http.Handler {
 		default:
 			if r.Method == "POST" {
 				parseBackup(r, &req)
-				if req.Action == "" {
+				if req.Action == "" && !parseAccount(r, &req) {
 					refused = parseAction(r, &req)
-					defer clear(req.Body)
 				}
+				defer clear(req.Body)
+				defer clear(req.Password)
 			} else {
 				parseRead(r, &req)
 			}
@@ -160,6 +161,9 @@ func sessionHTTP(call func(*Request) Response) http.Handler {
 			req.Action = "invalid"
 		}
 		defer clear(req.Code)
+		if req.Action == "login" || req.Action == FirstAccount {
+			req.Browser = browserName(r.UserAgent())
+		}
 		if site := r.Header.Get("Sec-Fetch-Site"); site != "" && site != "same-origin" && site != "none" {
 			req.Origin = "null"
 		}
@@ -170,7 +174,7 @@ func sessionHTTP(call func(*Request) Response) http.Handler {
 			req.Password, req.Code, req.Email = nil, nil, ""
 			// Forward only the authentication context for rejected writes.
 			// Login itself has no authenticated session yet.
-			if r.Method == "POST" && r.URL.Path != "/api/v1/login" {
+			if r.Method == "POST" && r.URL.Path != "/api/v1/login" && r.URL.Path != "/api/v1/setup" {
 				req = Request{Action: "invalid_post", Host: req.Host, Origin: req.Origin, Session: req.Session, Proof: req.Proof}
 				if len(r.Header.Values("Origin")) != 1 {
 					req.Origin = "null"
@@ -188,7 +192,7 @@ func sessionHTTP(call func(*Request) Response) http.Handler {
 		expiry := rfc(res.Expiry)
 		enc := json.NewEncoder(w)
 		switch res.Code {
-		case "verified", UploadCancel, "job_cancelled", "two_factor_saved":
+		case "verified", UploadCancel, "job_cancelled", "two_factor_saved", "account_saved":
 			w.WriteHeader(http.StatusNoContent)
 		case "audit_chunk":
 			_ = enc.Encode(res.Export)
@@ -311,6 +315,12 @@ func sessionHTTP(call func(*Request) Response) http.Handler {
 			_ = enc.Encode(res.CIKeys)
 		case SFTPRead:
 			_ = enc.Encode(res.SFTP)
+		case AccountRead:
+			_ = enc.Encode(res.Account)
+		case TeamRead:
+			_ = enc.Encode(res.Team)
+		case TeamResources:
+			_ = enc.Encode(res.KeptAccess)
 		case "job":
 			_ = enc.Encode(res.Job)
 		case "jobs", "activity":
@@ -328,6 +338,9 @@ func sessionHTTP(call func(*Request) Response) http.Handler {
 			}
 			if res.EmailLogin {
 				body["emailLogin"] = true
+			}
+			if res.Setup {
+				body["setup"] = true
 			}
 			if res.Person != nil {
 				body["account"] = res.Person
@@ -382,6 +395,8 @@ func sessionHTTP(call func(*Request) Response) http.Handler {
 				// Nothing sends these two since v0.4.7. The dashboard still has a text for them.
 				"two_factor_required", "credentials_stored",
 				"needs_32", "domain_limit", "certificate_waiting", "key_mismatch", "not_covered", "expired", "chain_broken", "key_protected", "covers_other_site", "still_listed":
+				status = http.StatusConflict
+			case "setup_invalid", "setup_expired", "email_taken", "last_administrator", "account_incomplete":
 				status = http.StatusConflict
 			case "access_exists", "token_refused", "pending_approval", "github_unreachable", "no_repository", "no_php_image", "no_node_image", "packages_missing", "helper_missing", "commit_not_on_branch", "not_ready", "prepared_changed", "piece_order", "wrong_size", "wrong_sum":
 				status = http.StatusConflict

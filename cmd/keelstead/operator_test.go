@@ -206,7 +206,7 @@ func TestPersonBeforeLock(t *testing.T) {
 
 func TestListPeople(t *testing.T) {
 	var out bytes.Buffer
-	if listPeople(&out, nil) != 0 || !strings.Contains(out.String(), "keelstead operator create") {
+	if listPeople(&out, nil) != 0 || !strings.Contains(out.String(), "keelstead operator setup-code") {
 		t.Fatal(out.String())
 	}
 	out.Reset()

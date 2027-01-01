@@ -48,7 +48,7 @@ func operatorAction(args []string) (action, email string, ok bool) {
 	switch action {
 	case "operator create", "operator reset", "operator revoke", removeTwoFactor:
 		return action, email, true
-	case "operator list", "audit export":
+	case "operator list", "operator setup-code", "audit export":
 		return action, email, email == ""
 	}
 	return action, email, false
@@ -93,6 +93,13 @@ func operatorWith(args []string, out, errs io.Writer, ask prompts, acquire func(
 		if err = admin.Export(ctx, out); err != nil {
 			return operationError(errs, err)
 		}
+		return 0
+	case "operator setup-code":
+		code, err := admin.SetupCode(ctx)
+		if err != nil {
+			return operationError(errs, err)
+		}
+		fmt.Fprintln(out, agent.SetupMessage(code))
 		return 0
 	case "operator list":
 		people, err := admin.Accounts(ctx)
@@ -180,7 +187,7 @@ func askPerson(errs io.Writer, ask prompts, email string) (agent.Account, error)
 
 func listPeople(out io.Writer, people []agent.Account) int {
 	if len(people) == 0 {
-		fmt.Fprintln(out, "There is no account. Run keelstead operator create.")
+		fmt.Fprintln(out, "There is no account. Run keelstead operator setup-code.")
 		return 0
 	}
 	w := tabwriter.NewWriter(out, 0, 0, 2, ' ', 0)

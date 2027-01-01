@@ -40,7 +40,7 @@ func TestSubmitFollow(t *testing.T) {
 	if j.State != "queued" || j.Actor != localActor {
 		t.Fatal(j)
 	}
-	view := historyRow{operation: j.Operation, actor: j.Actor, state: j.State}.summary(true)
+	view := historyRow{operation: j.Operation, actor: j.Actor, state: j.State}.summary(true, nil)
 	if view.Operation != FollowAddress || view.Source != "keelstead" {
 		t.Fatal(view)
 	}

@@ -34,6 +34,8 @@ func denialReason(reason string) string {
 	case "access_exists", "token_refused", "pending_approval", "rate_limited", "github_unreachable", "no_repository", "no_php_image", "no_node_image", "packages_missing", "not_ready", "prepared_changed",
 		"upload_limit", "piece_order", "wrong_size", "wrong_sum", "too_large", "disk_full", "check_limit", "check_running", "lock_missing", "helper_missing", "commit_not_on_branch":
 		return reason
+	case "setup_invalid", "setup_expired", "email_taken", "last_administrator", "account_incomplete":
+		return reason
 	case "credential_refused", "credential_exists", "backup_list_full":
 		return reason
 	case "draft_changed", "route_failed", "rule_health", "rule_overlap", "rule_loop", "not_connected", "https_required", "page_outdated", "routing_too_large", "import_too_large", "names_required", "password_missing", "cloudflare_current", "command_missing", "logs_slow", "export_incomplete", "export_too_large":

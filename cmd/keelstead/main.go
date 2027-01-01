@@ -28,6 +28,7 @@ var usage = `Keelstead — single-server host management
 
   keelstead api enable|disable
   keelstead operator list
+  keelstead operator setup-code
   keelstead operator create|reset|revoke [EMAIL]
   keelstead operator two-factor --remove [EMAIL]
   keelstead audit export [--purge]

@@ -105,7 +105,7 @@ func TestCronNow(t *testing.T) {
 	l.check(r, "not_found")
 	f.err = errors.New("private text")
 	l.check(r, "unavailable")
-	events, e := l.queue.store.auditEvents(t.Context(), everything, 25)
+	events, e := l.queue.store.auditEvents(t.Context(), everything, auditFilter{}, 25)
 	must(t, e)
 	raw, _ := json.Marshal(events)
 	if bytes.Count(raw, []byte(`"cron.run"`)) != 3 || bytes.Count(raw, []byte(`"cron.stop"`)) != 1 {
@@ -134,7 +134,7 @@ func TestPurgeNow(t *testing.T) {
 	l.check(bad, "csrf")
 	f.err = Refusal("command_missing")
 	l.check(r, "command_missing")
-	events, e := l.queue.store.auditEvents(t.Context(), everything, 25)
+	events, e := l.queue.store.auditEvents(t.Context(), everything, auditFilter{}, 25)
 	must(t, e)
 	if raw, _ := json.Marshal(events); bytes.Count(raw, []byte(`"cache.purge"`)) != 2 {
 		t.Fatal(string(raw))
@@ -175,7 +175,7 @@ func TestSaveCronAdmission(t *testing.T) {
 	l.check(r, "reauth_required")
 	l.confirm(r, r.Target, "cron-save", testDigest)
 	l.check(r, "accepted")
-	events, e := l.queue.store.auditEvents(t.Context(), everything, 25)
+	events, e := l.queue.store.auditEvents(t.Context(), everything, auditFilter{}, 25)
 	must(t, e)
 	raw, _ := json.Marshal(events)
 	if !bytes.Contains(raw, []byte("cron-save.accepted")) || bytes.Contains(raw, []byte("glueful")) {

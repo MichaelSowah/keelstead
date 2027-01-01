@@ -123,6 +123,10 @@ type Release struct {
 	// are still here. Without them, only a new deployment brings it back.
 	Code *Code `json:"code,omitempty"`
 	Kept *bool `json:"kept,omitempty"`
+	// Person is who published it. Request is the job of the queue that did, which the
+	// agent needs to find the person.
+	Person  *PersonRef `json:"person,omitempty"`
+	Request string     `json:"-"`
 }
 
 // ReleaseList holds the newest published revisions, newest first.
@@ -436,6 +440,8 @@ type ServerSettings struct {
 // request ID or "". Outcome is a lowercase code. Count is set for denials.
 type AuditList struct {
 	Items []AuditEvent `json:"items"`
+	// People are all who did something in the part of the log that can be read.
+	People []PersonRef `json:"people"`
 }
 type AuditEvent struct {
 	Time     string `json:"time"`
@@ -452,6 +458,9 @@ type AuditEvent struct {
 	Backup string `json:"backup,omitempty"`
 	// Account names the SFTP account that the event is about.
 	Account string `json:"account,omitempty"`
+	// Person is who did it, and About whose account it is about.
+	Person *PersonRef `json:"person,omitempty"`
+	About  *PersonRef `json:"about,omitempty"`
 }
 
 // BackupDeleted is the event of a backup that its schedule deleted.
@@ -565,6 +574,8 @@ var AuditEvents = map[string]bool{
 	"register.accepted": true, "register.transition": true, "rollback.accepted": true, "rollback.transition": true,
 	"session.login": true, "session.logout": true, "preview.open": true, "wordpress.login": true, "backup.accepted": true, "backup.transition": true,
 	"two_factor.on": true, "two_factor.off": true, "two_factor.remove": true,
+	"operator.setup_code": true, "account.first": true, "account.add": true, "account.edit": true, "account.role": true, "account.sites": true,
+	"account.enable": true, "account.disable": true, "account.password": true, "account.remove": true, "account.notify": true, "sessions.end": true,
 	"operator.create": true, "operator.reset": true, "operator.revoke": true, "sessions.revoke": true,
 	"api.enable": true, "api.disable": true, "denial": true,
 }
@@ -720,7 +731,7 @@ type RecentReleases struct {
 }
 
 // JobSummary carries only fixed codes, identifiers and times. Queue free
-// text, payloads, commands, images and actor IDs never leave the agent.
+// text, payloads, commands and images never leave the agent.
 type JobSummary struct {
 	ID            string `json:"id"`
 	Operation     string `json:"operation"`
@@ -730,12 +741,14 @@ type JobSummary struct {
 	SiteActive    bool   `json:"siteActive"`
 	Revision      int64  `json:"revision"`
 	Source        string `json:"source"`
-	State         string `json:"state"`
-	ResultCode    string `json:"resultCode"`
-	Acknowledged  bool   `json:"acknowledged"`
-	SubmittedAt   string `json:"submittedAt"`
-	StartedAt     string `json:"startedAt"`
-	FinishedAt    string `json:"finishedAt"`
+	// Person is who asked for it. CI, the terminal and Keelstead itself have none.
+	Person       *PersonRef `json:"person,omitempty"`
+	State        string     `json:"state"`
+	ResultCode   string     `json:"resultCode"`
+	Acknowledged bool       `json:"acknowledged"`
+	SubmittedAt  string     `json:"submittedAt"`
+	StartedAt    string     `json:"startedAt"`
+	FinishedAt   string     `json:"finishedAt"`
 }
 type JobPage struct {
 	Total      int          `json:"total"`
@@ -820,6 +833,10 @@ func parseRead(r *http.Request, req *Request) {
 		return
 	}
 	const list = "/api/v1/environments"
+	if r.URL.Path == "/api/v1/server/audit" {
+		parseAudit(r.URL.RawQuery, req)
+		return
+	}
 	if r.URL.Path == "/api/v1/jobs" {
 		parseJobs(r.URL.RawQuery, req)
 		return
@@ -904,8 +921,15 @@ func parseRead(r *http.Request, req *Request) {
 		req.Action = CIKeysRead
 		return
 	}
-	if r.URL.Path == "/api/v1/server/audit" {
-		req.Action = "audit"
+	switch r.URL.Path {
+	case "/api/v1/account":
+		req.Action = AccountRead
+		return
+	case "/api/v1/team":
+		req.Action = TeamRead
+		return
+	case "/api/v1/team/resources":
+		req.Action = TeamResources
 		return
 	}
 	if rest, ok := strings.CutPrefix(r.URL.Path, list+"/"); ok {

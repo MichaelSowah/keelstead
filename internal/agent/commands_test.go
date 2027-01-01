@@ -127,7 +127,7 @@ func TestSaveCommandsAdmission(t *testing.T) {
 	other := r
 	other.Body = body("php other", map[string]any{"expectedRevision": 3, "planDigest": testDigest})
 	l.check(other, "conflict")
-	events, e := l.queue.store.auditEvents(t.Context(), everything, 25)
+	events, e := l.queue.store.auditEvents(t.Context(), everything, auditFilter{}, 25)
 	must(t, e)
 	raw, _ := json.Marshal(events)
 	if !bytes.Contains(raw, []byte("commands-save.accepted")) || bytes.Contains(raw, []byte("php")) {

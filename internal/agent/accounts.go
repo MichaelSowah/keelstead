@@ -145,17 +145,24 @@ func (s *store) accountSites(ctx context.Context, q querier, id string) (map[str
 // the generation that the accepted work is bound to, or sql.ErrNoRows.
 func stillAllowed(ctx context.Context, tx *sql.Tx, d [32]byte, actor string, now int64) (generation int64, err error) {
 	err = tx.QueryRowContext(ctx, `SELECT o.generation FROM sessions s JOIN active_accounts o ON o.id=s.account
- WHERE s.digest=? AND s.account=? AND s.issued>? AND s.seen>?`, d[:], actor, now-int64(maxLife.Seconds()), now-int64(idleLife.Seconds())).Scan(&generation)
+ WHERE s.digest=? AND s.account=? AND `+goesOn, d[:], actor, now, now).Scan(&generation)
 	if v, ok := visiting(ctx); err == nil && ok && (v.id != actor || v.generation != generation) {
 		err = sql.ErrNoRows
 	}
 	return
 }
 
+func checkPassword(password []byte) error {
+	if !utf8.Valid(password) || utf8.RuneCount(password) < 15 || len(password) > MaxPassword {
+		return site.InField("newPassword", errors.New("password requires at least 15 characters and at most 1024 UTF-8 bytes"))
+	}
+	return nil
+}
+
 // passwordFor derives what is stored of a new password.
 func passwordFor(ctx context.Context, password []byte, hash hasher) (salt, verifier []byte, err error) {
-	if !utf8.Valid(password) || utf8.RuneCount(password) < 15 || len(password) > MaxPassword {
-		return nil, nil, errors.New("password requires at least 15 characters and at most 1024 UTF-8 bytes")
+	if err = checkPassword(password); err != nil {
+		return nil, nil, err
 	}
 	salt = make([]byte, 16)
 	if _, err = rand.Read(salt); err != nil {
@@ -170,6 +177,12 @@ func passwordFor(ctx context.Context, password []byte, hash hasher) (salt, verif
 // so the second is no longer allowed to. Whatever fn did, one active administrator
 // remains, or nothing is changed.
 func accountChange(ctx context.Context, db *sql.DB, by visitor, fn func(*sql.Tx) error) error {
+	return tryChange(ctx, db, by, true, fn)
+}
+
+// tryChange does the same. Without save it only says whether the change would work,
+// so that nobody spends a code on one that is refused.
+func tryChange(ctx context.Context, db *sql.DB, by visitor, save bool, fn func(*sql.Tx) error) error {
 	tx, err := db.BeginTx(ctx, nil)
 	if err != nil {
 		return err
@@ -197,6 +210,9 @@ func accountChange(ctx context.Context, db *sql.DB, by visitor, fn func(*sql.Tx)
 	}
 	if !left {
 		return ErrLastAdministrator
+	}
+	if !save {
+		return nil
 	}
 	return tx.Commit()
 }
@@ -255,6 +271,14 @@ func getAccount(ctx context.Context, tx *sql.Tx, id string) (Account, error) {
 	return all[i], nil
 }
 
+func insertAccount(ctx context.Context, tx *sql.Tx, in Account, salt, verifier []byte) error {
+	if _, err := tx.ExecContext(ctx, "INSERT INTO accounts(id,name,email,timezone,role,all_sites,salt,verifier) VALUES(?,?,?,?,?,?,?,?)",
+		in.ID, in.Name, in.Email, in.TimeZone, in.Role, in.AllSites, salt, verifier); err != nil {
+		return err
+	}
+	return saveSites(ctx, tx, in)
+}
+
 func addAccount(ctx context.Context, db *sql.DB, by visitor, in Account, password []byte, hash hasher) (id string, err error) {
 	if in, err = in.clean(); err != nil {
 		return "", err
@@ -265,27 +289,29 @@ func addAccount(ctx context.Context, db *sql.DB, by visitor, in Account, passwor
 	}
 	defer clear(verifier)
 	in.ID = uuid.NewString()
-	return in.ID, accountChange(ctx, db, by, func(tx *sql.Tx) error {
-		// Without an email nobody could tell the two apart at the sign-in.
-		var unnamed bool
-		if err := tx.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM accounts WHERE email='')").Scan(&unnamed); err != nil {
-			return err
-		}
-		if unnamed {
-			return errUnnamed
-		}
-		if err := freeEmail(ctx, tx, in.ID, in.Email); err != nil {
-			return err
-		}
-		if _, err := tx.ExecContext(ctx, "INSERT INTO accounts(id,name,email,timezone,role,all_sites,salt,verifier) VALUES(?,?,?,?,?,?,?,?)",
-			in.ID, in.Name, in.Email, in.TimeZone, in.Role, in.AllSites, salt, verifier); err != nil {
-			return err
-		}
-		if err := saveSites(ctx, tx, in); err != nil {
-			return err
-		}
-		return accountEvent(ctx, tx, by.id, "account.add", in.ID, in.Role)
-	})
+	return in.ID, accountChange(ctx, db, by, func(tx *sql.Tx) error { return addIn(ctx, tx, by, in, salt, verifier) })
+}
+
+func addIn(ctx context.Context, tx *sql.Tx, by visitor, in Account, salt, verifier []byte) error {
+	// Without an email nobody could tell the two apart at the sign-in.
+	var unnamed bool
+	if err := tx.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM accounts WHERE email='')").Scan(&unnamed); err != nil {
+		return err
+	}
+	if unnamed {
+		return errUnnamed
+	}
+	if err := freeEmail(ctx, tx, in.ID, in.Email); err != nil {
+		return err
+	}
+	if err := insertAccount(ctx, tx, in, salt, verifier); err != nil {
+		return err
+	}
+	// The page for the first account is no longer needed.
+	if _, err := tx.ExecContext(ctx, "DELETE FROM setup_code"); err != nil {
+		return err
+	}
+	return accountEvent(ctx, tx, by.id, "account.add", in.ID, in.Role)
 }
 
 func (s *store) addAccount(ctx context.Context, by visitor, in Account, password []byte, hash hasher) (string, error) {
@@ -295,54 +321,56 @@ func (s *store) addAccount(ctx context.Context, by visitor, in Account, password
 // changeAccount saves everything about an account except its password. Only
 // another role, other sites and Disabled end the waiting jobs of the person.
 func (s *store) changeAccount(ctx context.Context, by visitor, in Account) error {
+	return accountChange(ctx, s.db, by, func(tx *sql.Tx) error { return changeIn(ctx, tx, by, in) })
+}
+
+func changeIn(ctx context.Context, tx *sql.Tx, by visitor, in Account) error {
 	in, err := in.clean()
 	if err != nil {
 		return err
 	}
-	return accountChange(ctx, s.db, by, func(tx *sql.Tx) error {
-		old, err := getAccount(ctx, tx, in.ID)
-		if err != nil {
+	old, err := getAccount(ctx, tx, in.ID)
+	if err != nil {
+		return err
+	}
+	if err = freeEmail(ctx, tx, in.ID, in.Email); err != nil {
+		return err
+	}
+	role, sites, enabled := old.Role != in.Role, old.AllSites != in.AllSites || !slices.Equal(old.Sites, in.Sites), old.Enabled != in.Enabled
+	if role || sites || enabled {
+		if err = changedRights(ctx, tx, in.ID); err != nil {
 			return err
 		}
-		if err = freeEmail(ctx, tx, in.ID, in.Email); err != nil {
+	}
+	if _, err = tx.ExecContext(ctx, "UPDATE accounts SET name=?,email=?,timezone=?,role=?,all_sites=?,enabled=? WHERE id=?",
+		in.Name, in.Email, in.TimeZone, in.Role, in.AllSites, in.Enabled, in.ID); err != nil {
+		return err
+	}
+	if err = saveSites(ctx, tx, in); err != nil {
+		return err
+	}
+	if !in.Enabled {
+		if _, err = tx.ExecContext(ctx, "DELETE FROM sessions WHERE account=?", in.ID); err != nil {
 			return err
 		}
-		role, sites, enabled := old.Role != in.Role, old.AllSites != in.AllSites || !slices.Equal(old.Sites, in.Sites), old.Enabled != in.Enabled
-		if role || sites || enabled {
-			if err = changedRights(ctx, tx, in.ID); err != nil {
+	}
+	for _, v := range []struct {
+		changed        bool
+		event, outcome string
+	}{
+		{old.Name != in.Name || old.Email != in.Email || old.TimeZone != in.TimeZone, "account.edit", "success"},
+		{role, "account.role", old.Role + "_to_" + in.Role},
+		{sites, "account.sites", "success"},
+		{enabled && in.Enabled, "account.enable", "success"},
+		{enabled && !in.Enabled, "account.disable", "success"},
+	} {
+		if v.changed {
+			if err = accountEvent(ctx, tx, by.id, v.event, in.ID, v.outcome); err != nil {
 				return err
 			}
 		}
-		if _, err = tx.ExecContext(ctx, "UPDATE accounts SET name=?,email=?,timezone=?,role=?,all_sites=?,enabled=? WHERE id=?",
-			in.Name, in.Email, in.TimeZone, in.Role, in.AllSites, in.Enabled, in.ID); err != nil {
-			return err
-		}
-		if err = saveSites(ctx, tx, in); err != nil {
-			return err
-		}
-		if !in.Enabled {
-			if _, err = tx.ExecContext(ctx, "DELETE FROM sessions WHERE account=?", in.ID); err != nil {
-				return err
-			}
-		}
-		for _, v := range []struct {
-			changed        bool
-			event, outcome string
-		}{
-			{old.Name != in.Name || old.Email != in.Email || old.TimeZone != in.TimeZone, "account.edit", "success"},
-			{role, "account.role", old.Role + "_to_" + in.Role},
-			{sites, "account.sites", "success"},
-			{enabled && in.Enabled, "account.enable", "success"},
-			{enabled && !in.Enabled, "account.disable", "success"},
-		} {
-			if v.changed {
-				if err = accountEvent(ctx, tx, by.id, v.event, in.ID, v.outcome); err != nil {
-					return err
-				}
-			}
-		}
-		return nil
-	})
+	}
+	return nil
 }
 
 // setPassword gives somebody a new password. Their sessions end and waiting jobs
@@ -353,55 +381,67 @@ func (s *store) setPassword(ctx context.Context, by visitor, id string, password
 		return err
 	}
 	defer clear(verifier)
-	return accountChange(ctx, s.db, by, func(tx *sql.Tx) error {
-		if _, err := getAccount(ctx, tx, id); err != nil {
-			return err
-		}
-		if err := changedRights(ctx, tx, id); err != nil {
-			return err
-		}
-		if _, err := tx.ExecContext(ctx, "UPDATE accounts SET salt=?,verifier=?,failures=0,last_failure=0,retry=0 WHERE id=?", salt, verifier, id); err != nil {
-			return err
-		}
-		if _, err := tx.ExecContext(ctx, "DELETE FROM sessions WHERE account=?", id); err != nil {
-			return err
-		}
-		return accountEvent(ctx, tx, by.id, "account.password", id, "success")
-	})
+	return accountChange(ctx, s.db, by, func(tx *sql.Tx) error { return passwordIn(ctx, tx, by, id, salt, verifier) })
+}
+
+func passwordIn(ctx context.Context, tx *sql.Tx, by visitor, id string, salt, verifier []byte) error {
+	if _, err := getAccount(ctx, tx, id); err != nil {
+		return err
+	}
+	if err := changedRights(ctx, tx, id); err != nil {
+		return err
+	}
+	if _, err := tx.ExecContext(ctx, "UPDATE accounts SET salt=?,verifier=?,failures=0,last_failure=0,retry=0 WHERE id=?", salt, verifier, id); err != nil {
+		return err
+	}
+	if _, err := tx.ExecContext(ctx, "DELETE FROM sessions WHERE account=?", id); err != nil {
+		return err
+	}
+	return accountEvent(ctx, tx, by.id, "account.password", id, "success")
 }
 
 // removeAccount ends an account for good. Its name stays for the audit trail, its
 // email is free again. The end dates it set for staging copies go to the
 // administrator who removes it, so that no copy stays longer than somebody chose.
 func (s *store) removeAccount(ctx context.Context, by visitor, id string) error {
-	return accountChange(ctx, s.db, by, func(tx *sql.Tx) error {
-		old, err := getAccount(ctx, tx, id)
-		if err != nil {
+	return accountChange(ctx, s.db, by, func(tx *sql.Tx) error { return s.removeIn(ctx, tx, by, id) })
+}
+
+func (s *store) removeIn(ctx context.Context, tx *sql.Tx, by visitor, id string) error {
+	old, err := getAccount(ctx, tx, id)
+	if err != nil {
+		return err
+	}
+	var generation int64
+	if err = tx.QueryRowContext(ctx, "SELECT generation FROM accounts WHERE id=?", id).Scan(&generation); err != nil {
+		return err
+	}
+	heir, next := by.id, by.generation
+	if heir == id {
+		// Whoever leaves hands them to the administrator who has been here longest.
+		err = tx.QueryRowContext(ctx, "SELECT id,generation FROM accounts WHERE role='administrator' AND enabled=1 AND id<>? ORDER BY rowid LIMIT 1", id).Scan(&heir, &next)
+		if errors.Is(err, sql.ErrNoRows) {
+			return ErrLastAdministrator
+		} else if err != nil {
 			return err
 		}
-		var generation int64
-		if err = tx.QueryRowContext(ctx, "SELECT generation FROM accounts WHERE id=?", id).Scan(&generation); err != nil {
+	}
+	if err = s.movePolicies(ctx, tx, id, generation, heir, next); err != nil {
+		return err
+	}
+	if err = changedRights(ctx, tx, id); err != nil {
+		return err
+	}
+	if _, err = tx.ExecContext(ctx, "INSERT INTO former_accounts VALUES(?,?,unixepoch())", id, cmp.Or(old.Name, old.Email)); err != nil {
+		return err
+	}
+	for _, step := range []string{
+		"DELETE FROM sessions WHERE account=?", "DELETE FROM second_factor WHERE account=?",
+		"DELETE FROM account_sites WHERE account=?", "DELETE FROM accounts WHERE id=?",
+	} {
+		if _, err = tx.ExecContext(ctx, step, id); err != nil {
 			return err
 		}
-		if by.id != id {
-			if err = s.movePolicies(ctx, tx, id, generation, by.id, by.generation); err != nil {
-				return err
-			}
-		}
-		if err = changedRights(ctx, tx, id); err != nil {
-			return err
-		}
-		if _, err = tx.ExecContext(ctx, "INSERT INTO former_accounts VALUES(?,?,unixepoch())", id, cmp.Or(old.Name, old.Email)); err != nil {
-			return err
-		}
-		for _, step := range []string{
-			"DELETE FROM sessions WHERE account=?", "DELETE FROM second_factor WHERE account=?",
-			"DELETE FROM account_sites WHERE account=?", "DELETE FROM accounts WHERE id=?",
-		} {
-			if _, err = tx.ExecContext(ctx, step, id); err != nil {
-				return err
-			}
-		}
-		return accountEvent(ctx, tx, by.id, "account.remove", id, old.Role)
-	})
+	}
+	return accountEvent(ctx, tx, by.id, "account.remove", id, old.Role)
 }
