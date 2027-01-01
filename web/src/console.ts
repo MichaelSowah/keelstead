@@ -7,6 +7,8 @@ import { computed, onMounted, onUnmounted, ref, shallowRef, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { Failure, request, validID, validBackupList, validDatabase, validSettings, validStaging, validServer, validServices, validServerBackups, validDiskUsage, validAudit, validServerSettings, validHistory, validDomain, validRelease, validSiteItem, validSiteRelease, validSummary, validCredential, validWarning, registryUse, type CodeWarning, type Credential, type Session, type Page, type Job, type JobPage, type JobView, type Environment, type Release, type SiteRelease, type Domain, type Database, type BackupList, type SiteSettings, type Staging, type ServerFacts, type MetricHistory, type HistoryRange, type ServiceList, type ServerBackups, type DiskUsage, type AuditList, type ServerSettings } from './api'
 import { pending } from './presentation'
+import { validAccount, type Account } from './accounts'
+import { may, setRights, type Right } from './rights'
 
 import { environment, useBackup } from './useBackup'
 import type { Intent } from './backups'
@@ -120,9 +122,9 @@ export async function listCredentials(signal: AbortSignal) {
   return result.items.map(row => ({ ...row, ...registryUse(row)! }))
 }
 
-// The newest audit events, newest first.
-export async function readAudit(signal: AbortSignal) {
-  const result = await request<AuditList>('server/audit', signal)
+// The newest audit events, newest first. The query asks for one person or site.
+export async function readAudit(signal: AbortSignal, query = '') {
+  const result = await request<AuditList>('server/audit' + (query && '?' + query), signal)
   signal.throwIfAborted()
   if (!validAudit(result)) throw new Failure()
   return result
@@ -220,9 +222,18 @@ export function useConsole(options: { allSites?: boolean; accepted?: (id: string
   // The six digits, for the one request they are sent with.
   const code = ref('')
   const twoFactor = ref(false)
+  // Who is signed in, and whether the role or the sites changed meanwhile.
+  const account = shallowRef<Account>()
+  const accessChanged = ref(false)
+  // Before the sign-in: there is no account yet, or an email is needed.
+  const firstAccount = ref(false)
+  const emailLogin = ref(false)
+  const email = ref('')
+  const auditQuery = ref('')
   const warning = shallowRef<CodeWarning>()
   // Why the last sign-in failed, or ''.
   const refused = ref('')
+  const refusedField = ref('')
   const serverTime = ref('')
   const retryAt = ref(0)
   const cooldown = computed(() => Math.max(0, Math.ceil((retryAt.value - now.value) / 1000)))
@@ -244,8 +255,12 @@ export function useConsole(options: { allSites?: boolean; accepted?: (id: string
   function use() { lastUse = Date.now(); used.value++ }
   const channel = new BroadcastChannel('keelstead-operator')
 
+  // A quiet look at the session beside what the page does.
+  let look: AbortController | undefined
+  let looked = 0
   function cancel() {
     clearTimeout(timer)
+    look?.abort()
     flight?.abort()
     flight = undefined
     busy.value = false
@@ -267,8 +282,9 @@ export function useConsole(options: { allSites?: boolean; accepted?: (id: string
     late = false
     clearData()
     server.value = metricHistory.value = services.value = serverBackups.value = storage.value = audit.value = serverSettings.value = undefined
-    proof = expires.value = password.value = code.value = refused.value = serverTime.value = ''
-    warning.value = undefined
+    proof = expires.value = email.value = password.value = code.value = refused.value = serverTime.value = auditQuery.value = ''
+    warning.value = account.value = undefined
+    setRights(null)
     session.value = canLogin.value = false
     notice.value = message
   }
@@ -278,8 +294,14 @@ export function useConsole(options: { allSites?: boolean; accepted?: (id: string
     if (failure.delay) retryAt.value = Math.max(retryAt.value, Date.now() + failure.delay * 1000)
     return failure.status
   }
+  // A role that cannot do something says nothing about the session.
+  const roleAnswer = (e: unknown) => e instanceof Failure && ['forbidden', 'role'].includes(e.code)
   // Lookups in the site switcher or a popover must not cancel a job poll or a backup.
   function lookupFailure(error: unknown) {
+    // The page offered what the server refuses, or a site is gone: the role or the
+    // sites may have changed since the page was opened.
+    if (error instanceof Failure && (error.code === 'forbidden' || error.status === 404)) void lookAgain()
+    if (roleAnswer(error)) return
     if (error instanceof Failure && (error.status === 401 || error.status === 403)) {
       lock(error.message, error.status === 401)
     } else if (error instanceof Failure && error.delay) {
@@ -298,6 +320,7 @@ export function useConsole(options: { allSites?: boolean; accepted?: (id: string
     } catch (err) {
       if (controller.signal.aborted) return
       const status = fail(err)
+      if (roleAnswer(err)) return
       if (status === 401 || status === 403) lock(notice.value, status === 401)
     } finally {
       if (flight === controller) {
@@ -315,10 +338,32 @@ export function useConsole(options: { allSites?: boolean; accepted?: (id: string
     canLogin.value = !authenticated
     // The answer to a sign-in leaves this out.
     if (typeof data.twoFactor === 'boolean') twoFactor.value = data.twoFactor
+    firstAccount.value = !authenticated && data.setup === true
+    emailLogin.value = !authenticated && data.emailLogin === true
+    const who = authenticated && data.account && validAccount(data.account) ? data.account : undefined
+    const before = account.value
+    if (before && who && !adopting && (before.id !== who.id || before.access !== who.access)) accessChanged.value = true
+    adopting &&= !who
+    account.value = who
+    setRights(who?.rights ?? null)
     if (authenticated) warning.value = validWarning(data.warning) ? data.warning : undefined
     if (!authenticated) {
       backup.endSession()
       clearData()
+    }
+  }
+  // This page changed the own password, which also gives the access a new number.
+  let adopting = false
+  async function lookAgain() {
+    if (!session.value || busy.value || look && !look.signal.aborted) return
+    const { signal } = look = new AbortController()
+    looked = Date.now()
+    try {
+      await check(signal)
+    } catch {
+      // The next request says what is wrong.
+    } finally {
+      if (look?.signal === signal) look = undefined
     }
   }
   async function check(signal: AbortSignal) {
@@ -364,6 +409,8 @@ export function useConsole(options: { allSites?: boolean; accepted?: (id: string
       if (page.value === current) page.value = { items: [...current.items, ...next.items], nextCursor: next.nextCursor }
     })
   }
+  // What the role cannot read stays empty.
+  const allowed = <T>(right: Right, read: () => Promise<T>) => may(right) ? read() : undefined
   async function read(signal: AbortSignal, history: string[]) {
     if (route.path === '/' || route.path === '/login') {
       await router.replace('/environments')
@@ -376,15 +423,17 @@ export function useConsole(options: { allSites?: boolean; accepted?: (id: string
       page.value = result
       cursors.value = history
     } else if (route.name === 'activity') {
-      // The audit trail names sites by domain: the first page of sites.
+      // The audit trail names sites by domain, and its filter has all of them.
+      if (!may('audit.read')) return void await router.replace('/environments')
       const [result, history, events, names] = await Promise.all([listJobs(view.value, jobSize.value, jobCursors.value.at(-1), signal),
-        listRecentReleases(signal), readAudit(signal), listSites(undefined, signal)])
+        listRecentReleases(signal), readAudit(signal, auditQuery.value), siteBatch(undefined, signal)])
       signal.throwIfAborted()
       recent.value = history
       audit.value = events
       page.value = names
       jobs.value = result
     } else if (route.name === 'server') {
+      if (!may('server.manage')) return void await router.replace('/environments')
       // The overview's facts, the sites behind Needs attention, and Services.
       const [facts, result, chart, running, kept, release] = await Promise.all([readServer(signal), siteBatch(undefined, signal),
         readHistory(range.value, signal), readServices(signal), readServerBackups(signal), readServerSettings(signal)])
@@ -394,15 +443,17 @@ export function useConsole(options: { allSites?: boolean; accepted?: (id: string
       services.value = running
       serverBackups.value = kept
       serverSettings.value = release
-      // Disk usage arrives on its own so a slow measurement never holds the page.
+      // The audit trail is also on Security. It arrives on its own, and so does
+      // disk usage: a slow measurement never holds the page.
+      void readAudit(signal, auditQuery.value).then((events) => { if (!signal.aborted) audit.value = events }, () => {})
       void readStorage(signal).then((usage) => { if (!signal.aborted) storage.value = usage }, () => {})
       page.value = result
     } else if (!validID(id)) {
       throw new Failure(404)
     } else if (route.name === 'site') {
       const [result, history, names, data, kept, stored, copy] = await Promise.all([
-        environment(id, signal), listReleases(id, signal), listDomains(id, signal), listDatabases(id, signal),
-        listBackups(id, signal), readSettings(id, signal), readStaging(id, signal)])
+        environment(id, signal), listReleases(id, signal), allowed('sites.publish', () => listDomains(id, signal)), allowed('sites.configure', () => listDatabases(id, signal)),
+        allowed('files.change', () => listBackups(id, signal)), allowed('sites.configure', () => readSettings(id, signal)), allowed('staging.look', () => readStaging(id, signal))])
       await backup.recover(id, signal)
       signal.throwIfAborted()
       releases.value = history
@@ -512,8 +563,15 @@ export function useConsole(options: { allSites?: boolean; accepted?: (id: string
   }
   function login() {
     if (busy.value || cooldown.value || !canLogin.value || !password.value) return
-    const auth = { proof, password: password.value, ...(twoFactor.value ? { code: code.value } : {}) }
-    password.value = code.value = proof = refused.value = serverTime.value = ''
+    enter('login', { proof, password: password.value, ...(emailLogin.value ? { email: email.value } : {}), ...(code.value ? { code: code.value } : {}) })
+  }
+  // The first account, with the code from the terminal. It signs in at once.
+  function claim(body: { setupCode: string; name: string; email: string; password: string }) {
+    if (busy.value || cooldown.value || !canLogin.value || !firstAccount.value) return
+    enter('setup', { proof, action: { body } })
+  }
+  function enter(path: 'login' | 'setup', auth: { proof: string } & ({ password: string; email?: string; code?: string } | { action: { body: object } })) {
+    email.value = password.value = code.value = proof = refused.value = serverTime.value = ''
     canLogin.value = false
     void run(async signal => {
       let data: Session
@@ -524,7 +582,7 @@ export function useConsole(options: { allSites?: boolean; accepted?: (id: string
           proof = ''
           canLogin.value = false
         }
-        data = await request<Session>('login', signal, auth)
+        data = await request<Session>(path, signal, auth)
       } catch (err) {
         signal.throwIfAborted()
         fail(err)
@@ -533,12 +591,15 @@ export function useConsole(options: { allSites?: boolean; accepted?: (id: string
         if (err instanceof Failure && [400, 401, 403, 409, 429].includes(err.status)) {
           if (await check(signal)) return await read(signal, [''])
           refused.value = reason.code
+          refusedField.value = reason.field
           serverTime.value = reason.details.serverTime || ''
         }
         return
       }
       signal.throwIfAborted()
-      accept(data, true)
+      if (typeof data.csrfToken !== 'string') throw new Failure()
+      // The session says who this is and what the role may do.
+      if (!await check(signal)) return
       lastActivity = Date.now()
       await read(signal, [''])
     })
@@ -591,6 +652,10 @@ export function useConsole(options: { allSites?: boolean; accepted?: (id: string
       clearTimeout(timer)
       paused.value = true
     }
+    // Someone who still works here keeps the session. Other requests extend it on
+    // the server, and only this one tells the page.
+    const left = Date.parse(expires.value) - now.value
+    if (session.value && left > 0 && left < 60000 && now.value - looked > 20000 && !idle()) void lookAgain()
     if (session.value && now.value >= Date.parse(expires.value)) lock('Your session expired. Check the session to sign in again.')
   }
   const hide = () => lock('', false)
@@ -708,12 +773,37 @@ export function useConsole(options: { allSites?: boolean; accepted?: (id: string
     if (!data.authenticated || typeof data.twoFactor !== 'boolean') throw new Failure()
     return twoFactor.value = data.twoFactor
   }
+  // Changes of the own account and of the team. The form says what is wrong with
+  // its entries. Only the end of the session closes the page.
+  async function accountRequest(path: string, signal: AbortSignal, body: object) {
+    if (!session.value || !proof || !/^(account|team)\/[a-z/-]+$/.test(path)) throw new Failure(401)
+    try {
+      await request<void>(path, signal, { proof, action: { body } })
+      signal.throwIfAborted()
+    } catch (error) {
+      if (!signal.aborted && error instanceof Failure && error.status === 401) lookupFailure(error)
+      throw error
+    }
+    adopting = path === 'account/password'
+    await lookAgain()
+  }
+  // The person and the site of the audit list.
+  function chooseAudit(query: string) {
+    if (query === auditQuery.value) return
+    auditQuery.value = query
+    if (!['activity', 'server'].includes(String(route.name)) || cooldown.value) return
+    if (busy.value) return void refresh()
+    void run(async signal => {
+      const events = await readAudit(signal, query)
+      if (auditQuery.value === query) audit.value = events
+    })
+  }
   async function auditRequest(step: ''|'page'|'preview', signal: AbortSignal, body: object, key?: string) {
     if (!session.value || !proof) throw new Failure(401)
     try {
       return await request('audit/export'+(step?'/'+step:''),signal,{proof,action:{body,key}})
     }catch(e){if(!signal.aborted)lookupFailure(e);throw e}
   }
-  return { code, twoFactor, warning, refused, serverTime, twoFactorRequest, readTwoFactor, auditRequest, applicationRequest, filesRequest, diskRequest, ciRequest, backup, confirmBackup, lookupFailure, session, canLogin, password, expires, login, logout, menu, refresh, notice, busy,
+  return { account, accessChanged, firstAccount, emailLogin, email, claim, accountRequest, chooseAudit, refusedField, code, twoFactor, warning, refused, serverTime, twoFactorRequest, readTwoFactor, auditRequest, applicationRequest, filesRequest, diskRequest, ciRequest, backup, confirmBackup, lookupFailure, session, canLogin, password, expires, login, logout, menu, refresh, notice, busy,
     page, pageMigrations, moreSites, site, releases, recent, domains, databases, backupList, settings, staging, server, metricHistory, services, serverBackups, storage, audit, serverSettings, range, chooseRange, job, jobs, view, chooseView, pageJobs, jobCursors, jobSize, cursors, cooldown, now, paused, idle, used }
 }

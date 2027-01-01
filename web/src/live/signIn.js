@@ -3,13 +3,17 @@ import { watch } from 'vue'
 // Signing in with a code takes two screens and one request. The server judges
 // the password and the code together, so that nobody learns that a password
 // alone was right. Until the code is there, the password waits here.
+//
+// With emails, only the person knows who needs a code. So the password goes first,
+// and after a refusal the page asks for the code. The server cannot say more without
+// telling a stranger that the password was right.
 const patience = 5 * 60000
 
 export function createSignIn({ c, s }) {
-  let kept = '', deadline = 0, timer
+  let kept = '', email = '', deadline = 0, timer
   function forget() {
     clearTimeout(timer)
-    kept = ''
+    kept = email = ''
     s.codeStep = false
   }
   function expire() {
@@ -24,7 +28,7 @@ export function createSignIn({ c, s }) {
     clearTimeout(timer)
     timer = setTimeout(() => s.codeStep && expire(), patience)
   }
-  function submit({ password, code }) {
+  function submit({ email: address, password, code }) {
     if (!c.canLogin.value || c.busy.value || c.session.value) return
     if (s.codeStep) {
       // A timer stands still while the computer sleeps. The clock does not.
@@ -32,8 +36,10 @@ export function createSignIn({ c, s }) {
       if (!code) return
     } else {
       kept = password || ''
-      if (c.twoFactor.value) return ask()
+      email = address || ''
+      if (c.twoFactor.value && !c.emailLogin.value) return ask()
     }
+    c.email.value = email
     c.password.value = kept
     c.code.value = code || ''
     c.login()
@@ -46,7 +52,7 @@ export function createSignIn({ c, s }) {
     if (c.session.value) return forget()
     if (c.busy.value) return
     if (!c.canLogin.value) return forget()
-    if (c.twoFactor.value && kept && c.refused.value === 'code_required') return ask()
+    if (c.twoFactor.value && kept && (c.refused.value === 'code_required' || c.refused.value === 'login' && c.emailLogin.value && !s.codeStep)) return ask()
     if (!s.codeStep || !c.twoFactor.value) forget()
   })
   return { submit, back }

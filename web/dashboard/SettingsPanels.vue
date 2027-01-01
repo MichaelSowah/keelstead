@@ -301,7 +301,7 @@ export default {
     <PanelAccess v-if="title==='Panel access'" :model="s.panelAccess" :people="s.roles" :code="s.access?.enabled"/>
     <NotificationSettings v-if="title==='Notifications'" :model="s.notifications" :code="s.access?.enabled"/>
     <MetricAlerts v-if="title==='Alerts'" :model="s.notifications" :code="s.access?.enabled" @notifications="go('Settings',null,'Notifications')"/>
-    <TeamUsers v-if="title==='Users & roles'" :model="s.accounts" :rows="s.roles" :sites="active" :keys="s.ci?.keys" :code="s.access?.enabled"
+    <TeamUsers v-if="title==='Users & roles'" :model="s.accounts" :rows="s.roles" :sites="s.accounts?.sites || active" :keys="s.accounts?.keys || s.ci?.keys" :code="s.access?.enabled"
       @open="r=>r.label==='CI keys'?s.ci.open(r.a,true):go(r.page,r.a,r.part)"/>
     <AuditFilters v-if="title==='Audit trail'" :people="auditPeople" :sites="auditSites" :filter="auditFilter"/>
     <RecordTable

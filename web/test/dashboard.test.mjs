@@ -244,10 +244,14 @@ test('accept server backups and disk usage only with fixed codes', () => {
 test('accept audit events only as fixed codes and IDs', () => {
   const id = '7b0c9a64-4c51-4f5e-9d4a-2f1f3a5b6c7d'
   const e = { time: '2026-12-19T14:02:00Z', event: 'backup.transition', actor: 'operator', target: id, revision: 7, job: id, outcome: 'succeeded', count: 0 }
-  assert.equal(validAudit({ items: [e, { ...e, event: 'denial', actor: 'anonymous', target: '', job: '', outcome: 'origin', count: 3 }] }), true)
+  assert.equal(validAudit({ people: [], items: [e, { ...e, event: 'denial', actor: 'anonymous', target: '', job: '', outcome: 'origin', count: 3 }] }), true)
   for (const bad of [{ actor: id }, { event: 'shell.run' }, { outcome: 'Done!' }, { target: 'northline.app' }, { revision: -1 }, { time: 'now' }])
-    assert.equal(validAudit({ items: [{ ...e, ...bad }] }), false, JSON.stringify(bad))
-  assert.equal(validAudit({ items: Array(101).fill(e) }), false)
+    assert.equal(validAudit({ people: [], items: [{ ...e, ...bad }] }), false, JSON.stringify(bad))
+  assert.equal(validAudit({ people: [], items: Array(101).fill(e) }), false)
+  const ama = { id, name: 'Ama Mensah', removed: true }
+  assert.equal(validAudit({ people: [ama], items: [{ ...e, person: ama, about: ama }] }), true)
+  for (const bad of [{ person: { id: 'x', name: 'Ama' } }, { about: { id } }]) assert.equal(validAudit({ people: [], items: [{ ...e, ...bad }] }), false)
+  assert.equal(validAudit({ items: [e] }), false)
 })
 
 test('accept server settings only as a version, schema numbers and a recovery code', () => {

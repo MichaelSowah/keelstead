@@ -74,7 +74,7 @@ test('the paths, the audit log and the result of a job know these actions', () =
   assert.equal(actionPath('sftp/off', shop), 'environments/' + shop + '/sftp/off')
   assert.equal(actionPath('sftp-add', shop), 'environments/' + shop + '/sftp-add/preview')
   const event = { time: '2026-12-29T10:00:00Z', event: 'sftp.off', actor: 'operator', target: shop, revision: 0, job: '', outcome: 'accepted', count: 0, account: 'media' }
-  assert(validAudit({ items: [event, { ...event, event: 'disk.open', account: undefined }] }))
-  assert(!validAudit({ items: [{ ...event, account: '../x' }] }))
+  assert(validAudit({ people: [], items: [event, { ...event, event: 'disk.open', account: undefined }] }))
+  assert(!validAudit({ people: [], items: [{ ...event, account: '../x' }] }))
   assert.match(jobResult('failed', 'sftp_port_taken', 'sftp-add'), /port 2222/)
 })
