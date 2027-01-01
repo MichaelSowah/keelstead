@@ -33,7 +33,7 @@ watch(result, (item, previous) => {
     <div class="reviewResult" role="status">
       <Icon :name="{ working: 'loader', done: 'circle-check', info: 'info' }[result.kind] || 'triangle-alert'" :class="{ spin: working }" :size="17" />
       <span>{{ result.text }}</span>
-      <UButton v-if="result.retry" variant="link" class="link" @click="result.retry()">Retry same request</UButton>
+      <UButton v-if="result.retry" variant="link" class="link" :disabled="s.rights?.readOnly" :title="s.rights?.readOnly?'Your role cannot do this.':undefined" @click="result.retry()">Retry same request</UButton>
       <UButton v-else-if="result.job && (result.update || result.kind === 'review')" variant="link" class="link" @click="siteProgress(curr, result)">
         {{ working ? 'View progress' : result.kind === 'review' ? 'View job' : 'View details' }}
       </UButton>

@@ -69,7 +69,7 @@ export default {
     </div>
     <slot v-if="!unread" name="actions">
       <div class="row">
-        <UButton variant="link" color="neutral" class="btn" v-if="s.live && s.page === 'Overview' && curr.rev > 0" @click="rollback(curr)">Roll back</UButton>
+        <UButton variant="link" color="neutral" class="btn" v-if="s.live && s.page === 'Overview' && curr.rev > 0" :disabled="s.rights?.readOnly" :title="s.rights?.readOnly?'Your role cannot do this.':undefined" @click="rollback(curr)">Roll back</UButton>
         <UButton variant="link" color="neutral" class="btn" v-if="s.page === 'Overview'" v-bind="off('deploy')"  @click="deploy(curr)">
           <Icon name="rocket" />
           Deploy{{s.live ? staticShort(curr) : ''}}
@@ -77,7 +77,6 @@ export default {
       </div>
     </slot>
   </div>
-  <p v-if="s.rights?.readOnly&&!s.rights.hiddenTabs.includes(s.page)" class="banner">Your role cannot do this.</p>
   <SectionTabs label="Site" :items="tabs" :icons="iconTabs" :notes="notes" :current="s.page" @change="go($event, tabTarget(curr, s.page))" />
   <div v-if="s.page !== 'Overview'" class="sectionLead between wrap">
     <div>

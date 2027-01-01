@@ -1,15 +1,18 @@
 <script setup>
-import {computed,ref} from 'vue'
-import {takeFields,zone} from './team.js'
+import {computed} from 'vue'
+import {draftField,takeFields,zone} from './team.js'
 import {lines,ipBits,network} from './protection.js'
 import CopyCommand from './CopyCommand.vue'
 import SecretField from './SecretField.vue'
 import ConfirmFields from './ConfirmFields.vue'
 const props=defineProps({model:Object,code:Boolean,people:Array})
 const m=computed(()=>props.model)
-const domain=ref(m.value?.domain||''), basic=ref(!!m.value?.basic), user=ref(m.value?.user||'')
-const restricted=ref(!!m.value?.networks?.length), networks=ref(m.value?.networks?.join('\n')||'')
-const timeout=ref(m.value?.timeout||30)
+const domain=draftField(()=>m.value?.domain||'')
+const basic=draftField(()=>!!m.value?.basic)
+const user=draftField(()=>m.value?.user||'')
+const restricted=draftField(()=>!!m.value?.networks?.length)
+const networks=draftField(()=>m.value?.networks?.join('\n')||'')
+const timeout=draftField(()=>m.value?.timeout||30)
 const blocked=computed(()=>!m.value||!!m.value.busy)
 const addresses=computed(()=>restricted.value?lines(networks.value):[])
 const bad=computed(()=>restricted.value&&(!addresses.value.length||addresses.value.some(x=>!ipBits(x)&&!network(x))))
@@ -25,12 +28,12 @@ function send(action,event){
 }
 </script>
 <template>
-  <section class="pad adminForm">
+  <div class="pad adminForm">
     <p v-if="model?.loading" role="status">Loading…</p>
     <p v-else-if="model?.readError" role="alert">{{model.readError}}</p>
     <template v-else>
       <p v-if="!m">Not connected yet</p>
-      <div><div class="row"><h3>Tunnel</h3><span class="badge">On</span></div>
+      <div><div class="accessTitle"><h3>Tunnel</h3><span class="badge">On</span></div>
         <CopyCommand :command="m?.command||'—'" :disabled="!m"/>
       </div>
       <form class="adminForm" @submit.prevent="send(m.on?'Turn off':'Turn on',$event)">
@@ -75,7 +78,9 @@ function send(action,event){
             <UButton type="button" class="btn" variant="link" :disabled="!m?.myAddress" @click="add">Add my address</UButton>
           </template>
           <div>
-            <strong>Two-factor login</strong> <span v-if="model" class="count">{{people.filter(x=>x.otp).length}} / {{people.length}}</span>
+            <div class="accessTitle"><strong>Two-factor login</strong>
+              <span v-if="people" class="count">{{people.filter(x=>x.otp).length}} / {{people.length}}</span>
+            </div>
             <p>Each person turns it on in Account settings.</p>
           </div>
           <label class="taskField">Session timeout<select class="taskInput" v-model.number="timeout" aria-label="Session timeout">
@@ -87,5 +92,10 @@ function send(action,event){
         </fieldset>
       </form>
     </template>
-  </section>
+  </div>
 </template>
+
+<style scoped>
+.accessTitle{display:flex;align-items:center;gap:8px}
+.accessTitle h3,.accessTitle .badge,.accessTitle .count{margin:0;width:fit-content}
+</style>

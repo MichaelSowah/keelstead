@@ -91,7 +91,7 @@ async function save(e){
       <small v-if="!model">Not connected yet</small>
       <p v-if="model?.done" role="status">{{model.done}}</p>
     </div>
-    <table class="adminList">
+    <table class="adminList teamList">
       <thead><tr><th v-for="k in cols">{{k}}</th><th>Actions</th></tr></thead>
       <tbody>
         <tr v-for="p in rows" :key="p.id||p.Email">

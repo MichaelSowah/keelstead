@@ -7,12 +7,29 @@ import CopyCommand from './CopyCommand.vue'
 import SecretField from './SecretField.vue'
 import ConfirmFields from './ConfirmFields.vue'
 const props=defineProps({model:Object,rows:Array,code:Boolean})
-const edit=ref(''),d=ref(),known=ref(''),confirmed=ref(false)
+const edit=ref(''),d=ref(),original=ref(),confirmed=ref(false)
 const disabled=computed(()=>!props.model||!!props.model.busy)
 const editing=computed(()=>['Edit','Add destination'].includes(edit.value))
-const address=computed(()=>d.value?.Type==='SFTP'?d.value.server+':'+d.value.port:d.value?.endpoint||d.value?.address)
-const fingerprint=computed(()=>d.value?.Type==='SFTP'&&d.value.server&&address.value!==known.value)
-watch(address,()=>confirmed.value=false)
+const address=computed(()=>{
+  const row=d.value
+  if(row?.Type==='SFTP')return row.server+':'+row.port
+  return row?.Type==='S3'?row.endpoint:row?.address
+})
+const sameHost=computed(()=>original.value?.Type==='SFTP'&&original.value.server===d.value.server&&original.value.port===d.value.port)
+const reuse=computed(()=>{
+  const row=original.value,next=d.value
+  if(!row || row.Type!==next.Type)return false
+  if(next.Type==='S3')return row.endpoint===next.endpoint && row.provider===next.provider
+  if(row.user!==next.user)return false
+  return next.Type==='SFTP'?sameHost.value&&row.auth===next.auth:row.address===next.address
+})
+const needsHost=computed(()=>editing.value&&d.value?.Type==='SFTP'&&!sameHost.value)
+const fingerprint=computed(()=>{
+  const answer=props.model?.fingerprint
+  if(needsHost.value&&answer?.server===d.value.server&&answer?.port===d.value.port)return answer.value
+})
+const lookup=computed(()=>needsHost.value&&!fingerprint.value)
+watch([address,fingerprint],()=>confirmed.value=false,{flush:'sync'})
 function defaults(Type){
   if(Type==='S3')return {provider:'Amazon',endpoint:providers.Amazon,region:'',bucket:'',folder:''}
   if(Type==='SFTP')return {server:'',port:22,user:'',folder:'',auth:'Password'}
@@ -22,7 +39,7 @@ function open(op,row){
   props.model.reset()
   edit.value=op
   d.value=row?{...row}:{Name:'',Type:'S3',keep:'Always',...defaults('S3')}
-  known.value=row?.Type==='SFTP'?row.Address:''
+  original.value=row?{...row}:null
   confirmed.value=false
 }
 function change(type){
@@ -32,7 +49,15 @@ function change(type){
 async function submit(e){
   const action=editing.value?'Test and save':edit.value
   const fields=takeFields(e.currentTarget)
-  if(fingerprint.value)fields.fingerprint=props.model.fingerprint
+  if(lookup.value){
+    // Look up only the host key. Do not forward any credentials on this request.
+    const {server,port}=d.value
+    return props.model.lookupFingerprint({server,port})
+  }
+  if(needsHost.value){
+    if(!confirmed.value)return
+    fields.fingerprint=fingerprint.value
+  }
   if(await props.model.save('Destinations',action,{...fields,destination:{...d.value,Address:address.value}}))edit.value=''
 }
 </script>
@@ -58,8 +83,8 @@ async function submit(e){
               <label class="taskField">Endpoint<input class="taskInput" v-model.trim="d.endpoint" required/></label>
               <label class="taskField">Region<input class="taskInput" name="region" v-model.trim="d.region" required/></label>
               <label class="taskField">Bucket<input class="taskInput" name="bucket" v-model.trim="d.bucket" required/></label>
-              <SecretField label="Access key" name="accessKey" :optional="!!d.id"/>
-              <SecretField label="Secret key" name="secretKey" :optional="!!d.id"/>
+              <SecretField label="Access key" name="accessKey" :optional="reuse"/>
+              <SecretField label="Secret key" name="secretKey" :optional="reuse"/>
             </template>
             <template v-else>
               <label v-if="d.Type==='WebDAV'" class="taskField">Address<input type="url" class="taskInput" name="address" v-model.trim="d.address" required/></label>
@@ -69,25 +94,26 @@ async function submit(e){
               </template>
               <label class="taskField">User<input name="user" class="taskInput" v-model.trim="d.user" required/></label>
               <label v-if="d.Type==='SFTP'" class="taskField">Authentication<select class="taskInput" aria-label="Authentication" v-model="d.auth"><option>Password</option><option>Public key</option></select></label>
-              <SecretField v-if="d.auth!=='Public key'" name="remotePassword" :optional="!!d.id"/>
+              <SecretField v-if="d.auth!=='Public key'" name="remotePassword" :optional="reuse||lookup"/>
             </template>
             <label v-if="d.Type!=='WebDAV'" class="taskField">Folder<input class="taskInput" v-model.trim="d.folder"/></label>
             <label class="taskField">Keep copies<select v-model="d.keep" class="taskInput" aria-label="Keep copies">
               <option>Always</option><option v-for="days in [7,14,30,90]">{{days}} days</option>
             </select></label>
           </div>
-          <small v-if="d.id">Saved</small>
+          <small v-if="reuse">Saved</small>
           <p v-if="d.keep!=='Always'" class="banner">The saved access can then also delete. The newest two always stay.</p>
           <CopyCommand v-if="d.auth==='Public key'" :command="model.publicKey"/>
-          <label v-if="fingerprint"><input type="checkbox" required v-model="confirmed"/> Confirm fingerprint · {{model.fingerprint}}</label>
+          <label v-if="fingerprint" class="inlineChoice"><input type="checkbox" required v-model="confirmed"/><span>Confirm fingerprint · {{fingerprint}}</span></label>
         </template>
-        <ConfirmFields v-if="editing||edit==='Remove'" :code="code"/>
+        <ConfirmFields v-if="(editing&&!lookup)||edit==='Remove'" :code="code"/>
+        <small v-if="lookup&&!model.lookupFingerprint">Not connected yet</small>
         <p role="status" v-if="model.step">
           <template v-for="(step,i) in ['Write','Read back','Compare']"><template v-if="i"> · </template><strong v-if="model.step===step">{{step}}</strong><span v-else>{{step}}</span></template>
         </p>
         <p v-if="model.error" class="red" role="alert">{{model.error}}</p>
         <div class="row wrap"><UButton variant="link" class="btn" type="button" @click="open('')">Cancel</UButton>
-          <UButton variant="link" class="primary" type="submit" :loading="!!model.busy">{{editing?'Test and save':edit}}</UButton></div>
+          <UButton variant="link" class="primary" type="submit" :disabled="lookup&&!model.lookupFingerprint" :loading="!!model.busy">{{editing?'Test and save':edit}}</UButton></div>
       </fieldset>
     </form>
     <template v-else>

@@ -1,12 +1,19 @@
 <script setup>
 import {ref,computed,onBeforeUnmount} from 'vue'
 import {services,events} from './alerts.js'
-import {localTime,takeFields} from './team.js'
+import {draftField,localTime,takeFields} from './team.js'
 import SecretField from './SecretField.vue'
 import ConfirmFields from './ConfirmFields.vue'
 const props=defineProps({model:Object,code:Boolean})
 const m=computed(()=>props.model)
-const service=ref(m.value?.email?.service||services[0])
+const service=draftField(()=>m.value?.email?.service||services[0])
+const server=draftField(()=>m.value?.email?.server||'')
+const port=draftField(()=>Number(m.value?.email?.port||587))
+const user=draftField(()=>m.value?.email?.user||'')
+const from=draftField(()=>m.value?.email?.from||'')
+function resetEmail(){
+  for(const field of [service,server,port,user,from])field.value=undefined
+}
 const smtp=computed(()=>service.value==='Other (SMTP)')
 const editing=ref(''), slack=ref('')
 onBeforeUnmount(()=>{if(m.value)m.value.test=null})
@@ -15,16 +22,18 @@ function open(field,action=''){
   m.value.test=null
   m.value.reset()
   editing.value=slack.value=''
-  if(field==='Email')editing.value=action
+  if(field==='Email'){resetEmail();editing.value=action}
   else slack.value=action
 }
 function invalidate(){
+  if(!m.value.email)editing.value='replace'
   m.value.test=null
   m.value.done=m.value.error=''
 }
 async function submit(section,action,e){
   const values=takeFields(e.currentTarget)
   if(await m.value.save(section,action,values)&&action!=='Send test'){
+    if(section==='Email')resetEmail()
     editing.value=slack.value=''
   }
 }
@@ -47,18 +56,18 @@ async function submit(section,action,e){
           <div v-if="editing!=='Remove'" class="pair" @input="invalidate">
             <label class="taskField">Service<select name="service" class="taskInput" aria-label="Service" v-model="service" @change="invalidate"><option v-for="item in services">{{item}}</option></select></label>
             <template v-if="smtp">
-              <label class="taskField">Server<input name="server" class="taskInput" required :defaultValue="m?.email?.server"/></label>
-              <label class="taskField">Port<select class="taskInput" name="port"><option v-for="port in [587,465,2525]" :selected="port==m?.email?.port">{{port}}</option></select></label>
-              <label class="taskField">User<input name="user" class="taskInput" required :defaultValue="m?.email?.user"/></label>
+              <label class="taskField">Server<input name="server" class="taskInput" required v-model="server"/></label>
+              <label class="taskField">Port<select class="taskInput" name="port" v-model.number="port"><option v-for="n in [587,465,2525]" :value="n">{{n}}</option></select></label>
+              <label class="taskField">User<input name="user" class="taskInput" required v-model="user"/></label>
               <SecretField name="smtpPassword" :optional="!!m?.test"/>
             </template>
             <SecretField v-else :key="service" name="key" label="API key" :optional="!!m?.test"/>
-            <label class="taskField">From<input type="email" class="taskInput" name="from" required :defaultValue="m?.email?.from"/>
+            <label class="taskField">From<input type="email" class="taskInput" name="from" required v-model="from"/>
               <small v-if="!smtp">Confirm this address at {{service}} first.</small></label>
           </div>
           <ConfirmFields v-if="m?.test || editing==='Remove'" :code="code"/>
           <div class="row wrap">
-            <UButton v-if="editing" variant="link" class="btn" type="button" @click="open('Email')">Cancel</UButton>
+            <UButton v-if="editing && m?.email" variant="link" class="btn" type="button" @click="open('Email')">Cancel</UButton>
             <UButton v-if="editing==='Remove'" variant="link" class="btn red" type="submit">Remove</UButton>
             <template v-else>
               <UButton class="btn" variant="link" type="submit" :disabled="!!m?.test" :loading="m?.busy==='Send test'&&m.section==='Email'">Send test</UButton>
@@ -88,7 +97,7 @@ async function submit(section,action,e){
       <p v-if="m?.section==='Slack'" role="status" :class="{red:m.error}">{{m.error||m.done}}</p>
       <h3>What to report</h3>
       <div v-for="item in events" :key="item">
-        <USwitch class="rSwitch" :label="item" :disabled="disabled" :model-value="m?.events[item]??true" @update:model-value="m.save('What to report','Save',{name:item,value:$event})"/>
+        <USwitch class="rSwitch" :label="item" :disabled="disabled" :model-value="m?.events?.[item]??true" @update:model-value="m.save('What to report','Save',{name:item,value:$event})"/>
         <small v-if="item==='A site is down'">Each site can switch this off in its Settings.</small>
       </div>
       <p v-if="m?.section==='What to report'" role="status">{{m.error||m.done}}</p>

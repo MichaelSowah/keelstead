@@ -1,4 +1,15 @@
-import {ref} from 'vue'
+import {computed,ref,watch} from 'vue'
+
+// Follow late or refreshed data until the operator edits this field. Once the
+// model acknowledges the edit, follow it again. Never use this for secrets.
+export function draftField(read) {
+  const draft=ref()
+  watch(read,value=>{if(value===draft.value)draft.value=undefined})
+  return computed({
+    get:()=>draft.value ?? read(),
+    set:value=>{draft.value=value===read()?undefined:value}
+  })
+}
 export const zone=ref('UTC')
 export const zones=['UTC',...Intl.supportedValuesOf('timeZone').filter(x=>x!=='UTC')]
 export function localTime(value, timeZone=zone.value) {

@@ -44,10 +44,31 @@ export function serverTools(s,makeBackup,record){
       return rows
     },
     publicKey:'ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA review',
-    fingerprint:'SHA256:reviewServerFingerprint',
+    fingerprint:null,
+    async lookupFingerprint({server,port}){
+      if(m.busy)return
+      m.reset()
+      m.busy='Test and save'
+      try{
+        await pause()
+        m.fingerprint={server,port,value:'SHA256:reviewServerFingerprint'}
+      }finally{m.busy=''}
+    },
     inUse(name){return s.schedules.find(x=>x.Destination===name)?.Scope},
-    reset(){m.error=m.done=m.step=''},
-    settle(keep){
+    reset(){m.error=m.done=m.step='';m.fingerprint=null},
+    async settle(keep){
+      const pending=m.pending
+      if(!pending||m.settling)return
+      m.settling=true
+      m.settleError=''
+      try{
+        await pause()
+        if(m.pending!==pending)return
+        if(m.refuseSettlement){m.settleError='Permission denied.';return}
+        m.finishFirewall(keep)
+      }finally{m.settling=false}
+    },
+    finishFirewall(keep){
       if(!m.pending)return
       clearInterval(m.timer)
       if(!keep){m.firewall=m.pending.firewall;m.rules=m.pending.rules}
@@ -71,12 +92,13 @@ export function serverTools(s,makeBackup,record){
       if(m.firewall&&((action==='Turn on'&&m.rules.some(r=>r.Action==='Deny'&&sensitive(r)))||
         (action!=='Remove'&&rule?.Action==='Deny'&&sensitive(rule))||
         (prior?.Action==='Allow'&&sensitive(prior)&&(action==='Remove'||!sensitive(rule)||prior.Source!==rule.Source||prior.Family!==rule.Family)))){
+        m.settleError=''
         m.pending=before
         m.seconds=120
         const until=Date.now()+120000
         m.timer=setInterval(()=>{
           m.seconds=Math.max(0,Math.ceil((until-Date.now())/1000))
-          if(!m.seconds)m.settle(false)
+          if(!m.seconds)m.finishFirewall(false)
         },500)
       }
     },
@@ -118,7 +140,8 @@ export function serverTools(s,makeBackup,record){
             }
             if(existing){
               for(const x of s.schedules)if(x.Destination===existing.Name)x.Destination=destination.Name
-              Object.assign(existing,destination)
+              const {last,Status}=existing
+              s.destinations.splice(s.destinations.indexOf(existing),1,{...destination,...(last&&{last}),...(Status&&{Status})})
             }else s.destinations.push({...destination,id:crypto.randomUUID(),Status:'Connected'})
           }
         }

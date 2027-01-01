@@ -123,8 +123,8 @@ export default {
             <template v-else-if="!unread">
             <CiDeployment v-if="s.page==='Deployments'"/>
             <template v-if="!s.ci?.page">
-            <CommandResults v-if="['Overview','Deployments'].includes(s.page) && curr.lastCommands && (curr.lastCommands.commands?.length||curr.lastCommands.ci_skipped_commands||curr.lastCommands.keyName||curr.lastCommands.push)" class="card pad bottom" :result="curr.lastCommands" :ci="!!s.ci" @switch="s.ci.open(curr,true)" @migration="go('Deployments',curr,'Migrations')"  @backup="go('Backups',curr)"/>
-            <div v-if="curr.newerImage" class="banner bottom taskRow">Newer {{curr.kind}} image available: {{curr.newerImage.from}} → {{curr.newerImage.to}}<UButton variant="link" class="link" :disabled="s.rights?.readOnly || !!curr.project?.locked" @click="s.projects.version(curr)">Update</UButton></div>
+            <CommandResults v-if="['Overview','Deployments'].includes(s.page) && curr.lastCommands && (curr.lastCommands.commands?.length||curr.lastCommands.ci_skipped_commands||curr.lastCommands.keyName||curr.lastCommands.push)" class="card pad bottom" :result="curr.lastCommands" :ci="!!s.ci" :denied="s.rights?.manage===false" @switch="s.ci.open(curr,true)" @migration="go('Deployments',curr,'Migrations')"  @backup="go('Backups',curr)"/>
+            <div v-if="curr.newerImage" class="banner bottom taskRow">Newer {{curr.kind}} image available: {{curr.newerImage.from}} → {{curr.newerImage.to}}<UButton variant="link" class="link" :disabled="s.rights?.server===false || !!curr.project?.locked" :title="s.rights?.server===false?'Your role cannot do this.':undefined" @click="s.projects.version(curr)">Update</UButton></div>
             <fieldset v-if="s.rights?.manage===false" disabled style="display:contents" title="Your role cannot do this."><DomainSettings/></fieldset>
             <DomainSettings v-else/>
             <DeploymentPanel

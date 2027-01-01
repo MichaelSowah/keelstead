@@ -116,7 +116,7 @@ async function exercise(browser, width) {
       await go('server/overview')
       await see('Database health')
       await go('server/services')
-      await see('MySQL')
+      await see(/^MySQL/,p.locator('td[data-label=Service]'))
       await go('server/storage-backups')
       await see('MySQL')
       await go('sites')

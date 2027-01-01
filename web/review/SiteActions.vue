@@ -34,7 +34,7 @@ const rollbackReason = computed(() => flow.rollbackReason(curr.value))
         @click="flow.visit(curr)"
         >Open preview</UButton
       >
-      <UButton v-else class="btn" variant="link" :disabled="s.rights.readOnly" @click="deploy(curr)"
+      <UButton v-else class="btn" variant="link" :disabled="s.rights.readOnly" :title="s.rights.readOnly?'Your role cannot do this.':undefined" @click="deploy(curr)"
         >Review update <Icon name="arrow-right"
       /></UButton>
     </div>
@@ -46,7 +46,7 @@ const rollbackReason = computed(() => flow.rollbackReason(curr.value))
         variant="link"
         class="btn"
         :disabled="s.rights.readOnly || !!rollbackReason"
-        :title="rollbackReason || undefined"
+        :title="s.rights.readOnly?'Your role cannot do this.':rollbackReason || undefined"
         :aria-description="rollbackReason || undefined"
         @click="rollback(curr)"
         >Roll back</UButton
@@ -55,7 +55,7 @@ const rollbackReason = computed(() => flow.rollbackReason(curr.value))
         v-if="s.page === 'Overview'"
         variant="link"
         class="btn"
-        :disabled="s.rights.readOnly || !!pending"
+        :disabled="s.rights.readOnly || !!pending" :title="s.rights.readOnly?'Your role cannot do this.':undefined"
         @click="deploy(curr)"
         ><Icon name="rocket" /> Deploy</UButton
       >

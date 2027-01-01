@@ -38,7 +38,7 @@ async function save(e){
           <p>Everything else closes.</p>
           <div v-for="item in model.listeners" class="between wrap">
             <span>{{item.name}} · {{item.port}}</span>
-            <label><input type="checkbox" v-model="allowed" :value="item.port"/> Allow</label>
+            <label class="inlineChoice"><input type="checkbox" v-model="allowed" :value="item.port"/> Allow</label>
           </div>
         </template>
         <div v-if="rule&&action!=='Remove'" class="pair">

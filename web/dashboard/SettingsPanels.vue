@@ -68,7 +68,7 @@ export default {
   </div>
   <div class="card" v-if="s.area==='server'&&s.page==='Settings'&&s.tab==='CI access'&&!ready"><CiAccess/></div>
   <WorkerDialog v-if="curr?.ops?.worker?.visible && s.page==='Workers & Cron'" :model="curr.ops.worker" :sample="!s.live" @close="curr.ops.worker.visible=false" @save="curr.ops.worker.save"/>
-  <SiteChecks v-if="curr && s.area==='site' && s.page==='Settings' && !curr.staging" :key="curr.id" :site="curr" :model="s.notifications" :denied="s.rights?.server===false"/>
+  <SiteChecks v-if="curr && s.area==='site' && s.page==='Settings' && !curr.staging" :key="curr.id" :site="curr" :model="s.notifications" :denied="s.rights?.manage===false"/>
   <WordPressPanel v-if="s.area==='site' && curr?.wp && s.page==='Settings'" id="wordpress" :key="curr.id"
     :model="curr.ops?.wordpress" :denied="s.rights?.manage===false" :info="curr.wp" :sample="!s.live"
     @action="(...args)=>curr.ops.wordpress.action(...args)" @queue="curr.ops.wordpress.queue($event)"

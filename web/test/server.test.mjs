@@ -25,7 +25,7 @@ test('firewall accepts a port or ordered range only',()=>{
   assert.deepEqual(portRange('8000-8010'),[8000,8010])
   assert.deepEqual(portRange('22'),[22,22])
 })
-test('only risky changes need Keep and expire in two minutes',t=>{
+test('only risky changes need Keep and expire in two minutes',async t=>{
   t.mock.timers.enable({apis:['Date','setInterval'],now:1000})
   const m=serverTools({firewall:[],sites:[]})
   m.changeFirewall('Turn on',{})
@@ -40,12 +40,12 @@ test('only risky changes need Keep and expire in two minutes',t=>{
   assert.ok(!m.pending)
   assert.equal(m.rules.at(-1).Port,'8000-8010')
   m.changeFirewall('Add rule',{rule})
-  m.settle(true)
+  await m.settle(true)
   t.mock.timers.tick(121000)
   assert.equal(m.rules.at(-1).Port,'20-22')
   m.changeFirewall('Remove',{rule:m.rules[0]})
   assert.ok(m.pending)
-  m.settle(false)
+  await m.settle(false)
   assert.equal(m.rules[0].Port,'22')
 })
 test('service restart is limited to the three Keelstead services',()=>{

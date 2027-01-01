@@ -7,9 +7,11 @@
 .adminForm :is(small,.hint),.adminList small{color:var(--sub);display:block}
 .adminForm :is(.row,.between){gap:12px}
 .adminForm .pair{display:grid;gap:16px;grid-template-columns:repeat(auto-fit,minmax(min(230px,100%),1fr))}
-.adminForm .choices{display:grid;gap:10px}
-.adminForm .choices label{display:flex;align-items:baseline;gap:10px}
-.adminForm :is(input[type=radio],input[type=checkbox]){flex-shrink:0;accent-color:var(--blue)}
+.adminForm .choices{display:grid;gap:6px}
+.adminForm :is(.choices label,.inlineChoice){display:flex;align-items:center;gap:8px;margin:0;cursor:pointer}
+.adminForm .choices label:has(small){align-items:flex-start}
+.adminForm .choices label:has(small) input{margin-top:2px}
+.adminForm :is(input[type=radio],input[type=checkbox]){flex:none;width:16px;height:16px;min-height:0;margin:0;padding:0;appearance:auto;accent-color:var(--blue)}
 .adminForm button{justify-self:start}
 .adminList{width:100%;border-collapse:collapse;font-size:14px;text-align:left}
 .adminList :is(th,td){border-top:1px solid var(--line);padding:13px 14px;overflow-wrap:anywhere;vertical-align:middle}
@@ -19,11 +21,20 @@
 .adminList .actions{max-width:220px}
 .adminList td:first-child,.adminForm .selected{font-weight:550}
 .adminForm :disabled,.adminList button:disabled{cursor:not-allowed}
+@media(min-width:1001px){
+ .teamList :is(th,td){padding-inline:9px}
+ .teamList .actions{width:17%}
+ .teamList .actions .row{gap:4px 10px}
+ .teamList td:is([data-label="Email"],[data-label="Sites"],[data-label="Role"]){overflow-wrap:break-word}
+ .teamList td[data-label="Email"]{max-width:18em}
+ .teamList td[data-label="Sites"]{max-width:14em}
+}
 @media(max-width:1000px){
  .adminList,.adminList tbody,.adminList tr{display:block}
  .adminList thead{position:absolute;clip-path:inset(50%);width:1px;height:1px;overflow:hidden}
  .adminList tr{padding:12px 18px;border-top:1px solid var(--line)}
  .adminList td{display:grid;grid-template-columns:minmax(84px,33%) minmax(0,1fr);gap:6px;padding:5px 0;border:0}
+ .adminList td[data-label]>.badge{grid-column:2;justify-self:end}
  .adminList td:before{content:attr(data-label);font-weight:450;color:var(--sub)}
  .adminList .actions{display:block;max-width:none;margin-top:6px}
 }
