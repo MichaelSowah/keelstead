@@ -256,6 +256,17 @@ For dev.9 hosts, use the [candidate upgrade and rollback runbook](UPGRADE-v0.3.4
 
 **Rollback before new work.** Disable the API, export audit, drain and pause the queue, then stop the agent, API and password units. Restore the complete matching schema 2 or 3 set saved in step 3, including prior units, Caddy configuration, application inventory, settings and binaries. Keep the password units when returning to dev.4. When returning to v0.3.3-dev.9 remove the password units and the optional management units and their dedicated runtime paths. Confirm ownership and dependencies before removing a dedicated account. Reload systemd and verify pause state, history, site health and agent version before resuming. Never replay an older queue against newer work. If anything changed since the snapshot, reconcile that state first.
 
+### Queue 8 on v0.8.1
+
+Queue 8 holds the [accounts of a team](SECURITY.md#accounts-and-roles). The first start of the new agent moves the queue from 7 or 6 to 8. It does not wait for an inventory upgrade.
+
+- **One-way.** v0.7.1 and older refuse queue 8 and leave the file as it is. Returning needs the complete set from before the upgrade: programs, inventory, queue and settings.
+- The present account keeps its password, two-factor login, history, sessions and waiting jobs. It becomes the first administrator. Its name and email are empty until it has some.
+- Jobs are not lost, and a pause is not needed. As after every upgrade, a job that waited for another version of Keelstead does not start by itself.
+- All of it is one transaction. A kill leaves the old or the new layout complete.
+- If the agent finds an unknown layout, it changes nothing, writes the reason to its log and does not start. The sites stay online.
+- `keelstead queue export --to=5` refuses queue 8.
+
 ### Queue 7 on v0.4.3
 
 Queue 7 adds one table for [two-factor login](SECURITY.md#two-factor-login). The agent moves the queue from 6 to 7 only when the inventory is at [schema 31](CLI.md#inventory-schema-31). Until then it stays at 6, and v0.4.2 can be installed again.

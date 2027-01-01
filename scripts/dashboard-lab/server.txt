@@ -1007,7 +1007,7 @@ func TestLocalDashboard(t *testing.T) {
 	must(t, json.Unmarshal(data, &host))
 	l.queue.host = host
 	var actor string
-	must(t, l.s.db.QueryRow("SELECT id FROM operator").Scan(&actor))
+	must(t, l.s.db.QueryRow("SELECT id FROM accounts").Scan(&actor))
 	job := submit(t, l.queue, request("backup"))
 	binding, _ := json.Marshal(h.binding)
 	_, err = l.s.db.Exec("UPDATE requests SET actor=?,state=?,binding=? WHERE id=?", actor, Success, string(binding), job.ID)

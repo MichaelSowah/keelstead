@@ -6,14 +6,17 @@
 
 ## Management probe
 
-The [management setup guide](INSTALLATION.md#optional-management-probe) covers the optional service, certificate and SSH tunnel. The agent and CLI still work without it. The dashboard has one built-in operator. Sign in with the operator password only. There is no username field. Keep dashboard access behind the SSH tunnel.
+The [management setup guide](INSTALLATION.md#optional-management-probe) covers the optional service, certificate and SSH tunnel. The agent and CLI still work without it. Keep dashboard access behind the SSH tunnel.
 
 | Local root command | Effect |
 |---|---|
-| `keelstead operator create` | Create the single operator with hidden terminal input and confirmation. |
-| `keelstead operator reset` | Replace the password and revoke all sessions, even with the agent stopped. [Two-factor login](SECURITY.md#two-factor-login) stays on. |
-| `keelstead operator two-factor --remove` | Turn two-factor login off without a code, for example when the phone is lost. It ends every session, cancels API requests that have not started and is written to the audit. It asks no question. If you are made to wait and did not enter wrong codes yourself, run `keelstead operator reset` first, then this command. If wrong codes were entered with the right password, it prints how many and when the last one was. If that was not you, run `keelstead operator reset` before you sign in again. Saved tokens stay. From v0.4.7 the dashboard goes on using them. Up to v0.4.6 it refused to until two-factor login was on again. |
-| `keelstead operator revoke` | Revoke all sessions and retain the current password. |
+| `keelstead operator create` | Create the first account, an administrator, with hidden terminal input and confirmation. |
+| `keelstead operator create EMAIL` | **New in v0.8.1.** Add one more account. It asks for the name, the [role](SECURITY.md#accounts-and-roles), whether the person gets all sites, and the password twice. Single sites are chosen in the dashboard. The first account needs a name and an email before this works. |
+| `keelstead operator list` | **New in v0.8.1.** List every account with its role, number of sites, status and two-factor login. |
+| `keelstead operator reset` | Replace the password and revoke all sessions of this account, even with the agent stopped. [Two-factor login](SECURITY.md#two-factor-login) stays on. |
+| `keelstead operator two-factor --remove` | Turn two-factor login off without a code, for example when the phone is lost. It ends every session of this account, cancels its requests that have not started and is written to the audit. It asks no question. If you are made to wait and did not enter wrong codes yourself, run `keelstead operator reset` first, then this command. If wrong codes were entered with the right password, it prints how many and when the last one was. If that was not you, run `keelstead operator reset` before you sign in again. Saved tokens stay. From v0.4.7 the dashboard goes on using them. Up to v0.4.6 it refused to until two-factor login was on again. |
+| `keelstead operator revoke` | Revoke all sessions of this account and retain the current password. |
+| `… reset EMAIL`, `… revoke EMAIL`, `… two-factor --remove EMAIL` | **New in v0.8.1.** The same for the account with this email. With only one account the email can be left out. With several it is needed. |
 | `keelstead audit export` | Write redacted JSON Lines to stdout. Store the export privately off-host. |
 | `keelstead api enable` | Check the account, directories, agent and port before enabling the loopback listener. Print the exact probe URL and CA fingerprint after an end-to-end check. Dashboard builds from v0.3.5-dev.1 onward also print the separate dashboard URL. After an upgrade to v0.4.8 run it once, which adds the preview addresses of existing copies. |
 | `keelstead api disable` | Stop the API socket and service before waiting for the writer, then remove the management route. Repeat after interruption. For a port clash, [recover Caddy first](INSTALLATION.md#optional-management-probe), then reconcile customer work. |
@@ -1243,7 +1246,7 @@ A running agent rolls back an unfinished inventory write itself before its next 
 keelstead inventory recover
 ```
 
-The command takes exclusive host admission and SQLite writer reservations. v0.7.1 accepts the inventory layouts 26 to 39 and queue layouts 6 and 7. v0.6.1 stops at inventory 38, v0.5.2 at 37, v0.5.1 stops at inventory 36, v0.4.7 and v0.4.8 stop at inventory 35, v0.4.6 stops at inventory 34, v0.4.5 at 33, v0.4.4 at 32 and v0.4.3 at 31. [Queue 7](JOBS.md#queue-7-on-v043) follows inventory 31. Queue 6 came with v0.3.10. v0.3.9 needs queue 5, and v0.3.7 and v0.3.8 need queue 4. A CLI-only installation can have no queue. On a managed host investigate a missing queue. Never initialize a replacement to get past recovery.
+The command takes exclusive host admission and SQLite writer reservations. v0.8.1 accepts the queue layouts 6 to 8. v0.7.1 accepts the inventory layouts 26 to 39 and queue layouts 6 and 7. v0.6.1 stops at inventory 38, v0.5.2 at 37, v0.5.1 stops at inventory 36, v0.4.7 and v0.4.8 stop at inventory 35, v0.4.6 stops at inventory 34, v0.4.5 at 33, v0.4.4 at 32 and v0.4.3 at 31. [Queue 7](JOBS.md#queue-7-on-v043) follows inventory 31. Queue 6 came with v0.3.10. v0.3.9 needs queue 5, and v0.3.7 and v0.3.8 need queue 4. A CLI-only installation can have no queue. On a managed host investigate a missing queue. Never initialize a replacement to get past recovery.
 
 - SQLite rolls back a hot journal as it opens the committed state. For an empty or zero-prefixed journal the command writes the existing `user_version` back unchanged in one transaction. SQLite removes its own journal. A clean database needs no write.
 - The command checks the committed schema version, layout, integrity and foreign keys and compares the exact purge intent, resource, audit, completion and coverage rows with the state after cleanup. It requires no remaining sidecars. It reports each database separately. The two files commit independently, so a failure can follow successful recovery of one database.

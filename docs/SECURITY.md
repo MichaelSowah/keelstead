@@ -116,7 +116,22 @@ The [original Linux checks](milestones/v0.3.4-step-a.md) and [dev.2 recovery che
 - **The password alone** is needed from v0.7.1 to add a reverse proxy, to change its destination, health path or Host, and to let it follow DNS. The review names the exact address and says if it is on this server or in a private network. Turning the following off needs nothing.
 - **Neither** is needed to restart, stop, roll back, deploy an update or create a new site. Someone at an unlocked computer can do these. Sign out when you leave it.
 
+### Accounts and roles
+
+**New in v0.8.1.** Several people can have an account, each with a name, an email, a password, a role and sites. An administrator always has all sites. Everybody else has the chosen ones or all of them. The [table of roles](milestones/v0.8.1-plan.md#what-each-role-may-do) says what each role may do.
+
+- **One check stands in front of every action.** The agent asks it for each request, before any other code of that action runs. It reads the role and the sites again each time. An action without an entry in the table is refused for everybody.
+- **A site that somebody may not see does not exist for them.** The answer is the same as for a site that was never there. Lists of sites, jobs, releases, CI keys and the audit trail leave it out, and so do their totals.
+- **A staging copy belongs to its site.** A site that was restored beside its original belongs to the original as long as the backup it came from is on this server.
+- **A change works at once.** A new role, other sites, a disabled account or its end count from the next request, also in an open window. Jobs of that person that still wait are cancelled. One that runs finishes. Nobody else's work is touched.
+- **The last active administrator stays.** That account cannot be removed, disabled or given another role.
+- **Wrong passwords make only this account wait.** An email without an account gets the same answers and the same waits, so nobody learns which emails exist.
+- **Removing somebody** keeps the name for the audit trail and frees the email. The days on which staging copies of that person end go to the administrator who removes the account.
+- **Root in the terminal** can always create, reset, sign out and list accounts. Accounts are in no backup.
+
 ### Two-factor login
+
+Each account has its own two-factor login. The commands below take the email of the account when there is more than one.
 
 **New in v0.4.3.** With two-factor login on, signing in needs the operator password and a code of six digits from an authenticator app. It needs [inventory schema 31](CLI.md#inventory-schema-31). It is off until the operator turns it on.
 
@@ -387,7 +402,7 @@ Two detail reads at most can inspect Docker at once. They have a two-second insp
 
 ### Shared login limits
 
-The login delay and the 256 outstanding challenges are shared by everyone who can reach loopback port 9443. A local shell user can delay or temporarily block browser login by exhausting the challenge pool or triggering the delay. Local CLI control remains independent. A backwards clock adjustment caps the remaining delay at 30 seconds. Wrong codes for [two-factor login](#two-factor-login) have a separate, longer wait, which only someone with the password can start.
+The 256 outstanding challenges are shared by everyone who can reach loopback port 9443. A local shell user can temporarily block browser login by exhausting them. From v0.8.1 the login delay belongs to one account. Somebody who knows its email, or reaches the login while the only account has none, can trigger it. Local CLI control remains independent. A backwards clock adjustment caps the remaining delay at 30 seconds. Wrong codes for [two-factor login](#two-factor-login) have a separate, longer wait, which only someone with the password can start.
 
 The agent buffers anonymous and denial counters by minute and reason, flushing once per second and on clean shutdown. A crash can lose the last second of counts, or more during storage failure. Failed password checks still update the delay and its counter atomically. Account changes, session events, API controls and backup transitions remain transactional. The agent and API units disable core dumps.
 
