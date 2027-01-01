@@ -235,7 +235,7 @@ export function createModel(source) {
   const serverCard = computed(
     () =>
       s.serverCard ?? {
-        name: s.settings.Hostname,
+        name: s.settings['Display name']||s.settings.Hostname,
         status: 'Online',
         facts: [
           ['System', 'Ubuntu 24.04 LTS'],
@@ -443,29 +443,7 @@ export function createModel(source) {
       })
     }
     if (p === 'Backups') {
-      // A source that cannot edit destinations here gives its own setup steps.
-      if (t === 'Destinations' && 'setupDestination' in provided)
-        return table(
-          'Name|Provider|Region|Status',
-          s.destinations.map((d) =>
-            row([d.Name, d.Provider, d.Region, pill(d.Status)], act('Edit', () => x.setupDestination(d)))
-          ),
-          s.destinations.some((d) => d.Status !== 'Not configured')
-            ? null
-            : act('Add destination', () => x.setupDestination(), 'plus')
-        )
-      if (t === 'Destinations')
-        return collection(
-          'destination',
-          s.destinations,
-          [
-            'Name',
-            ['Provider', ['S3', 'Wasabi', 'DigitalOcean Spaces', 'Dropbox', 'Google Drive', 'SFTP', 'Custom rclone']],
-            'Region',
-            ['Status', ['Connected', 'Disconnected']]
-          ],
-          { Provider: 'S3', Region: 'eu-west-1', Status: 'Connected' }
-        )
+      if (t === 'Destinations') return {}
       // BackupSchedules shows it. The number belongs to the panel.
       if (t === 'Schedules') {
         const m = a ? a.ops?.schedule : s.schedule
@@ -524,22 +502,7 @@ export function createModel(source) {
       )
     }
     if (p === 'Jobs') return null
-    if (p === 'Services')
-      return table(
-        'Service|Version|Memory|State',
-        s.services.filter(v=>!(v.name==='MySQL' && s.flow?.mysqlMissing)).map((v) =>
-          row(
-            [label(v.name, v.desc), v.version, v.on ? v.mem : '—', pill(v.state ?? (v.on ? 'Running' : 'Stopped'))],
-            !['Redis','Varnish'].includes(v.name) && v.on && act('Restart', () => service(v, 'Restart'), '', 'service'),
-            ['Redis','Varnish'].includes(v.name)?act('Not connected yet',null,'','externalCache'):act(v.on ? 'Stop' : 'Start', () => service(v, v.on ? 'Stop' : 'Start'), '', 'service')
-          )
-        ),
-        act(
-          'Reboot server',
-          () => cli('Server reboot', host, 'Administrator console', 'Schedule downtime before restarting a host.'),
-          'power'
-        )
-      )
+    if (p === 'Services') return {}
     if (p === 'Runtimes')
       return table(
         'Runtime|Version|Delivery|Availability',
@@ -571,15 +534,7 @@ export function createModel(source) {
     if (p === 'Storage' && t === 'Disk usage')
       return table(
         'Category|Size|Share',
-        (
-          s.disk ?? [
-            ['Release images', '19.2 GB', '39.5%'],
-            ['Backups', '13.8 GB', '28.4%'],
-            ['PostgreSQL', '8.1 GB', '16.7%'],
-            ['Uploads', '5.4 GB', '11.1%'],
-            ['System', '2.1 GB', '4.3%']
-          ]
-        ).map(([n, size, share]) =>
+        (s.disk ?? []).map(([n, size, share]) =>
           row(
             [n, size, share],
             act('Inspect', () =>
@@ -589,12 +544,12 @@ export function createModel(source) {
                   ['Stored', size],
                   ['Share of usage', share]
                 ],
-                s.diskNote ?? 'Sample accounting includes retained data. Shared images and current releases are protected.'
+                s.diskNote ?? ''
               )
             )
           )
         ),
-        act('Disk limits', () => edit('Capacity', s.quotas, Object.keys(s.quotas)), 'settings-2', 'edit'),
+        null,
         'Measuring disk usage…'
       )
     if (p === 'Storage' || (p === 'Applications' && t === 'Retired'))
@@ -620,21 +575,7 @@ export function createModel(source) {
         'No retired applications. Retiring an application retains its data.'
       )
     if (p === 'Monitoring' && t === 'Alerts') return {}
-    if (p === 'Security' && !a && t === 'Firewall')
-      return collection(
-        'rule',
-        s.firewall,
-        [
-          'Rule',
-          ['Preset', ['Custom', 'HTTP', 'HTTPS', 'SSH']],
-          'Port',
-          ['Family', ['IPv4', 'IPv6', 'Both']],
-          ['Protocol', ['TCP', 'UDP']],
-          'Source',
-          ['Action', ['Allow', 'Deny']]
-        ],
-        { Rule: 'Custom', Family: 'IPv4', Preset: 'Custom', Protocol: 'TCP', Action: 'Allow', Source: '192.0.2.0/24' }
-      )
+    if (p === 'Security' && !a && t === 'Firewall')return {}
     if (p === 'Security' && t === 'Panel access')return {}
     if(p==='Users & roles')return {}
     if (p === 'Activity log' || (p === 'Security' && t === 'Audit'))
@@ -664,36 +605,10 @@ export function createModel(source) {
       )
     if (p === 'Integrations') {
       if (t === 'CI access') return {}
-      if (t === 'Snapshots')
-        return collection(
-          'snapshot policy',
-          s.snapshots,
-          [
-            ['Provider', ['Hetzner', 'Custom']],
-            ['Frequency', ['Hourly', 'Every 6 hours', 'Daily']],
-            ['Retention', ['1 day', '7 days', '14 days', '30 days']]
-          ],
-          { Provider: 'Hetzner', Frequency: 'Daily', Retention: '7 days' }
-        )
-      return table(
-        'Service|Purpose|Connection',
-        s.partners.filter(v=>!['GitHub','Slack'].includes(v.Name)).map((v) =>
-          row(
-            [v.Name, v.Use, pill(v.Status)],
-            act(v.Status === 'Connected' ? 'Disconnect' : 'Connect', () =>
-              confirm(
-                v.Name,
-                v.Use + '. The demo uses a sample connection and requests no API token.',
-                'Confirm',
-                () => {
-                  v.Status = v.Status === 'Connected' ? 'Disconnected' : 'Connected'
-                  record('Connection updated', v.Name)
-                }
-              )
-            )
-          )
-        )
-      )
+      if (t === 'Snapshots') return {}
+      return table('Service|Purpose|Connection',
+        [['Hetzner','Scheduled snapshots'],['Cloudflare DNS','DNS integration']].map(([name,use])=>
+          row([name,use,'Not connected yet'], {name:'Connect',attrs:{disabled:true,title:'Not connected yet'},fn:notConnected})))
     }
     if (p === 'Settings' && !a) {
       if (t === 'Notifications') return {}
@@ -732,11 +647,7 @@ export function createModel(source) {
             )
           )
         ])
-      return conf('Server settings', s.settings, [
-        'Hostname',
-        ['Time zone', ['UTC', 'Africa/Accra', 'Europe/London', 'America/New_York']],
-        'Server region'
-      ])
+      return {}
     }
     if (!a) return null
     if (p === 'Settings') {
@@ -996,10 +907,12 @@ export function createModel(source) {
   // A source may list the pages, server tabs and panels it connects; the rest show
   // "Not connected yet". The review source lists nothing: it simulates them all.
   const plan = source.connected
+  const localPanels=['Users & roles','Audit trail','Notifications','Alerts','Panel access','Firewall',
+    'System services','Destinations','Disk usage','General','Snapshots','Integrations']
   const ready = computed(() => {
     if (!plan || s.login) return true
     if (s.area === 'site') return plan.site.includes(s.page)
-    if (s.area==='server' && ['Users & roles','Audit trail','Notifications','Alerts','Panel access'].includes(s.tab))return true
+    if (s.area==='server' && localPanels.includes(s.tab))return true
     if (s.area === 'server') return (plan.server[s.page] || []).includes(s.tab)
     return true
   })
@@ -1009,7 +922,7 @@ export function createModel(source) {
       : s.area === 'server'
         ? panels.value.filter((panel) => panel.title === s.tab && panel.p !== 'Jobs')
         : panels.value
-    ).map((panel) => ({ ...panel, off: !!plan && !['Audit trail','Notifications','Alerts','Panel access','Users & roles'].includes(panel.title) && !plan.panels.includes(panel.title) }))
+    ).map((panel) => ({ ...panel, off: !!plan && !localPanels.includes(panel.title) && !plan.panels.includes(panel.title) }))
   )
   function selectServerTab(title) {
     if (title !== s.tab) go(s.page, null, title === serverTabs.value[0] ? '' : title)

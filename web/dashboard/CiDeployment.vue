@@ -16,7 +16,7 @@ async function submit(payload, failed, manual = false) {
 </script>
 <template>
   <CiSetup
-    v-if="s.ci?.page && curr.ci"
+    v-if="s.ci?.page && curr.ci && s.rights?.manage!==false"
     :key="curr.id"
     :model="curr.ci" :type="curr.type"
     :sample="!s.live"
@@ -36,12 +36,13 @@ async function submit(payload, failed, manual = false) {
     <LockNotice :model="curr.ci" />
     <div class="taskRow">
       <strong>Deploy on push</strong>
-      <small v-if="!curr.ci">Not connected yet</small>
+      <small v-if="s.rights?.manage===false">Your role cannot do this.</small>
+      <small v-else-if="!curr.ci">Not connected yet</small>
       <small v-else-if="curr.ci.reason && !curr.ci.locked">{{ ciReasons[curr.ci.reason] }}</small>
       <UButton
         class="btn"
         variant="link"
-        :disabled="!s.ci || !curr.ci || curr.ci.loading || !!curr.ci.locked || ciClosed(curr.ci)"
+        :disabled="s.rights?.manage===false || !s.ci || !curr.ci || curr.ci.loading || !!curr.ci.locked || ciClosed(curr.ci)"
         @click="s.ci.open(curr)"
         >Set up CI</UButton
       >

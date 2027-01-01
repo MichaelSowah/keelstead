@@ -1,4 +1,5 @@
 <script>
+import {overLimit} from './server.js'
 import {fullCopy} from './wordpress.js'
 import OperatorFields from './OperatorFields.vue'
 import {submitted} from './access.js'
@@ -17,10 +18,10 @@ export default {
     }
   },
   methods:{
-    stagingOnly,databaseBlock,
+    stagingOnly,databaseBlock,overLimit,
     createFullCopy(event){
       const site=this.curr
-      if(this.copyMode!=='full' || !site.ops?.wordpress?.fullCopy || site.ops.wordpress.busy)return
+      if(this.s?.rights?.manage===false || overLimit(site) || this.copyMode!=='full' || !site.ops?.wordpress?.fullCopy || site.ops.wordpress.busy)return
       const {password}=submitted(event)
       site.ops.wordpress.fullCopy({stageDomain:site.prepared.domain,baselineId:site.prepared.id,password})
     }
@@ -131,7 +132,7 @@ export default {
             <Icon name="arrow-up-right" /> Open preview
           </UButton>
           <UButton variant="link" color="neutral" class="btn" v-bind="off('changeStage')" @click="changeStage(a)">Edit release</UButton>
-          <UButton variant="link" color="neutral" class="btn" :disabled="s.rights?.manage===false || !!databaseBlock(a)" @click="clone(a)">Refresh copy</UButton>
+          <UButton variant="link" color="neutral" class="btn" :disabled="s.rights?.manage===false || overLimit(a) || !!databaseBlock(a)" @click="clone(a)">Refresh copy</UButton>
           <UButton variant="link" color="neutral" class="ic" title="Remove staging" aria-label="Remove staging" v-bind="off('dropStage')" @click="dropStage(a)">
             <Icon name="trash-2" />
           </UButton>
@@ -146,7 +147,7 @@ export default {
             class="primary"
             @click="promote(a)"
             :disabled="
-              s.rights?.manage===false || !!databaseBlock(a) || a.rev !== a.stage.baseline || !a.stage.checks || a.stage.migration === 'Incompatible migration'
+              s.rights?.manage===false || overLimit(a) || !!databaseBlock(a) || a.rev !== a.stage.baseline || !a.stage.checks || a.stage.migration === 'Incompatible migration'
             "
           >
             Review promotion
@@ -191,18 +192,18 @@ export default {
           </label>
           <form v-if="copyMode==='full'" :key="curr.prepared.id" @submit.prevent="createFullCopy">
             <p class="banner">{{fullCopy}}</p>
-            <fieldset :disabled="!curr.ops?.wordpress?.fullCopy || curr.ops.wordpress.busy">
+            <fieldset :disabled="s.rights?.manage===false || overLimit(curr) || !curr.ops?.wordpress?.fullCopy || curr.ops.wordpress.busy">
               <OperatorFields/>
               <UButton type="submit" class="primary">Create private copy</UButton>
             </fieldset>
             <p v-if="!curr.ops?.wordpress?.fullCopy">Not connected yet</p>
             <p v-else-if="curr.ops.wordpress.error" class="red" role="alert">{{curr.ops.wordpress.error}}</p>
           </form>
-          <UButton v-else-if="copyMode==='masked'" class="primary" @click="clone(curr, 'stage-seed')">Create masked copy</UButton>
-          <UButton v-else class="primary" @click="clone(curr, 'stage-create')">Create private copy</UButton>
+          <UButton v-else-if="copyMode==='masked'" class="primary" :disabled="s.rights?.manage===false || overLimit(curr)" @click="clone(curr, 'stage-seed')">Create masked copy</UButton>
+          <UButton v-else class="primary" :disabled="s.rights?.manage===false || overLimit(curr)" @click="clone(curr, 'stage-create')">Create private copy</UButton>
         </div>
       </template>
-      <UButton variant="link" color="neutral" :class="curr?.prepared ? 'btn gap' : 'primary gap'" :disabled="s.rights?.manage===false || !!databaseBlock(curr)" @click="clone(curr)">
+      <UButton variant="link" color="neutral" :class="curr?.prepared ? 'btn gap' : 'primary gap'" :disabled="s.rights?.manage===false || overLimit(curr) || !!databaseBlock(curr)" @click="clone(curr)">
         <Icon name="git-branch" />
         Clone to staging
       </UButton>

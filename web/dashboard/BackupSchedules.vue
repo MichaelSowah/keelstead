@@ -74,7 +74,7 @@ function send(e) {
         <div>
           <strong>{{ model.scope }}</strong>
           <p v-if="original">
-            {{ original.frequency }} · {{ timeOf(original) }} · {{ original.destination }} ·
+            {{ original.frequency }} · {{ timeOf(original) }} · {{ original.destination==='Local'?'Only on this server':original.destination }} ·
             {{ retentionName(original.retention) }} · {{ original.status }}
           </p>
           <p v-else>No scheduled backups.</p>
@@ -158,7 +158,7 @@ function send(e) {
             >
             <label
               v-for="[field, options, title] in [
-                ['destination', model.destinations, 'Destination'],
+                ['destination', model.destinations.map(n=>({label:n==='Local'?'Only on this server':n,value:n})), 'Destination'],
                 ['status', ['Enabled', 'Disabled'], 'Status']
               ]"
               :key="field"
@@ -194,7 +194,7 @@ function send(e) {
             </p>
             </template>
             <p>Only backups of this schedule are deleted. The newest two that passed a check always stay.</p>
-            <p v-if="d.destination !== 'Local'">
+            <p v-if="d.destination?.startsWith('Local + ')">
               Copies there are not deleted. Set an expiry rule at your provider.
             </p>
             <p v-if="d.status === 'Enabled' && nextRun(d)">Next run {{ scheduleStamp(nextRun(d)) }}.</p>

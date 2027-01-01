@@ -1,5 +1,6 @@
 <script>
 import './admin.css'
+import FirewallBar from './FirewallBar.vue'
 import AccountSettings from './AccountSettings.vue'
 import { provideDashboard } from './context.js'
 import DashboardHeader from './DashboardHeader.vue'
@@ -28,7 +29,7 @@ import NotConnected from './NotConnected.vue'
 const windows = { modal: { content: { 'aria-modal': 'true' } }, slideover: { content: { 'aria-modal': 'true' } } }
 export default {
   components: {
-    AccountSettings, NotConnected,
+    FirewallBar, AccountSettings, NotConnected,
     DashboardHeader,
     ServerRail,
     SitesView,
@@ -63,6 +64,7 @@ export default {
       }"
     >
       <DashboardHeader v-if="!s.login" />
+      <FirewallBar v-if="!s.login" :model="s.tools"/>
       <ServerRail v-if="!s.login && !s.accountOpen && s.rights?.server!==false" />
       <main v-if="s.live && s.login && s.sessionView !== 'challenge'" class="sessionGate">
         <div class="authPanel">
@@ -122,7 +124,7 @@ export default {
             <CiDeployment v-if="s.page==='Deployments'"/>
             <template v-if="!s.ci?.page">
             <CommandResults v-if="['Overview','Deployments'].includes(s.page) && curr.lastCommands && (curr.lastCommands.commands?.length||curr.lastCommands.ci_skipped_commands||curr.lastCommands.keyName||curr.lastCommands.push)" class="card pad bottom" :result="curr.lastCommands" :ci="!!s.ci" @switch="s.ci.open(curr,true)" @migration="go('Deployments',curr,'Migrations')"  @backup="go('Backups',curr)"/>
-            <div v-if="curr.newerImage" class="banner bottom taskRow">Newer {{curr.kind}} image available: {{curr.newerImage.from}} → {{curr.newerImage.to}}<UButton variant="link" class="link" :disabled="!!curr.project?.locked" @click="s.projects.version(curr)">Update</UButton></div>
+            <div v-if="curr.newerImage" class="banner bottom taskRow">Newer {{curr.kind}} image available: {{curr.newerImage.from}} → {{curr.newerImage.to}}<UButton variant="link" class="link" :disabled="s.rights?.readOnly || !!curr.project?.locked" @click="s.projects.version(curr)">Update</UButton></div>
             <fieldset v-if="s.rights?.manage===false" disabled style="display:contents" title="Your role cannot do this."><DomainSettings/></fieldset>
             <DomainSettings v-else/>
             <DeploymentPanel

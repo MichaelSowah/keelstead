@@ -252,15 +252,14 @@ const state = reactive({
   page: 'Overview',
   sid: 0,
   server: host,
+  diskNote:'Sample accounting includes retained data. Shared images and current releases are protected.',
+  release:{version:'v0.8.1',channel:'Preview'},
   get disk(){
-    return [
-      ['Release images','19.2 GB','39.5%'],
-      ['Backups','13.8 GB','28.4%'],
-      ['PostgreSQL',this.flow?.mysqlMissing?'8.1 GB':'7.3 GB',this.flow?.mysqlMissing?'16.7%':'15.0%'],
-      ...(!this.flow?.mysqlMissing?[['MySQL','0.8 GB','1.7%']]:[]),
-      ['Uploads','5.4 GB','11.1%'],
-      ['System','2.1 GB','4.3%']
-    ]
+    const missing=this.flow?.mysqlMissing
+    const items=[['Release images',this.tools?.storage.images||0],['Backups',13.8],
+      ['PostgreSQL',missing?8.1:7.3],...(!missing?[['MySQL',0.8]]:[]),['Uploads',5.4],['System',2.1]]
+    const total=items.reduce((sum,[,size])=>sum+size,0)
+    return items.map(([label,size])=>[label,size.toFixed(1)+' GB',(size*100/total).toFixed(1)+'%'])
   },
   services: servers.map(([name, desc, version, mem], i) => ({ name, desc, version, mem, on: i !== 6 && !['Redis','Varnish'].includes(name) })).concat({name:'MySQL',desc:'Database',version:'8.0',mem:'390 MB',on:true}),
   engines: Object.entries(versions)
@@ -318,11 +317,12 @@ const state = reactive({
       Frequency: 'Daily',
       Time: '02:00',
       Retention: 'Manual',
-      Destination: 'Local + S3',
+      Destination: 'Production vault',
       Status: 'Enabled'
     }
   ],
-  destinations: [{ Name: 'Production vault', Provider: 'S3', Region: 'eu-west-1', Status: 'Connected' }],
+  destinations: [{id:1,Name:'Production vault',Type:'S3',provider:'Amazon',region:'eu-west-1',bucket:'backups',
+    Address:'s3.eu-west-1.amazonaws.com',endpoint:'s3.eu-west-1.amazonaws.com',keep:'Always',Status:'Connected'}],
   snapshots: [],
   captures: [],
   partners: [
@@ -347,7 +347,7 @@ const state = reactive({
     'Tunnel only': 'Enabled',
     'Two-factor login': 'Disabled',
     'Session timeout': '30 minutes',
-    'Display name': 'Michael Sowah',
+    'Display name': 'Frankfurt',
     'Server region': 'Frankfurt · DE',
   },
   quotas: { Memory: '8 GB', 'Reserved memory': '1 GB', 'Minimum free disk': '5 GB' },

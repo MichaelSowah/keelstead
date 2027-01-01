@@ -87,6 +87,10 @@ const check = require('node:assert/strict')
         await p.waitForTimeout(140)
         let tabs = await p.locator('.section-tabs [role=tab]').allTextContents()
         for (let tab of tabs) {
+          if(tab.startsWith('Snapshots')){
+            check.ok(await p.getByRole('tab',{name:/Snapshots/}).isDisabled())
+            continue
+          }
           await tap(tab, 'tab')
           check.equal(await p.locator('.section-tabs [data-state=active]').textContent(), tab)
           for (const t of await p.locator('main table:visible').all()) {

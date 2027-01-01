@@ -12,7 +12,7 @@ export function schedules(s, site) {
     get destinations() {
       return [
         'Local',
-        ...s.destinations.filter((d) => d.Status === 'Connected').map((d) => 'Local + ' + d.Provider)
+        ...s.destinations.filter((d) => d.Status === 'Connected').map((d) => d.Name)
       ]
     },
     get stats() {

@@ -43,6 +43,12 @@ function legacyRuntimes(event) {
        <label><input type="checkbox" v-model="curr.ops.routing.conflict"/> Change the draft elsewhere</label>
       </fieldset>
     </details>
+    <details v-else-if="s.area==='server' && s.tab==='Destinations'" class="reviewScenarios">
+      <summary>Design review</summary>
+      <select class="taskInput" aria-label="Failed" v-model="s.tools.failure">
+        <option value="">Successful</option><option>Write</option><option>Read back</option><option>Compare</option>
+      </select>
+    </details>
     <details v-else-if="s.area==='server' && s.tab==='Panel access'" class="reviewScenarios">
       <summary>Design review</summary>
       <select class="taskInput" aria-label="Failed" v-model="s.panelAccess.failure">

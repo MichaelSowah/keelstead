@@ -189,6 +189,13 @@ test('Full copy uses the selected WordPress baseline and clears the operator pas
   staging.methods.createFullCopy.call({...page,copyMode:mode()},e)
   assert.deepEqual(sent,{stageDomain:'stage.test',baselineId:'first',password:'operator'})
   assert.equal(e.currentTarget.elements.password.value,'')
+  sent=undefined
+  const full={...page,copyMode:mode()}
+  staging.methods.createFullCopy.call({...full,s:{rights:{manage:false}}},passwordEvent(t))
+  assert.equal(sent,undefined)
+  curr.diskUsed=curr.diskLimit=10
+  staging.methods.createFullCopy.call(full,passwordEvent(t))
+  assert.equal(sent,undefined)
   curr.prepared.id='second'
   assert.equal(mode(),'empty')
   curr.prepared.id='first'

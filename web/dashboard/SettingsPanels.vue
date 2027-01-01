@@ -1,4 +1,9 @@
 <script>
+import SystemServices from './SystemServices.vue'
+import ServerSettings from './ServerSettings.vue'
+import BackupDestinations from './BackupDestinations.vue'
+import FirewallRules from './FirewallRules.vue'
+import SiteDiskUsage from './SiteDiskUsage.vue'
 import PanelAccess from './PanelAccess.vue'
 import MetricAlerts from './MetricAlerts.vue'
 import NotificationSettings from './NotificationSettings.vue'
@@ -40,7 +45,7 @@ import RegistryPanel from './RegistryPanel.vue'
 import ReviewPassword from './ReviewPassword.vue'
 export default {
   inject: { runtimeAction: { default: null } },
-  components: { PanelAccess, SiteChecks,MetricAlerts,NotificationSettings,TeamUsers, AuditFilters, ProxyRuntime, DockerRuntime, WordPressPanel, BackupSchedules, CachePolicy, SftpAccounts, TrafficRules, CloudflareReview, TrafficRestrictions, CiAccess, AccessSecrets, WritableFolders, PhpRuntimes, ReleaseSource, CronJobs, WorkerDialog, Commands, Domains, StaticSettings, RuntimeSettings, RegistryPanel, SiteResult, CataloguePanel, RuntimePanel, DashboardPanel, RecordTable, VariablesPanel, ListPager, ReviewPassword },
+  components: { SystemServices, ServerSettings, BackupDestinations, FirewallRules, SiteDiskUsage, PanelAccess, SiteChecks,MetricAlerts,NotificationSettings,TeamUsers, AuditFilters, ProxyRuntime, DockerRuntime, WordPressPanel, BackupSchedules, CachePolicy, SftpAccounts, TrafficRules, CloudflareReview, TrafficRestrictions, CiAccess, AccessSecrets, WritableFolders, PhpRuntimes, ReleaseSource, CronJobs, WorkerDialog, Commands, Domains, StaticSettings, RuntimeSettings, RegistryPanel, SiteResult, CataloguePanel, RuntimePanel, DashboardPanel, RecordTable, VariablesPanel, ListPager, ReviewPassword },
   setup: useDashboard,
   computed:{scheduleModel(){return this.curr ? this.curr.ops?.schedule : this.s.schedule}},
   methods: {
@@ -55,7 +60,6 @@ export default {
 }
 </script>
 <template>
-  <CloudflareReview v-if="s.area==='server'&&s.page==='Security'&&s.tab==='Firewall'" :model="s.cloudflare" :sample="!s.live" @apply="s.cloudflare.apply($event)"/>
   <RegistryPanel v-if="s.area==='server' && s.page==='Settings' && s.tab==='Integrations'" class="card bottom"
     :connected="!!s.access" v-bind="s.access||{}" @action="(...args)=>s.access.open(...args)"/>
   <AccessSecrets v-if="s.area==='server'&&s.page==='Settings'&&s.tab==='Integrations'" panels :model="s.projects" :enabled="s.access?.enabled" @open="s.projects?.open" @enable="s.access.open('enable')"/>
@@ -166,13 +170,9 @@ export default {
         New folder
       </UButton>
     </div>
-    <div class="card pad bottom" v-if="p === 'Integrations' && t === 'Snapshots'">
-      <div class="between wrap">
-        <h2>Provider snapshots</h2>
-        <UButton variant="link" color="neutral" class="btn" @click="manualSnapshot">Create snapshot</UButton>
-      </div>
-      <p v-if="!s.captures.length">No manual snapshots yet. Set a schedule below or take a snapshot now.</p>
-      <p v-for="cap in s.captures">Snapshot #{{ cap.id }} · {{ cap.time }} UTC · Completed</p>
+    <div class="pad row wrap" v-if="p === 'Integrations' && t === 'Snapshots'">
+      <UButton disabled variant="link" class="btn">Create snapshot</UButton>
+      <UButton disabled variant="link" class="btn">Add snapshot policy</UButton> Not connected yet
     </div>
     <div v-if="title==='Build settings'&&curr.type===0&&!s.projects" class="taskRow pad">{{s.live?'Not connected yet':'A site made from an image stays one. Create a new site to use files.'}}<UButton class="btn" variant="link" disabled>Edit release source</UButton></div>
     <div class="pad config" v-if="recs?.config && !(s.live && title==='Build settings' && curr.type===2)">
@@ -294,6 +294,10 @@ export default {
     <!-- What the variables wait for. Above the list, which can be long. -->
     <div v-if="title==='Variables'" id="variable-notes"></div>
     <VariablesPanel v-if="title==='Variables' && recs?.rows && !closed" :records="recs" @action="action => action.fn()" />
+    <SystemServices v-if="title==='System services'" :model="s.tools" :rows="s.services" :code="s.access?.enabled"/>
+    <ServerSettings v-if="title==='General'" :model="s.tools" :settings="s.settings" :facts="s.live?s.serverCard?.facts||[]:serverCard.facts"/>
+    <BackupDestinations v-if="title==='Destinations'" :model="s.tools" :rows="s.destinations" :code="s.access?.enabled"/>
+    <FirewallRules v-if="title==='Firewall'" :model="s.tools" :code="s.access?.enabled"/>
     <PanelAccess v-if="title==='Panel access'" :model="s.panelAccess" :people="s.roles" :code="s.access?.enabled"/>
     <NotificationSettings v-if="title==='Notifications'" :model="s.notifications" :code="s.access?.enabled"/>
     <MetricAlerts v-if="title==='Alerts'" :model="s.notifications" :code="s.access?.enabled" @notifications="go('Settings',null,'Notifications')"/>
@@ -356,6 +360,11 @@ export default {
         </div>
       </form>
     </RecordTable>
+    <SiteDiskUsage v-if="title==='Disk usage'" :model="s.tools" :code="s.access?.enabled"/>
+    <div v-if="s.live && !s.tools && t==='Recovery points' && !curr?.privateRecovery" class="pad">
+      <label class="taskField">Destination<select disabled class="taskInput"><option>Only on this server</option></select></label>
+      <small>Not connected yet</small>
+    </div>
     <CataloguePanel v-if="s.live && !curr?.privateRecovery && (t==='Recovery points' || t==='Disk usage')"
       :site="curr" :disk="t==='Disk usage'"
       @retention="go('Storage & backups', null, 'Server recovery points')" />
@@ -364,4 +373,5 @@ export default {
       @go="pageMigrations(curr,$event,curr.migrationSize)" @resize="pageMigrations(curr,1,$event)" />
     </template>
   </DashboardPanel>
+  <CloudflareReview v-if="s.area==='server'&&s.page==='Security'&&s.tab==='Firewall'" :model="s.cloudflare" :sample="!s.live" @apply="s.cloudflare.apply($event)"/>
 </template>

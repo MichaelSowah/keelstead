@@ -14,6 +14,8 @@ import {phpValues,phpFacts} from '../dashboard/php.js'
 import {reviewCi} from './ci.js'
 import {projects} from './projects.js'
 import { filesGone } from '../dashboard/project.js'
+import {serverTools} from './server.js'
+import {localOnly} from '../dashboard/server.js'
 import {setupOperations} from './operations.js'
 import {reviewRuntime,stampRelease,current,applyRuntime,pendingLimits} from './runtime.js'
 import {servingChanges,runtimeProblem,runtimeError} from '../dashboard/runtime.js'
@@ -41,6 +43,7 @@ export function reviewActions(ctx) {
   s.runtime=reviewRuntime(s,activate)
   s.projects=projects(s,{go,clone,activate,job})
   for(const site of s.sites)setupOperations(site,s,exists)
+  s.tools=serverTools(s,makeBackup,record)
   s.ci=reviewCi(s,route)
   const dbAction = databaseActions(s, flow, job)
   const create = flow.create
@@ -104,7 +107,7 @@ export function reviewActions(ctx) {
       if(a.wp)a.ops.wordpress??=wordpress(a,{flow,go,makeBackup,activate,clone})
       if(a.php) setupPhp(a,activate)
       s.ci.prepare(a)
-      s.ci.page=sub==='deployments' && location.hash.split('/')[4]==='ci'
+      s.ci.page=s.rights.manage && sub==='deployments' && location.hash.split('/')[4]==='ci'
       s.ci.focus=location.hash.endsWith('/commands')
       a.disk ??= fileSet(a)
 
@@ -348,7 +351,7 @@ export function reviewActions(ctx) {
     if (e.key === '409') return backup(curr.value)
     note(e.key === '507' ? 'Free space is now above the reserve.' : 'Agent reconnected.')
   }
-  function capture(a, request) {
+  function capture(a, request, destination) {
     if (a.capture && !a.capture.done) return
     const page = s.page
     const j = job('Capture backup', a.name, 'Waiting')
@@ -357,7 +360,7 @@ export function reviewActions(ctx) {
     const c = a.capture
     c.finish = () => {
       if (c.done) return
-      makeBackup(a)
+      makeBackup(a,destination)
       c.done = true
       c.state = 'Succeeded'
       j.state = 'Succeeded'
@@ -372,6 +375,9 @@ export function reviewActions(ctx) {
     }, 1900)
     setTimeout(c.finish, 6500)
   }
+  function backupChoices(){
+    return {fields:[['Destination',[localOnly,...s.destinations.map(d=>d.Name)]]],values:{Destination:localOnly}}
+  }
   function startBackup(a) {
     if (databaseBlock(a)) return note(databaseBlock(a))
     const fromSites = s.area === 'sites'
@@ -383,15 +389,16 @@ export function reviewActions(ctx) {
       'This backup can delay later changes to this site. It runs in the background, even if you sign out.' +
         (a.db.length>1?' Each database is copied separately, so their snapshots can be from different times.':''),
       'Start backup',
-      () => {
+      ({Destination}) => {
         if (a.rev !== rev) {
           go('Backups', a)
           return simulate('409')
         }
-        capture(a, crypto.randomUUID())
+        capture(a, crypto.randomUUID(),Destination)
         flow.result(fromSites ? null : a, 'Backing up ' + a.name + '…')
       },
       {
+        ...backupChoices(),
         facts: [
           ['Domain', a.name],
           ['Environment ID', uuid(a.id)],
@@ -602,7 +609,7 @@ export function reviewActions(ctx) {
     )
     stageFields(a,st.serving||current(a),{},a.container && !a.project && a.sourceKind!=='git')
   }
-  function makeBackup(a) {
+  function makeBackup(a,destination) {
     const copy = {
       id: newID(),
       site: a?.id,
@@ -614,6 +621,8 @@ export function reviewActions(ctx) {
       verified: false,
       remote: false
     }
+    const remote=s.destinations.find(d=>d.Name===destination)
+    if(remote){copy.remote=true;copy.destination=remote.Name;remote.last=Date.now()}
     s.backups.unshift(copy)
     if (a) a.age = 0
     return copy
@@ -775,21 +784,22 @@ export function reviewActions(ctx) {
       'Back up this server?',
       'Create one encrypted archive covering all sites. Each database is copied separately, so their snapshots can be from different times.',
       'Start server backup',
-      () => {
+      ({Destination}) => {
         const j = job('Full backup', host, s.paused ? 'Waiting' : 'Running')
+        j.destination=Destination
         if (s.paused) {
           j.capture = 'all'
           return taskDetails(j)
         }
         runCapture(j, null)
         open({ kind: 'progress', title: 'Server backup', job: j })
-      }
+      },backupChoices()
     )
   }
   function runCapture(j, target) {
     j.state = 'Running'
     setTimeout(() => {
-      makeBackup(target)
+      makeBackup(target,j.destination)
       j.state = 'Succeeded'
       record('Backup finished', j.target)
     }, 3500)

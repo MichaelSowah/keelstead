@@ -418,3 +418,10 @@ to exercise the other states. File contents stay on the computer.
 ## Panel access
 
 - PanelAccess reads panelAccess.command, domain, on, step, wildcard, expires, basic, user, networks, myAddress and timeout. It shows the number of enabled two-factor logins from the team. The address action sends Turn on with domain, password and any required code, or Turn off with any required code. Save carries basic, user and basicPassword when selected, networks, timeout and confirmation fields. Never return basicPassword. The review simulates certificate issuance and never opens a listener.
+
+## Firewall, destinations and server settings
+
+- FirewallRules reads tools.firewall, ssh, transfer, listeners and rules, including terminal and readOnly. A risky change supplies pending and seconds to FirewallBar on every page. Keep and Undo now call settle(true or false). The timer and restoration belong to the server. The preview simulates both.
+- BackupDestinations uses destinations, tools.inUse(name), publicKey, fingerprint, step and save. Credentials are submitted separately from the display record. Only saved names and the local choice are available to Back up and Schedules.
+- SiteDiskUsage reads tools.storage.rows sorted by Total, with site, Versions, Files, Database, Backups, Images and Total in GB. Count only images exclusive to one site in that row. The server table counts each distinct image once. A site provides diskUsed and an optional diskLimit.
+- SystemServices uses services and the running job name. ServerSettings uses the server facts and settings. Forms submit tools.save(section, action, fields) and read busy, error and done. In the preview, review/server.js supplies tools. The live controls wait for the server session.

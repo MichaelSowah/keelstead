@@ -8,7 +8,7 @@ export function sampleRights(person){
   const deploy=manage || person.Role==='User'
   return {server,manage,deploy,add:server || (manage && person.Sites==='All sites'),audit:manage,
     sites:person.Sites, hiddenTabs:[...(!deploy?['Logs','Files & SSH','Workers & Cron']:[]),...(!manage?['Environment','Database']:[])],
-    readOnly:!deploy, blockedPanels:manage?[]:['SSH & SFTP','Schedules','Restore','Commands','Build settings','Worker groups','Scheduler','Security','IP and bot rules']}
+    readOnly:!deploy, blockedPanels:manage?[]:['Names and certificates','SSH & SFTP','Schedules','Restore','Commands','Build settings','Worker groups','Scheduler','Security','IP and bot rules']}
 }
 export function sampleAccounts(s,{logout,record,go}){
   s.roles.forEach((r,i)=>Object.assign(r,{id:i+1,otp:false,notify:true,Sites:i?[r.Sites]:r.Sites}))

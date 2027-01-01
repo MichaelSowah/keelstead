@@ -24,7 +24,7 @@ export function passwordNeeded(next, old) {
   return !!(
     (next.retention && (!old?.retention || next.retention < old.retention || copiesOf(next) < copiesOf(old))) ||
     (old?.status === 'Enabled' && next.status === 'Disabled') ||
-    (old?.destination?.startsWith('Local + ') && next.destination === 'Local')
+    (old?.destination && old.destination!=='Local' && next.destination === 'Local')
   )
 }
 export function formatSize(bytes) {
