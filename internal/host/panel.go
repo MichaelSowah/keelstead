@@ -20,6 +20,8 @@ import (
 	"github.com/keelstead/keelstead/internal/management"
 	"github.com/keelstead/keelstead/internal/routing"
 	"github.com/keelstead/keelstead/internal/site"
+	"github.com/keelstead/keelstead/internal/tree"
+	"github.com/keelstead/keelstead/internal/wordpress"
 )
 
 var _ agent.PanelHost = SiteManager{}
@@ -369,11 +371,20 @@ func (m SiteManager) PanelPreviews(ctx context.Context, domain string) bool {
 }
 
 // PreviewMoves reports whether a private site works under the public address too.
-// WordPress sends everybody to the one address in its settings.
+// WordPress needs the settings file of v0.8.1 for it.
 func (m SiteManager) PreviewMoves(ctx context.Context, id string) (moves bool) {
 	_ = m.inventoryContext(ctx, false, func(db *inventory.Store, _ inventory.Server) error {
 		s, err := db.ActiveEnvironment(ctx, id)
-		moves = err == nil && !ownWordPress(s)
+		if err != nil || !ownWordPress(s) {
+			moves = err == nil
+			return err
+		}
+		app, err := tree.Dir(m.host.treeRoot(), s.Active.Tree.Files)
+		if err != nil {
+			return err
+		}
+		config, err := os.ReadFile(filepath.Join(app, wordpress.ConfigPath))
+		moves = err == nil && wordpress.Moves(config)
 		return err
 	})
 	return moves

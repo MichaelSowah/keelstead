@@ -23,7 +23,7 @@ type PanelHost interface {
 	// PanelPreviews reports whether the names below the address lead here too.
 	PanelPreviews(ctx context.Context, domain string) bool
 	// PreviewMoves reports whether a private site also works under another name.
-	// WordPress knows only the one that it was given.
+	// WordPress does with the files of v0.8.1.
 	PreviewMoves(ctx context.Context, id string) bool
 }
 

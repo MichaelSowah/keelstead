@@ -88,7 +88,9 @@ What holds at the public address:
 - A long answer of a private preview that began before you signed out may run to its end.
 - Basic authentication is checked with every request, and a wrong one waits like a wrong password.
 
-**Private previews** open there too if `*.panel.example.com` also leads to this server. Each has its own name, its own cookie and the same [guard](#private-previews), and gets its certificate when somebody opens it first. Only names of sites that exist can ask for one. Every certificate is listed in [public logs](https://certificate.transparency.dev/), so these names, and with them the IDs of the sites, can be seen by everybody. They open nothing. Without that DNS record they open only through the tunnel, and so does every private WordPress site, because WordPress knows only one address.
+**Private previews** open there too if `*.panel.example.com` also leads to this server. Each has its own name, its own cookie and the same [guard](#private-previews), and gets its certificate when somebody opens it first. Only names of sites that exist can ask for one. Every certificate is listed in [public logs](https://certificate.transparency.dev/), so these names, and with them the IDs of the sites, can be seen by everybody. They open nothing. Without that DNS record they open only through the tunnel.
+
+**A private WordPress site** knows one address, `site-….localhost:9443`, and saves it in its database. When it is opened below the panel domain, the settings file of Keelstead changes the other address to this one in everything that the browser sends, and back in the pages, styles, scripts, JSON and XML that it gets. So the database keeps one address, whichever one you work at. Files to download stay as they are and name the saved address. It needs the WordPress files of v0.8.1. A site from before gets them with the next change of WordPress, a plugin or a theme in the dashboard. Until then it opens through the tunnel.
 
 ### Files and signals of a site
 

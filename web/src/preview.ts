@@ -34,7 +34,7 @@ const refusals: Record<string, string> = {
   site_stopped: 'This site is stopped. Start it before you open its preview.',
   deployment_required: 'The private preview is not ready yet. Finish its setup or deploy it first.',
   setup_pending: 'Finish the setup of this site first.',
-  preview_tunnel_wordpress: 'WordPress knows only one address, so this private site opens only through the tunnel.'
+  preview_tunnel_wordpress: 'The WordPress files of this private site are from before v0.8.1. It opens here after the next change of WordPress, a plugin or a theme. Until then, use the tunnel.'
 }
 const tunnelOnly = () => 'This private site opens only through the tunnel until *.' + location.hostname + ' points to this server too.'
 const noLogin = 'Could not log in to WordPress. Try again, or open wp-admin.'
