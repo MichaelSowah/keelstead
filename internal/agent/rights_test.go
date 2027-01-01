@@ -299,7 +299,7 @@ var plannedRoles = map[string]string{
  databases database-create database-user-add database-user-password database-user-remove database-app-password
  processes worker-save worker-scale worker-disable worker-enable scheduler-disable scheduler-enable
  cron-save cron-remove cron-pause cron-resume site-schedule site-unschedule site-verify site-push commands-save folders-save folder-delete
- ci_access ci_keys ci_key_add ci_key_discard ci_key_stop ci_address ci_commands_off ci-allow ci-commands-on
+ ci_access ci_keys ci_key_add ci_key_discard ci_key_stop ci_commands_off ci-allow ci-commands-on
  sftp sftp-add sftp-key sftp-on sftp_edit sftp_off sftp_remove
  wordpress wordpress_check wordpress_search wordpress_login wordpress-password wordpress-updates
  audit export_preview export_start export_page`,
@@ -307,7 +307,7 @@ var plannedRoles = map[string]string{
 	"administrator": `retire approve-repository approve-origin stage-approve-repository stage-approve-origin source-save upstream_check
  server server_history services server_backups storage server_settings host_catalogue retention backup_capacity
  credentials credential-add credential-replace credential-remove access access-add access-replace access-remove cloudflare cloudflare-accept
- php_install register host-backup host-verify host-push host-schedule host-unschedule`,
+ php_install ci_address register host-backup host-verify host-push host-schedule host-unschedule`,
 }
 
 // These change something, and a user may do none of it in a staging copy: there
@@ -569,7 +569,7 @@ func TestReauthAsksForTheAction(t *testing.T) {
 func TestNamedInputs(t *testing.T) {
 	l := newTeam(t)
 	all, one := l.join(RoleManager), l.join(RoleManager, l.own)
-	sessions := map[string]string{"all": l.signIn(all.id), "one": l.signIn(one.id)}
+	sessions := map[string]string{"all": l.signIn(all.id), "one": l.signIn(one.id), "first": l.signIn(l.first.id)}
 	sent := func(by, event string) string {
 		id := uuid.NewString()
 		_, err := l.s.db.Exec("INSERT INTO audit(actor,event,target,outcome) VALUES(?,?,?,'success')", by, event, id)
@@ -579,6 +579,7 @@ func TestNamedInputs(t *testing.T) {
 	theirs, mine := sent(all.id, "files.upload"), sent(one.id, "files.upload")
 	ownCheck, foreignCheck, newCheck, myCheck := uuid.NewString(), uuid.NewString(), sent(all.id, "files.check"), sent(one.id, "files.check")
 	l.host.checks = map[string]string{ownCheck: l.own, foreignCheck: l.foreign, newCheck: "", myCheck: ""}
+	plan := strings.Repeat("a", 64)
 	for _, tc := range []struct{ who, action, target, body, want string }{
 		{"one", "upload", mine, "", ""},
 		{"one", "upload", mine, "", ""}, // Once more, from the memory.
@@ -594,6 +595,18 @@ func TestNamedInputs(t *testing.T) {
 		{"one", "image_lookup", "", `{"image":"registry.example.com/` + l.own + `:2"}`, ""},
 		{"one", "image_lookup", "", `{"image":"registry.example.com/` + l.foreign + `:2"}`, "forbidden"},
 		{"one", "image_lookup", "", `{"image":"registry.example.com/other/app:1"}`, "forbidden"},
+		// Only an administrator changes where a proxy leads, also in a copy.
+		{"one", "runtime_preview", l.own, `{"proxy":{"upstream":"http://127.0.0.1:2019"}}`, "forbidden"},
+		{"one", "runtime_preview", l.own, `{"proxy":{"address":"192.0.2.7","healthPath":"/up"}}`, "forbidden"},
+		{"one", "runtime", l.own, `{"expectedRevision":1,"planDigest":"` + plan + `","proxy":{"upstream":"http://127.0.0.1:2019"}}`, "forbidden"},
+		{"one", "stage-runtime_preview", l.ownCopy, `{"proxy":{"upstream":"http://127.0.0.1:2019"}}`, "forbidden"},
+		{"one", "stage-runtime", l.ownCopy, `{"expectedRevision":1,"planDigest":"` + plan + `","proxy":{"address":"192.0.2.7"}}`, "forbidden"},
+		{"all", "runtime_preview", l.foreign, `{"proxy":{"upstream":"https://example.com"}}`, "forbidden"},
+		{"one", "runtime_preview", l.own, `{"proxy":{"healthPath":"/up","keepHost":true}}`, ""},
+		{"one", "runtime_preview", l.own, `{"proxy":{"follow":true}}`, ""},
+		{"first", "runtime_preview", l.own, `{"proxy":{"upstream":"http://127.0.0.1:2019"}}`, ""},
+		{"one", management.CISetAddress, l.own, `{"host":"203.0.113.5","port":22}`, "forbidden"},
+		{"all", management.CISetAddress, l.own, `{"host":"203.0.113.5","port":22}`, "forbidden"},
 	} {
 		r := l.ask(sessions[tc.who], tc.action, tc.target)
 		r.Body = []byte(tc.body)

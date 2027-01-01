@@ -151,7 +151,7 @@ func init() {
 
 	allow(rightConfigure, targeted, false, "settings", "databases", "processes", management.CIAccessRead, management.SFTPRead)
 	allow(rightConfigure, listed, false, management.CIKeysRead)
-	allow(rightConfigure, targeted, true, management.CIAddKey, management.CIDiscardKey, management.CIStopKey, management.CISetAddress, management.CICommandsOff,
+	allow(rightConfigure, targeted, true, management.CIAddKey, management.CIDiscardKey, management.CIStopKey, management.CICommandsOff,
 		management.EditSFTP, management.StopSFTP, management.RemoveSFTP, "env-set_lookup", "env-set_cancel")
 	allowReviewed(rightConfigure, targeted, "env-set", "env-unset", "uploads-enable", "memory", "runtime",
 		"database-create", "database-user-add", "database-user-password", "database-user-remove", management.ApplicationPassword,
@@ -177,7 +177,8 @@ func init() {
 
 	allow(rightServer, whole, false, "server", "server_history", "services", "server_backups", "storage", "server_settings", "host_catalogue", "retention", "backup_capacity",
 		"credentials", "access", management.CloudflareRead)
-	allow(rightServer, whole, true, management.PHPInstall)
+	// Every site shows the one address of CI and SFTP.
+	allow(rightServer, whole, true, management.PHPInstall, management.CISetAddress)
 	allowReviewed(rightServer, whole, "register", "host-backup", "host-verify", "host-push", "host-schedule", "host-unschedule",
 		"credential-add", "credential-replace", "credential-remove", management.AddAccess, management.ReplaceAccess, management.RemoveAccess, management.AcceptCloudflare)
 }
@@ -483,6 +484,11 @@ func (a *authenticator) allowedInput(ctx context.Context, v visitor, r managemen
 		}
 		if in.Setup.Prepared != "" {
 			return a.ownCheck(ctx, v, in.Setup.Prepared)
+		}
+	case "runtime", "runtime_preview", "stage-runtime", "stage-runtime_preview":
+		in, ok := management.ParseDeployment(r.Action, r.Body)
+		if ok && in.Proxy != nil && (in.Proxy.Upstream != "" || in.Proxy.Address != "") {
+			return "forbidden", nil // Only an administrator changes where a proxy leads.
 		}
 	case "image_lookup":
 		image, ok := management.LookupBody(r.Body)
