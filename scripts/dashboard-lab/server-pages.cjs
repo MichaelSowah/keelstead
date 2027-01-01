@@ -126,6 +126,7 @@ module.exports = async ({p,base,check,asks,click,wait,details,dialog,squash,tran
   await p.locator('main').getByText('Release images').first().waitFor()
   assert.deepEqual((await tableRows()).filter(r => / Inspect$/.test(r)).map(r => r.replace(/ Inspect$/, '')), ['Release images 19 GB 39.5%', 'Backups 14 GB 28.4%',
     'Static files 410 MB 0.8%', 'Uploads Not measured —', 'PostgreSQL 8.1 GB 16.7%', 'Other Not measured —'])
+  await p.getByRole('button', { name: 'Disk limits' }).first().waitFor()
   assert.equal(await p.getByRole('button', { name: 'Disk limits' }).count(), 4)
   await p.getByText(/Initial space check passed/).waitFor()
   const capacityRead = p.waitForRequest(r=>r.url().endsWith('/server/backup-capacity'))
