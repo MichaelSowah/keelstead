@@ -8,10 +8,14 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"regexp"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 )
 
@@ -293,7 +297,7 @@ func TestPanelOneAddressLeavesRoom(t *testing.T) {
 		})
 	}
 	until := time.Now().Add(5 * time.Second)
-	for busy.Load() < openVisits-addressVisits && time.Now().Before(until) {
+	for busy.Load() < openVisits-openVisits/2 && time.Now().Before(until) {
 		time.Sleep(time.Millisecond)
 	}
 	if w := visitPanel(h, "GET", panelHost, "/", "", from("104.16.1.1 for two")); w.Code != 200 {
@@ -308,6 +312,95 @@ func TestPanelOneAddressLeavesRoom(t *testing.T) {
 	all.Wait()
 	if w := visitPanel(h, "GET", panelHost, "/", "", from("104.16.1.1 for one")); w.Code != 200 {
 		t.Error("the places are not free again", w.Code)
+	}
+}
+
+// A browser asks for up to 250 files of one site at once. The editor of WordPress
+// has 150, and without some of them it stays empty.
+func TestPanelPreviewWithManyFiles(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		var now, most atomic.Int32
+		h := wholeAPI(func(r *Request) Response {
+			most.Store(max(most.Load(), now.Add(1)))
+			time.Sleep(5 * time.Millisecond)
+			now.Add(-1)
+			if r.Action == PanelCheck {
+				return Response{Code: "panel_ok", Visitor: r.Address}
+			}
+			return Response{Code: "preview_ok"}
+		})
+		codes := make(chan int, 250)
+		for range cap(codes) {
+			go func() {
+				codes <- visitPanel(h, "GET", "site-3f9a1c20."+panelHost, "/check", "", func(r *http.Request) {
+					r.AddCookie(&http.Cookie{Name: PreviewCookie, Value: strings.Repeat("a", 43)})
+					r.Header.Set(previewSite, "01b14e78-50bf-48b9-9019-3dd394dd7105")
+				}).Code
+			}()
+		}
+		got := map[int]int{}
+		for range cap(codes) {
+			got[<-codes]++
+		}
+		if got[http.StatusNoContent] != cap(codes) {
+			t.Error(got)
+		}
+		if most.Load() > panelChecks+previewChecks {
+			t.Error("at the agent at once", most.Load())
+		}
+	})
+}
+
+// Strangers at a preview take no place from the dashboard.
+func TestPanelPreviewsLeaveTheDashboard(t *testing.T) {
+	stop, held := make(chan struct{}), atomic.Int32{}
+	h := wholeAPI(func(r *Request) Response {
+		if r != nil && r.Host != panelHost {
+			held.Add(1)
+			<-stop
+		}
+		return Response{Code: "panel_ok", Visitor: "x"}
+	})
+	var all sync.WaitGroup
+	for range 250 {
+		all.Go(func() { visitPanel(h, "GET", "site-3f9a1c20."+panelHost, "/check", "", nil) })
+	}
+	until := time.Now().Add(5 * time.Second)
+	for held.Load() < panelChecks && time.Now().Before(until) {
+		time.Sleep(time.Millisecond)
+	}
+	began := time.Now()
+	if w := visitPanel(h, "GET", panelHost, "/", "", nil); w.Code != 200 || time.Since(began) > time.Second {
+		t.Error("the dashboard waits", w.Code, time.Since(began))
+	}
+	close(stop)
+	all.Wait()
+}
+
+// Each visit is an open file of the service, and so is each question to the agent.
+// Without a free one it cannot ask, and everybody hears that it does not answer.
+// Caddy is turned away when more connect at the same moment than can queue.
+func TestServiceMayOpenEnoughFiles(t *testing.T) {
+	visits := openVisits + previewVisits
+	for name, x := range map[string]struct {
+		line  string
+		least int
+	}{
+		// As many again are for the tunnel, which has no limit of its own.
+		"service": {"LimitNOFILE", 2 * (visits + agentPlaces)},
+		"socket":  {"Backlog", visits},
+	} {
+		unit, err := os.ReadFile("../../packaging/systemd/keelstead-api." + name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		line := regexp.MustCompile(`(?m)^` + x.line + `=(\d+)$`).FindSubmatch(unit)
+		if line == nil {
+			t.Fatal("no", x.line)
+		}
+		if n, _ := strconv.Atoi(string(line[1])); n < x.least {
+			t.Error(x.line, n)
+		}
 	}
 }
 

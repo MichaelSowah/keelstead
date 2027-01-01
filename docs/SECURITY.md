@@ -81,7 +81,7 @@ What holds at the public address:
 **What remains:**
 
 - The passwords are checked one at a time. The tunnel and people who are signed in come first, then known browsers, then strangers. Somebody with very many addresses can still keep a browser that never signed in from getting a turn. Use a known browser, the tunnel, or limit the networks.
-- At most 64 requests are open at this address at once, and at most half of them from one visitor address. A flood from a few addresses can fill it. The tunnel has places of its own.
+- At most 64 requests are open at this address at once, and at most half of them from one visitor address. A flood from a few addresses can fill it. The private previews below it have 512 places of their own, as one page can load 250 files at once. The tunnel has places of its own too.
 - Each password that a stranger tries costs the server 64 MiB of memory and some processor time for a moment, one after the other. `keelstead operator reset` waits up to 15 seconds for its turn. If it is still busy, run `keelstead api public --off` first.
 - Sites and previews below the panel domain, such as `app.panel.example.com`, count as the same site for a browser. They cannot read or use your session, but a hostile one can sign you out by filling up your cookies. Give sites of other people another domain.
 - People behind the same router or VPN share one count.

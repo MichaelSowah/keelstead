@@ -252,20 +252,28 @@ const (
 	panelChecks = 4
 	panelCalls  = 6
 	panelWait   = 3 * time.Second
-	// addressVisits is how many of them one customer can have.
-	addressVisits = openVisits / 2
+	// previewVisits is the same for the private previews below that address. A
+	// browser asks for up to 250 files of one page at once, and each asks here.
+	// Such a question is short, and nobody can send it slowly.
+	previewVisits = 512
+	// agentPlaces is how many questions the agent takes at once: those of the
+	// dashboard in the tunnel, the previews there, who may come in at the public
+	// address and at the previews below it, and what those ask for.
+	agentPlaces = 8 + previewChecks + 2*panelChecks + panelCalls
 )
 
-// shares counts the requests of each customer that are here.
+// shares counts the requests of each customer that are here. One can have half
+// of the places.
 type shares struct {
 	mu   sync.Mutex
+	most int
 	held map[string]int
 }
 
 func (s *shares) take(who string) bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if s.held[who] >= addressVisits {
+	if s.held[who] >= s.most {
 		return false
 	}
 	s.held[who]++
@@ -305,26 +313,47 @@ func takePlace(r *http.Request, slots chan struct{}) bool {
 	return false
 }
 
+// entrance has the places of one kind of address.
+type entrance struct {
+	visits, checks chan struct{}
+	customers      shares
+}
+
+func newEntrance(visits int) *entrance {
+	return &entrance{make(chan struct{}, visits), make(chan struct{}, panelChecks), shares{most: visits / 2, held: map[string]int{}}}
+}
+
+// belowPublic is the private name that a name below the public address stands
+// for. The agent compares the rest of the name.
+func belowPublic(r *http.Request) (string, bool) {
+	label, _, below := strings.Cut(r.Host, ".")
+	name := label + ".localhost"
+	return name, below && fromPublic(r) && site.GuardedHost(name)
+}
+
 // panelHTTP stands in front of everything. At the public address no path answers
 // before the agent said that this visitor may come in, not even a static file.
 func panelHTTP(call func(*Request) Response, next http.Handler) http.Handler {
-	customers := shares{held: map[string]int{}}
-	visits, checks := make(chan struct{}, openVisits), make(chan struct{}, panelChecks)
+	dashboard, previews := newEntrance(openVisits), newEntrance(previewVisits)
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if strings.HasSuffix(r.Host, ":"+site.PreviewPort) || len(r.Header.Values(VisitorHeader)) == 0 {
 			r.Header.Del(VisitorHeader)
 			next.ServeHTTP(w, r)
 			return
 		}
+		at := dashboard
+		if _, ok := belowPublic(r); ok {
+			at = previews
+		}
 		select {
-		case visits <- struct{}{}:
-			defer func() { <-visits }()
+		case at.visits <- struct{}{}:
+			defer func() { <-at.visits }()
 		default:
 			refuseVisit(w, Response{Code: "busy", Retry: 1})
 			return
 		}
 		res := Response{Code: "busy", Retry: 1}
-		if takePlace(r, checks) {
+		if takePlace(r, at.checks) {
 			req := Request{Action: PanelCheck, Host: r.Host}
 			describeVisitor(r, &req)
 			// Only somebody who is signed in may send something slowly.
@@ -335,7 +364,7 @@ func panelHTTP(call func(*Request) Response, next http.Handler) http.Handler {
 				}
 			}
 			res = call(&req)
-			<-checks
+			<-at.checks
 		}
 		if res.Code != "unavailable" {
 			w.Header().Set(PanelHeader, "1")
@@ -344,11 +373,11 @@ func panelHTTP(call func(*Request) Response, next http.Handler) http.Handler {
 			refuseVisit(w, res)
 			return
 		}
-		if !customers.take(res.Visitor) {
+		if !at.customers.take(res.Visitor) {
 			refuseVisit(w, Response{Code: "busy", Retry: 1})
 			return
 		}
-		defer customers.leave(res.Visitor)
+		defer at.customers.leave(res.Visitor)
 		next.ServeHTTP(w, r)
 	})
 }

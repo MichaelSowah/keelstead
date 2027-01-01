@@ -376,7 +376,7 @@ func serve(ctx context.Context, ln *net.UnixListener, uid uint32, version string
 	defer pending.Wait()
 	// Visits to private sites and the public address use slots of their own. See
 	// previewHTTP and panelHTTP.
-	slots := make(chan struct{}, 8+previewChecks+panelChecks+panelCalls)
+	slots := make(chan struct{}, agentPlaces)
 	for {
 		c, e := ln.AcceptUnix()
 		if e != nil {

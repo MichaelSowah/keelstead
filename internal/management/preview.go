@@ -103,10 +103,8 @@ func previewHTTP(call func(*Request) Response, next http.Handler) http.Handler {
 	}
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		name, ok := strings.CutSuffix(r.Host, ":"+site.PreviewPort)
-		if !ok && fromPublic(r) {
-			// Below the public address. The agent compares the rest of the name.
-			label, _, below := strings.Cut(r.Host, ".")
-			name, ok = label+".localhost", below
+		if !ok {
+			name, ok = belowPublic(r)
 		}
 		if !ok || !site.GuardedHost(name) {
 			next.ServeHTTP(w, r)
