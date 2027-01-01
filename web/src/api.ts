@@ -278,8 +278,9 @@ export function filePath(action: string, id: string, piece = 0) {
   return fileRequests[action](id, piece)
 }
 const diskEvents = ['edit', 'reset', 'create', 'rename', 'mode', 'move', 'copy', 'compress', 'extract', 'trash', 'restore', 'delete', 'empty', 'upload', 'open', 'download'].map((verb) => 'disk.' + verb)
+const toolEvents = ['firewall.on', 'firewall.off', 'firewall.add', 'firewall.edit', 'firewall.remove', 'firewall.keep', 'firewall.undo', 'service.agent', 'service.api', 'service.sftp']
 const logExports = ['all', 'application', 'access', 'errors', 'caddy', 'worker', 'cron'].map((source) => 'logs-export.' + source)
-export const auditEvents = ['stage-expiry.claimed', 'stage-expiry.blocked', 'reauth.verified', 'loopback.publish', 'preview.open', 'wordpress.login', 'cron.run', 'cron.stop', 'files.upload', 'files.cancel', 'files.check', 'files.stop', 'files.php', 'ci.key_add', 'ci.key_discard', 'ci.key_stop', 'ci.address', 'ci.commands_off', 'ci.install', 'ci.remove', 'ci.key', 'backup.deleted', 'cache.purge', 'sftp.edit', 'sftp.off', 'sftp.remove', ...diskEvents, ...logExports, ...deploymentActions.flatMap(a => [a + '.accepted', a + '.transition']), 'session.login', 'session.logout', 'register.accepted', 'register.transition', 'rollback.accepted', 'rollback.transition', 'backup.accepted', 'backup.transition', 'operator.create',
+export const auditEvents = ['stage-expiry.claimed', 'stage-expiry.blocked', 'reauth.verified', 'loopback.publish', 'preview.open', 'wordpress.login', 'cron.run', 'cron.stop', 'files.upload', 'files.cancel', 'files.check', 'files.stop', 'files.php', 'ci.key_add', 'ci.key_discard', 'ci.key_stop', 'ci.address', 'ci.commands_off', 'ci.install', 'ci.remove', 'ci.key', 'backup.deleted', 'cache.purge', 'sftp.edit', 'sftp.off', 'sftp.remove', ...toolEvents, ...diskEvents, ...logExports, ...deploymentActions.flatMap(a => [a + '.accepted', a + '.transition']), 'session.login', 'session.logout', 'register.accepted', 'register.transition', 'rollback.accepted', 'rollback.transition', 'backup.accepted', 'backup.transition', 'operator.create',
   'operator.reset', 'operator.revoke', 'sessions.revoke', 'api.enable', 'api.disable', 'two_factor.on', 'two_factor.off', 'two_factor.remove', 'denial']
 export const validAudit = (x: AuditList) => !!x && Array.isArray(x.items) && x.items.length <= 100 &&
   x.items.every((e) => !!e && typeof e.time === 'string' && !Number.isNaN(Date.parse(e.time)) &&
@@ -302,10 +303,10 @@ export const validServerBackups = (x: ServerBackups) => !!x && validBackupList(x
 // The data disk by category; null where a category was not measured in time.
 export type DiskName = 'images' | 'backups' | 'static' | 'uploads' | 'postgresql' | 'mysql' | 'other'
 export interface DiskUsage { usedBytes: number; totalBytes: number; categories: { name: DiskName; sizeBytes: number | null }[] }
-// MySQL has its own part once it is installed.
+// MySQL has its own part once it is installed, and file transfer once it is used.
 const diskNames: DiskName[] = ['images', 'backups', 'static', 'uploads', 'postgresql', 'mysql', 'other']
 const optional = <T extends { name: string }>(names: string[], items: T[]) => {
-  const expected = names.filter((name) => name !== 'mysql' || items.some((item) => item?.name === 'mysql'))
+  const expected = names.filter((name) => !['mysql', 'sftp'].includes(name) || items.some((item) => item?.name === name))
   return items.length === expected.length && items.every((item, i) => !!item && item.name === expected[i])
 }
 export const validDiskUsage = (x: DiskUsage) => !!x && Number.isSafeInteger(x.totalBytes) && x.totalBytes > 0 &&
@@ -417,7 +418,7 @@ export const validServer = (x: ServerFacts) => !!x && typeof x.hostname === 'str
   ['ubuntu-24.04', 'other'].includes(x.system) && Number.isSafeInteger(x.cpus) && x.cpus >= 1 && x.cpus <= 4096 &&
   reading(x.cpuPercent, 100) && reading(x.load1, 1e6) && validUsage(x.memory) && validUsage(x.disk)
 // The services Keelstead installs and the runtimes its sites use.
-export type ServiceName = 'caddy' | 'postgresql' | 'mysql' | 'docker' | 'agent' | 'api' | 'network'
+export type ServiceName = 'caddy' | 'postgresql' | 'mysql' | 'docker' | 'agent' | 'api' | 'sftp' | 'network'
 export interface Service { name: ServiceName; version: string; memoryBytes: number | null; state: string }
 export interface RuntimeUse { runtime: 'php' | 'go' | 'node' | 'python'; version: string; sites: number; template: boolean }
 // A server that a new database can be on. Name is what a form sends.
@@ -430,16 +431,22 @@ export interface DatabaseEngine {
   // What an administrator runs on the server to install it.
   command?: string
 }
-export interface ServiceList { services: Service[]; runtimes: RuntimeUse[]; databaseEngines: DatabaseEngine[] }
+export interface ServiceList { services: Service[]; runtimes: RuntimeUse[]; databaseEngines: DatabaseEngine[]
+  // The service that restarts now, why the last restart did not happen, and the jobs that end first.
+  restarting?: string
+  restartFailed?: string
+  running?: { operation: string; domain: string }[] }
 const engineNames = [['postgresql', 'postgresql-16'], ['mysql', 'mysql-8.0']]
 export const validEngines = (x: DatabaseEngine[]) => Array.isArray(x) && x.length === engineNames.length && x.every((e, i) => !!e &&
   e.name === engineNames[i][0] && e.engine === engineNames[i][1] && typeof e.available === 'boolean' &&
   (e.version === '' || typeof e.version === 'string' && shownVersion.test(e.version)) &&
   (e.available ? e.reason === undefined : ['not_installed', 'stopped'].includes(e.reason!)) &&
   (e.command === undefined || !e.available && typeof e.command === 'string' && /^keelstead [a-z ]{1,80}$/.test(e.command)))
-const serviceNames: ServiceName[] = ['caddy', 'postgresql', 'mysql', 'docker', 'agent', 'api', 'network']
+const serviceNames: ServiceName[] = ['caddy', 'postgresql', 'mysql', 'docker', 'agent', 'api', 'sftp', 'network']
 const shownVersion = /^[0-9]+(\.[0-9]+){0,2}(-[0-9A-Za-z.]{1,20})?$/
 export const validServices = (x: ServiceList) => !!x && Array.isArray(x.services) && Array.isArray(x.runtimes) &&
+  [x.restarting, x.restartFailed].every((v) => v === undefined || typeof v === 'string' && /^[a-z_]{1,32}$/.test(v)) &&
+  (x.running === undefined || Array.isArray(x.running) && x.running.every((j) => !!j && typeof j.operation === 'string' && typeof j.domain === 'string')) &&
   validEngines(x.databaseEngines) && optional(serviceNames, x.services) && x.services.every((v) =>
     (v.version === '' || typeof v.version === 'string' && shownVersion.test(v.version)) &&
     (v.memoryBytes === null || Number.isSafeInteger(v.memoryBytes) && v.memoryBytes >= 0) &&
@@ -668,7 +675,7 @@ export async function request<T>(path: string, signal: AbortSignal, auth?: Mutat
       ...(piece ? { 'Content-Type': 'application/octet-stream' } : {}) } : {},
     body: piece ? piece : action ? JSON.stringify(action.body) : auth?.backup ? JSON.stringify({ revision: auth.backup.revision }) : auth?.password !== undefined ? JSON.stringify({ password: auth.password, ...('code' in auth && auth.code ? { code: auth.code } : {}) }) : undefined
   })
-  if ((['logout', 'reauth', 'two-factor/confirm', 'two-factor/off'].includes(path) || path.endsWith('/cancel')) && response.status === 204) return undefined as T
+  if ((['logout', 'reauth', 'two-factor/confirm', 'two-factor/off'].includes(path) || path === 'server/services/restart' || path.endsWith('/cancel')) && response.status === 204) return undefined as T
   if (auth && 'bytes' in auth && response.ok) {
     if (!response.headers.get('Content-Type')?.startsWith('application/octet-stream')) throw new Failure()
     return await response.arrayBuffer() as T

@@ -688,6 +688,19 @@ export function useConsole(options: { allSites?: boolean; accepted?: (id: string
       throw error
     }
   }
+  // The firewall and the services of the server. The page that asked says what is
+  // wrong, also when only an administrator may do it.
+  async function toolRequest(path: 'firewall' | 'firewall/settle' | 'services/restart', signal: AbortSignal, body?: object) {
+    if (!session.value || !proof) throw new Failure(401)
+    try {
+      const result = await request<any>('server/' + path, signal, body && { proof, action: { body } })
+      signal.throwIfAborted()
+      return result
+    } catch (error) {
+      if (!signal.aborted && error instanceof Failure && (error.status === 401 || ['origin', 'csrf'].includes(error.code))) lookupFailure(error)
+      throw error
+    }
+  }
   async function twoFactorRequest(step: 'enroll'|'confirm'|'off', signal: AbortSignal, body: object) {
     if (!session.value || !proof) throw new Failure(401)
     const path = 'two-factor/' + step
@@ -714,6 +727,6 @@ export function useConsole(options: { allSites?: boolean; accepted?: (id: string
       return await request('audit/export'+(step?'/'+step:''),signal,{proof,action:{body,key}})
     }catch(e){if(!signal.aborted)lookupFailure(e);throw e}
   }
-  return { code, twoFactor, warning, refused, serverTime, twoFactorRequest, readTwoFactor, auditRequest, applicationRequest, filesRequest, diskRequest, ciRequest, backup, confirmBackup, lookupFailure, session, canLogin, password, expires, login, logout, menu, refresh, notice, busy,
+  return { code, twoFactor, warning, refused, serverTime, twoFactorRequest, readTwoFactor, auditRequest, applicationRequest, filesRequest, diskRequest, ciRequest, toolRequest, backup, confirmBackup, lookupFailure, session, canLogin, password, expires, login, logout, menu, refresh, notice, busy,
     page, pageMigrations, moreSites, site, releases, recent, domains, databases, backupList, settings, staging, server, metricHistory, services, serverBackups, storage, audit, serverSettings, range, chooseRange, job, jobs, view, chooseView, pageJobs, jobCursors, jobSize, cursors, cooldown, now, paused, idle, used }
 }

@@ -20,6 +20,7 @@ import { certificateEnd } from '../../dashboard/domainReview.js'
 import { calendarDay, Icon, sl } from '../../dashboard/model.js'
 import { serviceSite, targetLabel } from '../../dashboard/serving.js'
 import { changeView, isDatabase, isVariable } from '../changes'
+import { serverTools } from './firewall.js'
 import { databaseFrom, variablesFrom } from './records.js'
 import { siteAccess } from './access.js'
 import { createSignIn } from './signIn.js'
@@ -195,7 +196,7 @@ function diskFrom(x) {
 }
 
 // System services and runtimes from the services read. Controls stay
-// dimmed until service restarts and runtime management are connected.
+// dimmed until runtime management is connected.
 const serviceLabels = {
   caddy: ['Caddy', 'Web server'],
   postgresql: ['PostgreSQL', 'Database'],
@@ -203,6 +204,7 @@ const serviceLabels = {
   docker: ['Docker Engine', 'Containers'],
   agent: ['Keelstead agent', 'Job processing'],
   api: ['Keelstead API', 'Management'],
+  sftp: ['File transfer', 'SFTP'],
   network: ['Network isolation', 'Container firewall']
 }
 const runtimeNames = { php: 'PHP', go: 'Go', node: 'Node.js', python: 'Python' }
@@ -524,6 +526,7 @@ function liveActions({ s, curr, cli, active, tabs, serverNav, serverTabs, open, 
   rollbackRecovery({ s, c, ...ops })
   sitePhp({ s, c, curr, go: (...args) => go(...args), ...ops })
   stagingFiles({ s, go: (...args) => go(...args), deployment: (...args) => deployment(...args) })
+  serverTools({ s, c })
   const access = siteAccess({ s, c, changePassword: manageOperator })
   const oneClick = site => (site.container || site.type === 2) && !site.staging && !site.privateRecovery && site.rev > 0
   const deployment = (site, verb, ...rest) => ['restart', 'start'].includes(verb) && oneClick(site) ? updates.act(site, verb) : review(site, verb, ...rest)
