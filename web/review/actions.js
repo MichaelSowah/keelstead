@@ -1,3 +1,4 @@
+import {panelAccess} from './panelAccess.js'
 import {notifications} from './notifications.js'
 import {sampleAccounts} from './team.js'
 import {proxyModel,changeProxy} from './proxy.js'
@@ -34,6 +35,7 @@ export function reviewActions(ctx) {
   s.flow = flow
   s.access=sampleAccess(s)
   s.notifications=notifications(s)
+  s.panelAccess=panelAccess(validDomain)
   s.accounts=sampleAccounts(s,{logout,record,go})
   s.legacyAccount=location.hash.startsWith('#/sign-in/legacy')
   s.runtime=reviewRuntime(s,activate)

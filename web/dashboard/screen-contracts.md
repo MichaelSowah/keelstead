@@ -414,3 +414,7 @@ to exercise the other states. File contents stay on the computer.
 
 - NotificationSettings, SiteChecks and MetricAlerts use notifications.save(section, action, fields). Read loading, readError, section, busy, done and error. A test must return a reference in test for the exact settings accepted, never a secret. Email contains service and from, with server, port and user for SMTP. Slack is a connected flag. Failure has reason and time. Each site supplies checkInterval.
 - Events are switches. Rules have id, Metric, Threshold, Destination, Status and an optional last timestamp. The now map supplies formatted current values. Notifications is the only place to set up delivery. A missing destination takes Add alert there.
+
+## Panel access
+
+- PanelAccess reads panelAccess.command, domain, on, step, wildcard, expires, basic, user, networks, myAddress and timeout. It shows the number of enabled two-factor logins from the team. The address action sends Turn on with domain, password and any required code, or Turn off with any required code. Save carries basic, user and basicPassword when selected, networks, timeout and confirmation fields. Never return basicPassword. The review simulates certificate issuance and never opens a listener.

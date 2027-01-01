@@ -635,18 +635,7 @@ export function createModel(source) {
         ],
         { Rule: 'Custom', Family: 'IPv4', Preset: 'Custom', Protocol: 'TCP', Action: 'Allow', Source: '192.0.2.0/24' }
       )
-    if (p === 'Security' && t === 'Panel access')
-      return conf(
-        'Management access',
-        s.settings,
-        [
-          'Panel domain',
-          ['Basic authentication', enabled],
-          ['Tunnel only', ['Enabled']],
-          ['Session timeout', ['15 minutes', '30 minutes', '60 minutes']]
-        ],
-        'Private SSH tunnel only. No public listener is opened.'
-      )
+    if (p === 'Security' && t === 'Panel access')return {}
     if(p==='Users & roles')return {}
     if (p === 'Activity log' || (p === 'Security' && t === 'Audit'))
       return table(
@@ -746,7 +735,6 @@ export function createModel(source) {
       return conf('Server settings', s.settings, [
         'Hostname',
         ['Time zone', ['UTC', 'Africa/Accra', 'Europe/London', 'America/New_York']],
-        'Panel domain',
         'Server region'
       ])
     }
@@ -1011,7 +999,7 @@ export function createModel(source) {
   const ready = computed(() => {
     if (!plan || s.login) return true
     if (s.area === 'site') return plan.site.includes(s.page)
-    if (s.area==='server' && ['Users & roles','Audit trail','Notifications','Alerts'].includes(s.tab))return true
+    if (s.area==='server' && ['Users & roles','Audit trail','Notifications','Alerts','Panel access'].includes(s.tab))return true
     if (s.area === 'server') return (plan.server[s.page] || []).includes(s.tab)
     return true
   })
@@ -1021,7 +1009,7 @@ export function createModel(source) {
       : s.area === 'server'
         ? panels.value.filter((panel) => panel.title === s.tab && panel.p !== 'Jobs')
         : panels.value
-    ).map((panel) => ({ ...panel, off: !!plan && !['Audit trail','Notifications','Alerts','Users & roles'].includes(panel.title) && !plan.panels.includes(panel.title) }))
+    ).map((panel) => ({ ...panel, off: !!plan && !['Audit trail','Notifications','Alerts','Panel access','Users & roles'].includes(panel.title) && !plan.panels.includes(panel.title) }))
   )
   function selectServerTab(title) {
     if (title !== s.tab) go(s.page, null, title === serverTabs.value[0] ? '' : title)

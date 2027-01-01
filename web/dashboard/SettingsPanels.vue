@@ -1,4 +1,5 @@
 <script>
+import PanelAccess from './PanelAccess.vue'
 import MetricAlerts from './MetricAlerts.vue'
 import NotificationSettings from './NotificationSettings.vue'
 import SiteChecks from './SiteChecks.vue'
@@ -39,7 +40,7 @@ import RegistryPanel from './RegistryPanel.vue'
 import ReviewPassword from './ReviewPassword.vue'
 export default {
   inject: { runtimeAction: { default: null } },
-  components: { SiteChecks,MetricAlerts,NotificationSettings,TeamUsers, AuditFilters, ProxyRuntime, DockerRuntime, WordPressPanel, BackupSchedules, CachePolicy, SftpAccounts, TrafficRules, CloudflareReview, TrafficRestrictions, CiAccess, AccessSecrets, WritableFolders, PhpRuntimes, ReleaseSource, CronJobs, WorkerDialog, Commands, Domains, StaticSettings, RuntimeSettings, RegistryPanel, SiteResult, CataloguePanel, RuntimePanel, DashboardPanel, RecordTable, VariablesPanel, ListPager, ReviewPassword },
+  components: { PanelAccess, SiteChecks,MetricAlerts,NotificationSettings,TeamUsers, AuditFilters, ProxyRuntime, DockerRuntime, WordPressPanel, BackupSchedules, CachePolicy, SftpAccounts, TrafficRules, CloudflareReview, TrafficRestrictions, CiAccess, AccessSecrets, WritableFolders, PhpRuntimes, ReleaseSource, CronJobs, WorkerDialog, Commands, Domains, StaticSettings, RuntimeSettings, RegistryPanel, SiteResult, CataloguePanel, RuntimePanel, DashboardPanel, RecordTable, VariablesPanel, ListPager, ReviewPassword },
   setup: useDashboard,
   computed:{scheduleModel(){return this.curr ? this.curr.ops?.schedule : this.s.schedule}},
   methods: {
@@ -55,12 +56,6 @@ export default {
 </script>
 <template>
   <CloudflareReview v-if="s.area==='server'&&s.page==='Security'&&s.tab==='Firewall'" :model="s.cloudflare" :sample="!s.live" @apply="s.cloudflare.apply($event)"/>
-  <section v-if="s.area==='server' && s.page==='Security' && s.tab==='Panel access'" class="card pad taskRow bottom">
-    <strong>Two-factor login</strong>
-    <span v-if="s.access" class="badge">{{s.access.enabled?'On':'Off'}}</span>
-    <small v-if="s.access?.since">Since {{s.access.since.slice(0,10)}} UTC</small>
-    <UButton class="btn smallbtn" variant="link" :disabled="!s.access" :title="!s.access?'Not connected yet':undefined" @click="s.access.open(s.access.enabled?'disable':'enable')">Turn {{s.access?.enabled?'off':'on'}}</UButton>
-  </section>
   <RegistryPanel v-if="s.area==='server' && s.page==='Settings' && s.tab==='Integrations'" class="card bottom"
     :connected="!!s.access" v-bind="s.access||{}" @action="(...args)=>s.access.open(...args)"/>
   <AccessSecrets v-if="s.area==='server'&&s.page==='Settings'&&s.tab==='Integrations'" panels :model="s.projects" :enabled="s.access?.enabled" @open="s.projects?.open" @enable="s.access.open('enable')"/>
@@ -299,6 +294,7 @@ export default {
     <!-- What the variables wait for. Above the list, which can be long. -->
     <div v-if="title==='Variables'" id="variable-notes"></div>
     <VariablesPanel v-if="title==='Variables' && recs?.rows && !closed" :records="recs" @action="action => action.fn()" />
+    <PanelAccess v-if="title==='Panel access'" :model="s.panelAccess" :people="s.roles" :code="s.access?.enabled"/>
     <NotificationSettings v-if="title==='Notifications'" :model="s.notifications" :code="s.access?.enabled"/>
     <MetricAlerts v-if="title==='Alerts'" :model="s.notifications" :code="s.access?.enabled" @notifications="go('Settings',null,'Notifications')"/>
     <TeamUsers v-if="title==='Users & roles'" :model="s.accounts" :rows="s.roles" :sites="active" :keys="s.ci?.keys" :code="s.access?.enabled"

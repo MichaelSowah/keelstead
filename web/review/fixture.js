@@ -344,7 +344,6 @@ const state = reactive({
     Hostname: host,
     'Time zone': 'UTC',
     'Basic authentication': 'Disabled',
-    'Panel domain': 'ks-prod-01.localhost',
     'Tunnel only': 'Enabled',
     'Two-factor login': 'Disabled',
     'Session timeout': '30 minutes',

@@ -42,7 +42,7 @@ async function run(browser, width) {
     await click('Check and save',dialog)
     await see('Credential saved.')
     await click('Done',dialog)
-    await nav('server/security/panel-access')
+    await nav('account')
     await click('Turn on')
     await input('password', 'test')
     await click('Continue', dialog)
