@@ -54,7 +54,12 @@ func TestRealUFW(t *testing.T) {
 		}
 		return list[i]
 	}
-	risky := Edit{Action: "add", Rule: Rule{Name: "Closed", Port: "443", Protocol: "TCP", Family: "Both", Action: "Deny"}}
+	risky := func() Edit {
+		r := find("HTTPS")
+		id := r.ID
+		r.Name, r.Action = "Closed", "Deny"
+		return Edit{Action: "edit", ID: id, Rule: r}
+	}
 	switch step {
 	case "change":
 		docker := sh("iptables-save | grep -i docker || true")
@@ -70,6 +75,12 @@ func TestRealUFW(t *testing.T) {
 		change(Edit{Action: "on"}, true)
 		if v := look(); !v.On || !v.Waiting || !strings.Contains(sh("ufw status verbose"), "Default: deny (incoming), allow (outgoing)") {
 			t.Fatalf("%+v", v)
+		}
+		// The rule for lo above is for every port, but it opens nothing to visitors.
+		for _, port := range []string{"80/tcp", "443/tcp", "443/udp"} {
+			if added := sh("ufw show added"); !strings.Contains(added, "ufw allow "+port) {
+				t.Fatalf("%s is closed:\n%s", port, added)
+			}
 		}
 		if err := s.Settle(ctx, true); err != nil {
 			t.Fatalf("connect once more by SSH if you are connected by it: %v", err)
@@ -96,7 +107,7 @@ func TestRealUFW(t *testing.T) {
 		}
 		// Taken back at once, and back in the same order.
 		before := sh("ufw status numbered")
-		change(risky, true)
+		change(risky(), true)
 		if err := s.Settle(ctx, false); err != nil {
 			t.Fatal(err)
 		}
@@ -104,7 +115,7 @@ func TestRealUFW(t *testing.T) {
 			t.Fatalf("%s\n%s", before, now)
 		}
 	case "wait":
-		change(risky, true)
+		change(risky(), true)
 	case "undone":
 		v := look()
 		if _, ok := s.Undone(); !ok || v.Waiting || !v.On || slices.ContainsFunc(v.Rules, func(r Rule) bool { return r.Name == "Closed" }) {

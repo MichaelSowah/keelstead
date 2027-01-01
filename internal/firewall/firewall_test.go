@@ -156,6 +156,31 @@ func TestTurnOnKeepsOwnRules(t *testing.T) {
 	l.lets(away, "tcp", 443, false)
 }
 
+// A rule for every port of one interface or one address says nothing about the
+// ports that the page promises to keep open.
+func TestTurnOnBesideGeneralRules(t *testing.T) {
+	for _, own := range [][]string{{"allow", "in", "on", "lo"}, {"allow", "in", "on", "tailscale0"}, {"allow", "from", home}, {"limit", "from", home}} {
+		l := newLab(t)
+		l.UFW(own...)
+		l.on()
+		for _, from := range []string{away, six} {
+			for _, port := range []int{22, 80, 443} {
+				l.lets(from, "tcp", port, true)
+			}
+			l.lets(from, "udp", 443, true)
+			l.lets(from, "tcp", 3000, false)
+		}
+	}
+	// This one opens everything, so nothing is missing.
+	l := newLab(t)
+	l.UFW("allow", "from", "any")
+	l.on()
+	if rules := l.look().Rules; len(rules) != 1 {
+		t.Fatalf("%+v", rules)
+	}
+	l.lets(away, "tcp", 443, true)
+}
+
 // Rules for the way out, or against one address, do not open a port.
 func TestTurnOnBesideOtherRules(t *testing.T) {
 	l := newLab(t)

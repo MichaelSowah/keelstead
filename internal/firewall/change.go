@@ -220,12 +220,15 @@ func (s Service) turnedOn(ctx context.Context, now state, ipv6 bool, allowed []s
 	return to, nil
 }
 
-// opened leaves a port alone that somebody already has a rule for.
+// opened leaves a port alone that somebody already has a rule for. A rule for
+// every port counts only if it is for everybody: one for an interface such as lo,
+// or for one address, does not open the sites.
 func opened(list, more []tuple) []tuple {
 	for _, t := range more {
 		port := ports(t.Port)[0][0]
 		if !slices.ContainsFunc(list, func(x tuple) bool {
-			return x.covers(t.Proto, port) && (x.allows() || x.blocks() && x.whole() && x.from().Bits() == 0)
+			all := x.whole() && x.from().Bits() == 0
+			return x.covers(t.Proto, port) && (all || x.allows() && !x.anyPort())
 		}) {
 			list = place(list, t)
 		}
