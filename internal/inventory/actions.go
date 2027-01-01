@@ -48,7 +48,8 @@ func (s *Store) NameTaken(item site.Site, name string) (bool, error) {
 }
 
 // domainTaken knows main names, other names of a site, staging origins and the
-// names in the certificates of others. own is the site that asks, if there is one.
+// names in the certificates of others, and the public address of the dashboard.
+// own is the site that asks, if there is one.
 func domainTaken(q rowReader, domain, own string) (taken bool, err error) {
 	var v int
 	if err = q.QueryRow("PRAGMA user_version").Scan(&v); err != nil {
@@ -65,8 +66,10 @@ func nameTaken(q rowReader, name, own string) (taken bool, err error) {
 	if err = q.QueryRow(nameTakenSQL, name).Scan(&taken); err != nil || taken {
 		return taken, err
 	}
-	err = q.QueryRow(certifiedSQL, name, own).Scan(&taken)
-	return taken, err
+	if err = q.QueryRow(certifiedSQL, name, own).Scan(&taken); err != nil || taken {
+		return taken, err
+	}
+	return panelTakes(q, name)
 }
 
 // Unlike CLI registration, an identical existing site is never success.
