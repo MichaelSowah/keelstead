@@ -49,13 +49,19 @@ func TestQueueSixHistory(t *testing.T) {
 	must(t, os.Chmod(dir, 0700))
 	path := dir + "/queue.db"
 	key := vault.Generate()
-	s, e := open(path, key)
-	must(t, e)
-	defer s.db.Close()
+	s := oldStore(t, path, key)
+	// The agent of this release upgrades a queue when it opens it. So it gets a copy.
+	opened := func() (*Queue, error) {
+		to := filepath.Join(t.TempDir(), "queue.db")
+		data, e := os.ReadFile(path)
+		must(t, e)
+		must(t, os.WriteFile(to, data, 0600))
+		return Open(to, key, &fake{})
+	}
 	_, e = s.db.Exec("UPDATE control SET paused=1")
 	must(t, e)
 	a := syntheticAction(t, s, "future-verb")
-	if q, err := Open(path, key, &fake{}); err == nil {
+	if q, err := opened(); err == nil {
 		q.Close()
 		t.Fatal("dispatched unknown")
 	}
@@ -64,7 +70,7 @@ func TestQueueSixHistory(t *testing.T) {
 		t.Fatal("accepted unknown pending action")
 	}
 	must(t, s.finish(a.Job, Result{Review, "private future result"}))
-	q, e := Open(path, key, &fake{})
+	q, e := opened()
 	must(t, e)
 	defer q.Close()
 	if _, e = q.acknowledge(a.Job, false); e == nil {
@@ -79,7 +85,7 @@ func TestQueueSixHistory(t *testing.T) {
 	_, e = s.db.Exec("INSERT INTO acknowledgements VALUES(?,?)", a.Job, now())
 	must(t, e)
 	h := &readHost{fake: &fake{}, wrong: true}
-	j, e := q.managementJob(ctx, h, a.Job)
+	j, e := q.managementJob(ctx, h, everything, a.Job)
 	must(t, e)
 	raw, _ := json.Marshal(j)
 	if j.Operation != "other" || bytes.Contains(raw, []byte("private future")) {
@@ -170,7 +176,7 @@ func TestQueueSixFutureRevocationAndReuse(t *testing.T) {
 	l := newAuth(t)
 	var actor, path string
 	var gen int64
-	must(t, l.s.db.QueryRow("SELECT id,generation FROM operator").Scan(&actor, &gen))
+	must(t, l.s.db.QueryRow("SELECT id,generation FROM accounts").Scan(&actor, &gen))
 	must(t, l.s.db.QueryRow("SELECT file FROM pragma_database_list WHERE name='main'").Scan(&path))
 	path, e := filepath.EvalSymlinks(path)
 	must(t, e)
@@ -184,7 +190,7 @@ func TestQueueSixFutureRevocationAndReuse(t *testing.T) {
 		job := syntheticFor(t, l.s, op, request(op), target, actor, gen)
 		jobs = append(jobs, job.Job)
 	}
-	must(t, l.admin.Control(t.Context(), "operator.revoke"))
+	must(t, l.admin.Revoke(t.Context(), ""))
 	for _, job := range jobs {
 		state(t, l.queue, job, Cancelled)
 	}

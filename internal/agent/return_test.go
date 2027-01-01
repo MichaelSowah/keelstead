@@ -22,7 +22,7 @@ func (l *scopeLab) swap(ctx context.Context, busy map[string]string) error {
 	}
 	defer tx.Rollback()
 	r := inspect.Queries(tx)
-	if e = checkedLayout(ctx, r, currentHash); e != nil {
+	if e = checkedLayout(ctx, r, teamHash); e != nil {
 		return e
 	}
 	var v, n int
@@ -34,7 +34,7 @@ func (l *scopeLab) swap(ctx context.Context, busy map[string]string) error {
 		return e
 	}
 	var ready bool
-	if e = tx.QueryRow("SELECT paused AND NOT EXISTS(SELECT 1 FROM operator WHERE enabled) AND " + settledHistory + " FROM control").Scan(&ready); e != nil {
+	if e = tx.QueryRow("SELECT paused AND NOT EXISTS(SELECT 1 FROM active_accounts) AND " + settledHistory + " FROM control").Scan(&ready); e != nil {
 		return e
 	}
 	if !ready || len(holds) != 0 {

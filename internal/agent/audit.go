@@ -184,16 +184,25 @@ const auditPage = 100
 
 var auditOutcome = regexp.MustCompile(`^[a-z_]{1,32}$`)
 
+// ownAudit leaves out what does not belong to the sites of a person. Those who see
+// only their sites see no sign-ins, refusals and changes of accounts either.
+func ownAudit(all, own string) string {
+	return "(" + all + " OR target IN (SELECT value FROM json_each(" + own + ")))"
+}
+
+// personEvents are about an account and not about a site.
+var personEvents = regexp.MustCompile(`^(account|operator|sessions|two_factor)\.`)
+
 // auditEvents reads the newest recorded events and refused requests for the
-// dashboard. Only codes, times, revisions and IDs leave: the operator's ID
+// dashboard. Only codes, times, revisions and IDs leave: the ID of a person
 // becomes "operator", CI "ci", the local CLI "server". Unknown events are left out;
 // an unexpected outcome becomes "other".
-func (s *store) auditEvents(ctx context.Context, limit int) ([]management.AuditEvent, error) {
+func (s *store) auditEvents(ctx context.Context, v visitor, limit int) ([]management.AuditEvent, error) {
 	rows, err := s.db.QueryContext(ctx, `SELECT * FROM (
-  SELECT at,seq,actor,event,target,revision,request,job,outcome,0 FROM audit WHERE at>unixepoch()-7776000
+  SELECT at,seq,actor,event,target,revision,request,job,outcome,0 FROM audit WHERE at>unixepoch()-7776000 AND `+ownAudit("?1", "?2")+`
   UNION ALL
-  SELECT minute*60,rowid,'anonymous','denial','',0,'','',reason,total FROM denials WHERE minute>unixepoch()/60-1440
- ) ORDER BY 1 DESC,2 DESC LIMIT ?`, limit*2)
+  SELECT minute*60,rowid,'anonymous','denial','',0,'','',reason,total FROM denials WHERE minute>unixepoch()/60-1440 AND ?1
+ ) ORDER BY 1 DESC,2 DESC LIMIT ?3`, v.administrator(), v.ownList(), limit*2)
 	if err != nil {
 		return nil, err
 	}
@@ -225,7 +234,8 @@ func (s *store) auditEvents(ctx context.Context, limit int) ([]management.AuditE
 		default:
 			continue
 		}
-		if !backup.ValidID(e.Target) {
+		// The page takes a target for a site.
+		if !backup.ValidID(e.Target) || personEvents.MatchString(e.Event) {
 			e.Target = ""
 		}
 		if e.Backup != "" && !backup.ValidID(e.Backup) {

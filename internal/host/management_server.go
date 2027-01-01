@@ -71,16 +71,6 @@ func (m SiteManager) ManagementServerSettings(ctx context.Context) (out manageme
 	return out, err
 }
 
-// InventorySchema answers the agent's question about two-factor login. It only
-// reads.
-func (m SiteManager) InventorySchema(ctx context.Context) (v int, err error) {
-	err = m.inventoryContext(ctx, false, func(db *inventory.Store, _ inventory.Server) error {
-		v, err = db.BackupSchema()
-		return err
-	})
-	return v, err
-}
-
 func memoryUsage() *management.Usage {
 	f, err := os.Open(filepath.Join(procDir, "meminfo"))
 	if err != nil {

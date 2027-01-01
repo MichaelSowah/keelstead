@@ -27,8 +27,9 @@ var version = agent.Version
 var usage = `Keelstead — single-server host management
 
   keelstead api enable|disable
-  keelstead operator create|reset|revoke
-  keelstead operator two-factor --remove
+  keelstead operator list
+  keelstead operator create|reset|revoke [EMAIL]
+  keelstead operator two-factor --remove [EMAIL]
   keelstead audit export [--purge]
   keelstead queue export --to=5 --output=NEW_DIRECTORY
   keelstead agent status|pause|resume

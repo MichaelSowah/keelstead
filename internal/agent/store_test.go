@@ -17,23 +17,21 @@ import (
 func TestQueueVersionAndLegacyUpgrade(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "queue.db")
 	key := vault.Generate()
-	q, e := Open(path, key, &fake{})
-	must(t, e)
+	q := oldAgent(t, path, key, &fake{})
 	checkVersion := func(db *sql.DB) {
 		t.Helper()
 		var v int
 		must(t, db.QueryRow("PRAGMA user_version").Scan(&v))
-		if v != queueSchemaVersion {
+		if v != teamSchemaVersion {
 			t.Fatal(v)
 		}
 	}
-	checkVersion(q.store.db)
 	must(t, q.pause(true))
 	r := request("migrate")
 	j := submit(t, q, r)
-	_, e = q.store.db.Exec("PRAGMA user_version=0")
+	_, e := q.store.db.Exec("PRAGMA user_version=0")
 	must(t, e)
-	must(t, q.Close())
+	must(t, q.store.db.Close())
 
 	q, e = Open(path, key, &fake{})
 	must(t, e)
@@ -95,14 +93,13 @@ func TestQueueUpgradeAndTwoExecutorRecovery(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "queue.db")
 	key := vault.Generate()
 	f := &fake{recovered: Result{Review, "interrupted"}}
-	q, e := Open(path, key, f)
-	must(t, e)
+	q := oldAgent(t, path, key, f)
 	a := submit(t, q, request("backup"))
 	b := submit(t, q, request("migrate"))
 	c := submit(t, q, request("backup"))
-	_, e = q.store.db.Exec("DROP INDEX executor_by_kind; CREATE UNIQUE INDEX single_executor ON requests((1)) WHERE state IN ('waiting','running'); PRAGMA user_version=1")
+	_, e := q.store.db.Exec("DROP INDEX executor_by_kind; CREATE UNIQUE INDEX single_executor ON requests((1)) WHERE state IN ('waiting','running'); PRAGMA user_version=1")
 	must(t, e)
-	must(t, q.Close())
+	must(t, q.store.db.Close())
 	q, e = Open(path, key, f)
 	must(t, e)
 	_, e = q.store.db.Exec("UPDATE requests SET state='running' WHERE id IN (?,?)", a.ID, b.ID)

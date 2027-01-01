@@ -45,9 +45,13 @@ const (
 	authorizedData = `actor<>'local-root' AND finished='' AND payload IS NOT NULL AND EXISTS(
  SELECT 1 FROM api_actions a WHERE a.job=requests.id AND a.actor=requests.actor AND a.operation=requests.operation
  AND a.fingerprint=requests.fingerprint AND a.state=requests.state AND ` + allowedActor + `)`
-	// CI has no operator. Its key is asked by the host, again and again. The host
-	// asks for its own jobs whether they are still wanted.
-	allowedActor = `(a.actor IN ('` + CIActor + `','` + OwnActor + `') OR EXISTS(SELECT 1 FROM operator o WHERE o.id=a.actor AND o.enabled=1 AND o.generation=a.generation))`
+	// A job needs the account that asked for it, unchanged since then. Every
+	// change of an account moves its generation. What already ran at that moment
+	// is in finishing and may end, unless root closed the dashboard or ended all
+	// sessions. CI has no account. Its key is asked by the host, again and again.
+	// The host asks for its own jobs whether they are still wanted.
+	allowedActor = `(a.actor IN ('` + CIActor + `','` + OwnActor + `') OR EXISTS(SELECT 1 FROM active_accounts o WHERE o.id=a.actor AND o.generation=a.generation)
+ OR EXISTS(SELECT 1 FROM finishing f JOIN access ON access.enabled=1 WHERE f.job=a.job))`
 	claimAllowed = `(SELECT paused=0 FROM control WHERE singleton=1) AND NOT EXISTS(SELECT 1 FROM dispatch_block)`
 )
 

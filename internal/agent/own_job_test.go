@@ -96,7 +96,7 @@ func TestOwnJob(t *testing.T) {
 		t.Fatal(err)
 	}
 	l.check(updateBody(r), "change_pending")
-	shown, err := l.queue.managementJob(t.Context(), h, j.ID)
+	shown, err := l.queue.managementJob(t.Context(), h, everything, j.ID)
 	if err != nil || shown.Source != "keelstead" || shown.CanCancel {
 		t.Fatalf("%+v %v", shown, err)
 	}
@@ -105,7 +105,7 @@ func TestOwnJob(t *testing.T) {
 	if !strings.Contains(out.String(), `"actor":"keelstead","event":"update.accepted"`) || strings.Contains(out.String(), OwnActor) {
 		t.Fatal(out.String())
 	}
-	events, err := l.queue.store.auditEvents(t.Context(), 100)
+	events, err := l.queue.store.auditEvents(t.Context(), everything, 100)
 	must(t, err)
 	if at := slices.IndexFunc(events, func(e management.AuditEvent) bool { return e.Event == "update.accepted" }); at < 0 || events[at].Actor != "keelstead" && events[at].Actor != "server" {
 		t.Fatalf("%+v", events)

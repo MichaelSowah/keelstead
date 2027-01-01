@@ -26,7 +26,7 @@ func newScopes(t *testing.T) *scopeLab {
 	l.second.Environment = uuid.NewString()
 	l.stage.Environment = uuid.NewString()
 	l.stage.Source = &UploadSource{Version: 1, Production: l.first.Environment, ProductionRevision: 2, Baseline: uuid.NewString()}
-	must(t, l.s.db.QueryRow("SELECT id,generation FROM operator").Scan(&l.actor, &l.generation))
+	must(t, l.s.db.QueryRow("SELECT id,generation FROM accounts").Scan(&l.actor, &l.generation))
 	return l
 }
 

@@ -12,11 +12,11 @@ import (
 )
 
 const ownedRequest = `actor<>'local-root' AND EXISTS(
-SELECT 1 FROM operator o JOIN (
+SELECT 1 FROM active_accounts o JOIN (
  SELECT actor,generation,job,fingerprint,state FROM api_actions
  UNION ALL SELECT actor,generation,job,fingerprint,state FROM api_backups
 ) x ON x.generation=o.generation AND x.actor=o.id
-WHERE o.enabled=1 AND x.job=requests.id AND requests.actor=x.actor AND x.state=requests.state AND x.fingerprint=requests.fingerprint)`
+WHERE x.job=requests.id AND requests.actor=x.actor AND x.state=requests.state AND x.fingerprint=requests.fingerprint)`
 const withdrawable = `state IN ('queued','waiting') AND NOT EXISTS(SELECT 1 FROM dispatch_block WHERE request_id=requests.id) AND started='' AND finished='' AND ` + ownedRequest
 
 var errClaimed = errors.New("job already claimed")

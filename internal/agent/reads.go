@@ -11,6 +11,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"math"
 	"regexp"
 	"slices"
@@ -77,6 +78,10 @@ func (a *authenticator) read(ctx context.Context, r management.Request) (managem
 	if !ok {
 		return res, errors.New("inventory unavailable")
 	}
+	v, known := visiting(ctx)
+	if !known {
+		return res, errors.New("no account")
+	}
 	catalogue := management.CatalogueRead(r.Action)
 	list := r.Action == "environments" || r.Action == "jobs"
 	// The catalogue validates its own scope, keep count and cursor.
@@ -111,7 +116,7 @@ func (a *authenticator) read(ctx context.Context, r management.Request) (managem
 			}
 		}
 		var page management.Page
-		page.Items, err = reader.ManagementList(ctx, after, pageSize+1)
+		page.Items, err = ownSites(ctx, reader, v, after, pageSize+1)
 		if len(page.Items) > pageSize {
 			page.Items = page.Items[:pageSize]
 			page.NextCursor = a.cursor(actor, page.Items[pageSize-1].ID)
@@ -206,6 +211,9 @@ func (a *authenticator) read(ctx context.Context, r management.Request) (managem
 		res.Code = r.Action
 	case management.CIAccessRead, management.CIKeysRead:
 		res, err = a.ciRead(ctx, r)
+		if res.CIKeys != nil {
+			res.CIKeys.Items = slices.DeleteFunc(res.CIKeys.Items, func(k management.SiteCIKey) bool { return !v.sees(k.EnvironmentID) })
+		}
 	case management.SFTPRead:
 		res, err = a.sftpRead(ctx, r.Target)
 	case "commands":
@@ -262,7 +270,7 @@ func (a *authenticator) read(ctx context.Context, r management.Request) (managem
 		res.ServerSettings = &settings
 	case "audit":
 		var list management.AuditList
-		list.Items, err = a.queue.store.auditEvents(ctx, auditPage)
+		list.Items, err = a.queue.store.auditEvents(ctx, v, auditPage)
 		res.Audit = &list
 	case "server_backups":
 		var list management.ServerBackups
@@ -282,7 +290,13 @@ func (a *authenticator) read(ctx context.Context, r management.Request) (managem
 		res.Server = &facts
 	case "recent_releases":
 		var list management.RecentReleases
-		list.Items, err = reader.ManagementRecentReleases(ctx, pageSize)
+		if v.administrator() {
+			list.Items, err = reader.ManagementRecentReleases(ctx, pageSize)
+		} else if own, ok := reader.(ownReleases); ok {
+			list.Items, err = own.ManagementOwnReleases(ctx, slices.Collect(maps.Keys(v.own)), pageSize)
+		} else {
+			err = errors.New("the releases of one person are unavailable")
+		}
 		if list.Items == nil {
 			list.Items = []management.SiteRelease{}
 		}
@@ -308,14 +322,14 @@ func (a *authenticator) read(ctx context.Context, r management.Request) (managem
 			}
 		}
 		scan, cancel := context.WithTimeout(ctx, historyBudget)
-		res.Jobs, err = a.queue.jobHistory(scan, reader, view, size, before, func(id string) string { return a.jobCursor(d, key, id) })
+		res.Jobs, err = a.queue.jobHistory(scan, reader, v, view, size, before, func(id string) string { return a.jobCursor(d, key, id) })
 		cancel()
 	case "activity":
 		scan, cancel := context.WithTimeout(ctx, historyBudget)
 		res.Jobs, err = a.queue.siteActivity(scan, reader, r.Target)
 		cancel()
 	case "job":
-		res.Job, err = a.queue.managementJob(ctx, reader, r.Target)
+		res.Job, err = a.queue.managementJob(ctx, reader, v, r.Target)
 	}
 	if errors.Is(err, site.ErrMissing) {
 		return a.deny(ctx, "not_found"), nil
@@ -427,8 +441,34 @@ func startsVersion(op string) bool {
 	return op == "update" || op == "setup" || op == "setup-continue" || management.StageVerb(op) == "launch"
 }
 
-// managementJob reads any queue job for the main administrator. A dashboard
-// backup whose queue row is gone falls back to its own attribution record.
+// ownReleases lists the newest releases of some sites.
+type ownReleases interface {
+	ManagementOwnReleases(ctx context.Context, sites []string, limit int) ([]management.SiteRelease, error)
+}
+
+// ownSites reads pages of the list until it has enough sites of this person.
+func ownSites(ctx context.Context, reader managementReader, v visitor, after string, limit int) ([]management.SiteItem, error) {
+	if v.administrator() {
+		return reader.ManagementList(ctx, after, limit)
+	}
+	var out []management.SiteItem
+	for {
+		items, err := reader.ManagementList(ctx, after, limit)
+		if err != nil {
+			return nil, err
+		}
+		for _, item := range items {
+			if v.sees(item.ID) {
+				out = append(out, item)
+			}
+		}
+		if len(items) < limit || len(out) >= limit {
+			return out[:min(len(out), limit)], nil
+		}
+		after = items[len(items)-1].ID
+	}
+}
+
 // folderResult reads what a job says about a folder. Only a copy to staging also
 // names the file that it stopped at.
 func folderResult(op, result string) (code, path string) {
@@ -441,7 +481,9 @@ func folderResult(op, result string) (code, path string) {
 	return result, path
 }
 
-func (q *Queue) managementJob(ctx context.Context, reader managementReader, id string) (*management.JobStatus, error) {
+// managementJob reads a job that the person may see. A dashboard backup whose queue
+// row is gone falls back to its own attribution record.
+func (q *Queue) managementJob(ctx context.Context, reader managementReader, v visitor, id string) (*management.JobStatus, error) {
 	var h historyRow
 	err := q.store.db.QueryRowContext(ctx, historySelect+` WHERE r.id=?`, BackupStorageFailure, id).Scan(h.dest()...)
 	if errors.Is(err, sql.ErrNoRows) {
@@ -465,7 +507,7 @@ func (q *Queue) managementJob(ctx context.Context, reader managementReader, id s
 	b := Binding{Server: h.server, Inventory: h.inventory, Environment: h.environment}
 	out := management.JobStatus{JobSummary: h.summary(active), WaitCode: "none"}
 	if h.state == "queued" || h.state == "waiting" {
-		if e := q.store.db.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM requests WHERE id=? AND `+withdrawable+`)`, id).Scan(&out.CanCancel); e != nil {
+		if e := q.store.db.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM requests WHERE id=? AND actor=? AND `+withdrawable+`)`, id, v.id).Scan(&out.CanCancel); e != nil {
 			return nil, e
 		}
 	}
@@ -629,7 +671,7 @@ func (q *Queue) managementJob(ctx context.Context, reader managementReader, id s
 			out.CommittedRevision = 1
 		}
 	}
-	if active {
+	if active && v.may(rightLogs) { // Commands print what an application logs.
 		if out.Commands, err = commandResults(ctx, reader, id, h.operation); err != nil {
 			return nil, err
 		}

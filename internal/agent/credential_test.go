@@ -71,7 +71,7 @@ type credentialLab struct {
 
 func newCredentialLab(t *testing.T) *credentialLab {
 	l, f, r := actionLab(t)
-	x := &credentialLab{host: &credentialsHost{factorHost: &factorHost{actionFixture: f, schemaHost: schemaHost{schema: 31}}}}
+	x := &credentialLab{host: &credentialsHost{factorHost: &factorHost{actionFixture: f}}}
 	x.host.use.Registry = "ghcr.io"
 	l.queue.host = x.host
 	l.at = time.Unix(l.at.Unix()/codePeriod*codePeriod+10, 0)
@@ -118,7 +118,7 @@ func (x *credentialLab) noToken(shown ...any) {
 	var audit bytes.Buffer
 	must(x.t, x.s.denied.flush(x.s.db))
 	must(x.t, x.admin.Export(x.t.Context(), &audit))
-	events, err := x.s.auditEvents(x.t.Context(), auditPage)
+	events, err := x.s.auditEvents(x.t.Context(), everything, auditPage)
 	must(x.t, err)
 	data, err := json.Marshal(append(shown, events))
 	must(x.t, err)
@@ -148,7 +148,6 @@ func (x *credentialLab) noToken(shown ...any) {
 // login is on.
 func TestCredentialAdmission(t *testing.T) {
 	x := newCredentialLab(t)
-	x.host.schema = 30
 	x.host.refusal = Refusal("upgrade_required")
 	if res := x.ask("credential-add_preview", "", addBody, "upgrade_required"); res.Command != UpgradeCommand {
 		t.Fatal(res.Command)
@@ -221,7 +220,7 @@ func admitCredential(t *testing.T, on bool) {
 	state(t, x.queue, j.ID, Success)
 	assertCount(t, x.s.db, 1, "requests WHERE id=? AND payload IS NULL", j.ID)
 	assertCount(t, x.s.db, 1, "audit WHERE event='credential-add.accepted'")
-	status, err := x.queue.managementJob(t.Context(), &readHost{binding: j.Binding}, j.ID)
+	status, err := x.queue.managementJob(t.Context(), &readHost{binding: j.Binding}, everything, j.ID)
 	must(t, err)
 	x.noToken(status)
 }

@@ -182,7 +182,7 @@ func TestGlobalDelayResetAndRecovery(t *testing.T) {
 	must(t, l.admin.password(t.Context(), true, []byte(testPassword), testHash))
 	l.check(read, "challenge")
 	read.Session = l.check(l.credentials(), "login_ok").Token
-	must(t, l.admin.Control(t.Context(), "operator.revoke"))
+	must(t, l.admin.Revoke(t.Context(), ""))
 	l.check(read, "challenge")
 	read.Session = l.check(l.credentials(), "login_ok").Token
 	must(t, l.admin.Control(t.Context(), "api.disable"))
@@ -193,7 +193,7 @@ func TestHashIsolationAndRevocationRace(t *testing.T) {
 	l := newAuth(t)
 	l.hash = func(ctx context.Context, s, p []byte) ([]byte, error) {
 		l.check(l.credentials(), "busy")
-		must(t, l.admin.Control(ctx, "operator.revoke"))
+		must(t, l.admin.Revoke(ctx, ""))
 		return testHash(ctx, s, p)
 	}
 	l.check(l.credentials(), "unavailable")

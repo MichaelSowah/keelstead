@@ -225,6 +225,6 @@ func TestJobHistoryCursorBinding(t *testing.T) {
 	}
 	r.Cursor = ""
 	l.check(r, "jobs")
-	must(t, l.admin.Control(t.Context(), "operator.revoke"))
+	must(t, l.admin.Revoke(t.Context(), ""))
 	l.check(r, "session")
 }

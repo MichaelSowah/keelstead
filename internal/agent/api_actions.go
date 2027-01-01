@@ -389,8 +389,7 @@ func (a *authenticator) acceptAction(ctx context.Context, r management.Request, 
 	}
 	defer tx.Rollback()
 	v.Accepted = a.now().Unix()
-	err = tx.QueryRowContext(ctx, `SELECT generation FROM operator CROSS JOIN sessions
- WHERE id=? AND enabled=1 AND digest=? AND issued>? AND seen>?`, v.Actor, d[:], v.Accepted-int64(maxLife.Seconds()), v.Accepted-int64(idleLife.Seconds())).Scan(&v.Generation)
+	v.Generation, err = stillAllowed(ctx, tx, d, v.Actor, v.Accepted)
 	if errors.Is(err, sql.ErrNoRows) || a.authority() != r.Host {
 		return a.deny(ctx, "session"), nil
 	}
@@ -492,7 +491,7 @@ func (a *authenticator) acceptAction(ctx context.Context, r management.Request, 
 	if !coded && management.CodeWhileOn(input.Operation) {
 		// The caller asked already. Ask again inside the transaction, so that
 		// turning two-factor login on cannot slip in between.
-		f, e := a.s.factor(ctx, tx)
+		f, e := a.s.factor(ctx, tx, v.Actor)
 		if e != nil {
 			return empty, e
 		}

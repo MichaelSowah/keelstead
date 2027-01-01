@@ -156,7 +156,7 @@ func (a *authenticator) handleDeployment(ctx context.Context, r management.Reque
 	}
 	p.Requires = management.Requires(p)
 	if management.CodeWhileOn(op) {
-		f, e := a.s.factor(ctx, a.s.db)
+		f, e := a.s.factor(ctx, a.s.db, actor)
 		if e != nil {
 			return empty, e
 		}

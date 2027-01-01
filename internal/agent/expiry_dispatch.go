@@ -51,19 +51,15 @@ func (s *store) describeExpiry(ctx context.Context, p *management.Staging, now i
 		return nil
 	}
 	p.Expiry = "scheduled"
-	var status, actor string
-	if e = tx.QueryRowContext(ctx, "SELECT actor FROM api_actions WHERE job=?", policy).Scan(&actor); e != nil {
-		return e
-	}
-	e = tx.QueryRowContext(ctx, "SELECT state FROM api_actions WHERE key_hash=? AND actor=?", s.claimKey(actor, policy), actor).Scan(&status)
+	claim, status, e := s.claimOf(ctx, tx, f.stage, policy)
 	switch {
-	case e == nil:
+	case e != nil:
+		return e
+	case claim != "":
 		p.Expiry = "blocked"
 		if !terminal(status) {
 			p.Expiry = "retiring"
 		}
-	case !errors.Is(e, sql.ErrNoRows):
-		return e
 	case due <= now:
 		p.Expiry = "overdue"
 		var held bool
@@ -75,6 +71,27 @@ func (s *store) describeExpiry(ctx context.Context, p *management.Staging, now i
 		}
 	}
 	return nil
+}
+
+// claimOf finds the automatic retirement that a policy started, whoever answered
+// for the policy then.
+func (s *store) claimOf(ctx context.Context, tx *sql.Tx, stage, policy string) (job, state string, err error) {
+	rows, err := tx.QueryContext(ctx, "SELECT job,state,actor,key_hash FROM api_actions WHERE operation='stage-retire' AND environment=?", stage)
+	if err != nil {
+		return "", "", err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var id, now, actor string
+		var key []byte
+		if err = rows.Scan(&id, &now, &actor, &key); err != nil {
+			return "", "", err
+		}
+		if hmac.Equal(key, s.claimKey(actor, policy)) {
+			return id, now, rows.Err()
+		}
+	}
+	return "", "", rows.Err()
 }
 
 // Withdraw a queued automatic retirement in the same transaction as
@@ -89,12 +106,8 @@ func (q *Queue) fenceClaim(ctx context.Context, tx *sql.Tx, v actionRow) (string
 	if e != nil {
 		return "", e
 	}
-	var id, state string
-	e = tx.QueryRowContext(ctx, `SELECT job,state FROM api_actions WHERE actor=? AND key_hash=? AND operation='stage-retire' AND environment=?`, v.Actor, q.store.claimKey(v.Actor, policy), v.Environment).Scan(&id, &state)
-	if errors.Is(e, sql.ErrNoRows) {
-		return "", nil
-	}
-	if e != nil || terminal(state) {
+	id, state, e := q.store.claimOf(ctx, tx, *v.Environment, policy)
+	if e != nil || id == "" || terminal(state) {
 		return "", e
 	}
 	if state == "running" {
@@ -142,14 +155,18 @@ func (q *Queue) claimExpiry(ctx context.Context, policy string, p management.Dep
 	if e != nil || current != policy {
 		return errAction
 	}
-	var a actionRow
+	a := actionRow{Job: policy}
 	if e = tx.QueryRowContext(ctx, "SELECT actor,generation FROM api_actions WHERE job=?", policy).Scan(&a.Actor, &a.Generation); e != nil {
 		return e
 	}
-	var used, busy bool
-	if e = tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM api_actions WHERE actor=? AND key_hash=?)`, a.Actor, key).Scan(&used); e != nil || used {
+	if a, _, e = s.policyOwner(ctx, tx, a); e != nil {
 		return e
 	}
+	a.Job = ""
+	if claimed, _, e := s.claimOf(ctx, tx, b.Environment, policy); e != nil || claimed != "" {
+		return e
+	}
+	var busy bool
 	if e = tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM requests WHERE state IN `+unfinishedStates+` AND
  (`+wholeSQL+` OR json_extract(binding,'$.Environment') IN (?1,?2) OR `+peerSQL+` IN (?1,?2)))
  OR EXISTS(SELECT 1 FROM (`+holdsSQL+`) WHERE whole OR environment IN ('',?1,?2) OR stage IN (?1,?2))
@@ -269,7 +286,8 @@ func (q *Queue) deadlines(ctx context.Context, at int64) (items []deadlineCandid
  SELECT environment,job,state,operation,accepted+86400*(CASE operation
  WHEN 'stage-expire-7' THEN 7 WHEN 'stage-expire-14' THEN 14 WHEN 'stage-expire-30' THEN 30 END) AS due,
  row_number() OVER(PARTITION BY environment ORDER BY accepted DESC) AS n
- FROM api_actions WHERE operation GLOB 'stage-expire-*' AND EXISTS(SELECT 1 FROM operator o WHERE enabled AND o.id=actor AND o.generation=api_actions.generation))
+ FROM api_actions WHERE operation GLOB 'stage-expire-*' AND EXISTS(SELECT 1 FROM active_accounts o
+ LEFT JOIN expiry_owners t ON t.policy=api_actions.job WHERE o.id=coalesce(t.account,api_actions.actor) AND o.generation=coalesce(t.generation,api_actions.generation)))
  SELECT environment,job,due FROM ranked WHERE n=1 AND state='succeeded' AND due<=?
  AND NOT EXISTS(SELECT 1 FROM audit a WHERE a.request=ranked.job AND a.event IN ('stage-expiry.claimed','stage-expiry.blocked'))
  ORDER BY due,job LIMIT 16`, at)
@@ -357,11 +375,6 @@ func (s *store) policyAlerts(ctx context.Context, items []management.SiteItem, n
 		return e
 	}
 	defer tx.Rollback()
-	var actor string
-	var generation int64
-	if e = tx.QueryRowContext(ctx, "SELECT id,generation FROM operator").Scan(&actor, &generation); e != nil {
-		return e
-	}
 	rows, e := tx.QueryContext(ctx, actionJobs+` AND id IN (
  SELECT job FROM (SELECT job,row_number() OVER(PARTITION BY environment ORDER BY accepted DESC) AS n
  FROM api_actions WHERE operation GLOB 'stage-expire-*' AND environment IN (SELECT value FROM json_each(?))) WHERE n=1)`, string(raw))
@@ -369,11 +382,18 @@ func (s *store) policyAlerts(ctx context.Context, items []management.SiteItem, n
 		return e
 	}
 	defer rows.Close()
+	var policies []actionRow
 	for rows.Next() {
 		a, e := verifiedRow(rows, s)
 		if e != nil || a.Environment == nil {
 			return errAction
 		}
+		policies = append(policies, a)
+	}
+	if e = errors.Join(rows.Err(), rows.Close()); e != nil {
+		return e
+	}
+	for _, a := range policies {
 		i, ok := positions[*a.Environment]
 		if !ok {
 			return errAction
@@ -382,11 +402,15 @@ func (s *store) policyAlerts(ctx context.Context, items []management.SiteItem, n
 		if !terminal(a.State) {
 			continue
 		}
-		if !known || !s.provenExpiry(a) || days > 0 && (a.Actor != actor || a.Generation != generation) {
+		_, answers, e := s.policyOwner(ctx, tx, a)
+		if e != nil {
+			return errAction
+		}
+		if !known || !s.provenExpiry(a) || days > 0 && !answers {
 			items[i].ExpiryAlert = "renew"
 		} else if days > 0 && a.Accepted+days*86400 <= now {
 			items[i].ExpiryAlert = "overdue"
 		}
 	}
-	return rows.Err()
+	return nil
 }

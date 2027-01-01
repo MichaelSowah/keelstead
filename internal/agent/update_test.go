@@ -162,7 +162,7 @@ func TestUpdateJobRead(t *testing.T) {
 	h := &stageHost{readHost: &readHost{binding: queued.Binding}, release: uuid.NewString()}
 	read := func() *management.JobStatus {
 		t.Helper()
-		j, e := l.queue.managementJob(t.Context(), h, id)
+		j, e := l.queue.managementJob(t.Context(), h, person(t, l.s), id)
 		must(t, e)
 		return j
 	}
@@ -267,7 +267,7 @@ func TestStoppedPromotionRead(t *testing.T) {
 		must(t, e)
 		_, e = l.s.db.Exec("UPDATE api_actions SET state=?,outcome=? WHERE job=?", c.state, c.result, id)
 		must(t, e)
-		j, e := l.queue.managementJob(t.Context(), h, id)
+		j, e := l.queue.managementJob(t.Context(), h, person(t, l.s), id)
 		must(t, e)
 		if j.ResultCode != c.code || j.Cause != c.cause || j.SafetyBackup != c.backup || j.CommittedRevision != 0 {
 			t.Errorf("%+v: %+v", c, j)
@@ -302,17 +302,17 @@ func TestMigratingUpdateRead(t *testing.T) {
 	queued, e := l.s.lookup(id)
 	must(t, e)
 	h := &stageHost{readHost: &readHost{binding: queued.Binding}, release: uuid.NewString(), migrate: true}
-	j, e := l.queue.managementJob(t.Context(), h, id)
+	j, e := l.queue.managementJob(t.Context(), h, person(t, l.s), id)
 	must(t, e)
 	if h.asked[1] != true || h.asked[4] != true || j.SafetyBackup != h.release || j.Kept != nil {
 		t.Fatal(h.asked, j.SafetyBackup, j.Kept)
 	}
 	h.kept = []management.KeptWarning{{Folder: "storage", Count: 3, NotSaved: 1, Changed: 2}}
-	if j, e = l.queue.managementJob(t.Context(), h, id); e != nil || !reflect.DeepEqual(j.Kept, h.kept) || j.KeptMore != 1 {
+	if j, e = l.queue.managementJob(t.Context(), h, person(t, l.s), id); e != nil || !reflect.DeepEqual(j.Kept, h.kept) || j.KeptMore != 1 {
 		t.Fatal(j, e)
 	}
 	h.migrate = false
-	if j, e = l.queue.managementJob(t.Context(), h, id); e != nil || j.SafetyBackup != "" {
+	if j, e = l.queue.managementJob(t.Context(), h, person(t, l.s), id); e != nil || j.SafetyBackup != "" {
 		t.Fatal(j, e)
 	}
 }

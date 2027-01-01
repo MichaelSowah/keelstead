@@ -25,6 +25,8 @@ const (
 	maxLife        = 12 * time.Hour
 	challengeLife  = 5 * time.Minute
 	challengeLimit = 256
+	// failureLife is how long wrong passwords are remembered.
+	failureLife = 5 * time.Minute
 )
 
 type challenge struct {
@@ -43,6 +45,10 @@ type authenticator struct {
 	reviews    map[[32]byte]reviewedAction
 	grants     map[[32]byte]verificationGrant
 	previews   previews
+	// known has the generation that the account of a session had at its last
+	// request, and senders who sent a file that is still on its way.
+	known   map[[32]byte]int64
+	senders map[string]string
 	// enrollments holds the keys for two-factor login nobody confirmed yet.
 	enrollments map[[32]byte]enrollment
 	// logReads admits one log read at a time across all sessions.
@@ -131,6 +137,18 @@ func (a *authenticator) handle(ctx context.Context, r management.Request) manage
 	if len(r.Code) != 0 && r.Action != "login" && r.Action != "reauth" && r.Action != "two_factor_confirm" && r.Action != "two_factor_off" {
 		r.Action = "invalid"
 	}
+	if r.Email != "" && r.Action != "login" {
+		r.Action = "invalid"
+	}
+	// Nobody gets past this without an entry in the table of rights.
+	ctx, res, err = a.admit(ctx, r)
+	if err != nil || res.Code != "" {
+		if err != nil {
+			res = a.deny(ctx, "unavailable")
+		}
+		res.ID = id
+		return res
+	}
 	if deploy {
 		res, err = a.handleDeployment(ctx, r)
 	} else {
@@ -202,6 +220,82 @@ func asksCode(r management.Request) bool {
 	return r.Action == "login" || r.Action == "two_factor_off" || r.Action == "reauth" && (len(r.Code) != 0 || management.CodeWhileOn(r.Verification.Operation))
 }
 
+// signer is the account that a password is checked against. id is empty for an email
+// that nobody has, which takes the same way and gets the same answers.
+type signer struct {
+	id                                string
+	generation, failures, last, retry int64
+	salt, verifier                    []byte
+	// unknown is the digest of an email without an account.
+	unknown []byte
+	// named says that the email came with the password. Then no answer may tell
+	// whether this email has an account, unless password and code are both right.
+	named bool
+}
+
+// signer finds the account. An empty code means that there is one to check.
+func (a *authenticator) signer(ctx context.Context, r management.Request) (p signer, code string, err error) {
+	const row = "SELECT a.id,a.generation,a.salt,a.verifier,a.failures,a.last_failure,a.retry FROM accounts a JOIN active_accounts o ON o.id=a.id WHERE "
+	scan := func(where string, args ...any) error {
+		return a.s.db.QueryRowContext(ctx, row+where, args...).Scan(&p.id, &p.generation, &p.salt, &p.verifier, &p.failures, &p.last, &p.retry)
+	}
+	if r.Action != "login" {
+		d := digest(r.Session)
+		if err = scan("a.id=(SELECT account FROM sessions WHERE digest=?)", d[:]); errors.Is(err, sql.ErrNoRows) {
+			return p, "session", nil
+		}
+		return p, "", err
+	}
+	var open, named bool
+	if err = a.s.db.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM access WHERE enabled=1),EXISTS(SELECT 1 FROM accounts WHERE email<>'')").Scan(&open, &named); err != nil {
+		return p, "", err
+	}
+	if !open {
+		return p, "", errors.New("management is off")
+	}
+	if r.Email == "" {
+		if named {
+			return p, "invalid", nil
+		}
+		// The one account from before there were more has no email yet.
+		return p, "", scan("a.email=''")
+	}
+	email, err := CleanEmail(r.Email)
+	if err != nil {
+		return p, "invalid", nil
+	}
+	p.named = true
+	if err = scan("a.email=?", email); !errors.Is(err, sql.ErrNoRows) {
+		return p, "", err
+	}
+	p.salt, p.verifier = a.s.mac("login/salt/v1", []byte(email))[:16], make([]byte, sha256.Size)
+	p.unknown = a.s.mac("login/email/v1", []byte(email))
+	err = a.s.db.QueryRowContext(ctx, "SELECT failures,last_failure,retry FROM unknown_logins WHERE email=?", p.unknown).Scan(&p.failures, &p.last, &p.retry)
+	if errors.Is(err, sql.ErrNoRows) {
+		err = nil
+	}
+	return p, "", err
+}
+
+// delay saves how long the next password has to wait. The rows of unknown emails
+// are of no use once the count starts again.
+func (p signer) delay(ctx context.Context, tx executor, failures, last, retry int64) error {
+	if p.unknown == nil {
+		ok, err := changed(tx.ExecContext(ctx, `UPDATE accounts SET failures=?,last_failure=?,retry=? WHERE id=? AND generation=?
+ AND EXISTS(SELECT 1 FROM active_accounts o WHERE o.id=accounts.id)`, failures, last, retry, p.id, p.generation))
+		if err == nil && !ok {
+			err = errors.New("credentials changed")
+		}
+		return err
+	}
+	if _, err := tx.ExecContext(ctx, "DELETE FROM unknown_logins WHERE last_failure<=?", last-failureLife.Milliseconds()); err != nil {
+		return err
+	}
+	_, err := tx.ExecContext(ctx, `INSERT INTO unknown_logins VALUES(?,?,?,?)
+ ON CONFLICT(email) DO UPDATE SET failures=excluded.failures,last_failure=excluded.last_failure,retry=excluded.retry`, p.unknown, failures, last, retry)
+	return err
+}
+
 // login checks the password, and the code where one is needed, for signing in
 // and for everything that asks for them again in a session.
 func (a *authenticator) login(ctx context.Context, r management.Request, id string) (management.Response, error) {
@@ -218,15 +312,16 @@ func (a *authenticator) login(ctx context.Context, r management.Request, id stri
 		return res, nil
 	}
 	defer a.hashing.Unlock()
-	var actor string
-	var generation, failures, last, retry int64
-	var salt, verifier []byte
-	err := a.s.db.QueryRowContext(ctx, `SELECT id,generation,salt,verifier,failures,last_failure,retry FROM operator WHERE enabled=1`).Scan(&actor, &generation, &salt, &verifier, &failures, &last, &retry)
+	who, refused, err := a.signer(ctx, r)
 	if err != nil {
 		return empty, err
 	}
-	defer clear(verifier)
-	f, err := a.s.factor(ctx, a.s.db)
+	if refused != "" {
+		return a.deny(ctx, refused), nil
+	}
+	defer clear(who.verifier)
+	actor, generation, failures, last, retry := who.id, who.generation, who.failures, who.last, who.retry
+	f, err := a.s.factor(ctx, a.s.db, actor)
 	if err != nil {
 		return empty, err
 	}
@@ -238,26 +333,29 @@ func (a *authenticator) login(ctx context.Context, r management.Request, id stri
 	}
 	// A code that arrives while two-factor login is off is ignored.
 	coded := f.on && asksCode(r)
+	// Not "throttled": the page has to say why this wait is so long.
+	codeThrottled := func(wait int) (management.Response, error) {
+		res := a.deny(ctx, "code_throttled")
+		res.Retry = wait
+		return res, nil
+	}
+	codeWait := 0
 	if coded {
-		if len(r.Code) == 0 {
+		if len(r.Code) == 0 && !who.named {
 			return a.deny(ctx, "code_required"), nil
 		}
-		wait, e := a.factorWait(ctx, f)
-		if e != nil {
-			return empty, e
+		if codeWait, err = a.factorWait(ctx, actor, f); err != nil {
+			return empty, err
 		}
-		if wait > 0 {
-			// Not "throttled": the page has to say why this wait is so long.
-			res := a.deny(ctx, "code_throttled")
-			res.Retry = wait
-			return res, nil
+		if codeWait > 0 && !who.named {
+			return codeThrottled(codeWait)
 		}
 	}
 	stamp := a.now().UnixMilli()
 	if retry > stamp+30000 {
 		// Persist the shortened deadline exactly once across restarts.
 		retry = stamp + 30000
-		if _, err = a.s.db.ExecContext(ctx, "UPDATE operator SET retry=?,last_failure=? WHERE generation=? AND retry>?", retry, stamp, generation, retry); err != nil {
+		if err = who.delay(ctx, a.s.db, failures, stamp, retry); err != nil {
 			return empty, err
 		}
 	}
@@ -272,7 +370,7 @@ func (a *authenticator) login(ctx context.Context, r management.Request, id stri
 		return res, nil
 	}
 	// Hold neither a transaction nor the host writer while deriving the key.
-	got, err := a.hash(ctx, salt, r.Password)
+	got, err := a.hash(ctx, who.salt, r.Password)
 	if err != nil {
 		return empty, err
 	}
@@ -281,7 +379,7 @@ func (a *authenticator) login(ctx context.Context, r management.Request, id stri
 		return a.deny(ctx, "origin"), nil
 	}
 	now := a.now()
-	correct := hmac.Equal(got, verifier)
+	correct := hmac.Equal(got, who.verifier) && who.unknown == nil
 	tx, err := a.s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return empty, err
@@ -289,15 +387,11 @@ func (a *authenticator) login(ctx context.Context, r management.Request, id stri
 	defer tx.Rollback()
 	// Take the write lock before reading the second factor. Two requests with
 	// the same code then follow each other, and the second one sees the first.
-	changed, err := tx.ExecContext(ctx, "UPDATE operator SET retry=retry WHERE enabled=1 AND generation=?", generation)
-	if err != nil {
+	if err = who.delay(ctx, tx, failures, last, retry); err != nil {
 		return empty, err
 	}
-	if n, e := changed.RowsAffected(); e != nil || n != 1 {
-		return empty, errors.New("credentials changed")
-	}
 	before := f.on
-	if f, err = a.s.factor(ctx, tx); err != nil {
+	if f, err = a.s.factor(ctx, tx, actor); err != nil {
 		return empty, err
 	}
 	if f.on != before {
@@ -308,7 +402,22 @@ func (a *authenticator) login(ctx context.Context, r management.Request, id stri
 		reason = "reauth_denied"
 	}
 	denial := reason
-	if coded {
+	switch {
+	case coded && who.named && (len(r.Code) == 0 || codeWait > 0):
+		// Nothing of this is saved, so a code does not get used up by the wait.
+		if correct && len(r.Code) > 0 {
+			verdict, e := a.peekCode(f, actor, r, now)
+			if e != nil {
+				return empty, e
+			}
+			if verdict == codeFresh {
+				return codeThrottled(codeWait)
+			}
+		}
+		if correct {
+			correct, denial = false, "two_factor_denied"
+		}
+	case coded:
 		var verdict codeVerdict
 		if verdict, blocked, err = a.checkCode(ctx, tx, f, actor, r, correct, now); err != nil {
 			return empty, err
@@ -323,25 +432,24 @@ func (a *authenticator) login(ctx context.Context, r management.Request, id stri
 	if correct {
 		failures, last, retry = 0, 0, 0
 	} else {
-		if now.UnixMilli()-last >= int64((5*time.Minute)/time.Millisecond) {
+		if now.UnixMilli()-last >= failureLife.Milliseconds() {
 			failures = 0
 		}
 		failures = min(failures+1, 6)
 		last = now.UnixMilli()
 		retry = last + min(int64(30), int64(1)<<(failures-1))*1000
 	}
-	res, err := tx.ExecContext(ctx, "UPDATE operator SET failures=?,last_failure=?,retry=? WHERE enabled=1 AND generation=?", failures, last, retry, generation)
-	if err != nil {
+	if err = who.delay(ctx, tx, failures, last, retry); err != nil {
 		return empty, err
-	}
-	if n, e := res.RowsAffected(); e != nil || n != 1 {
-		return empty, errors.New("credentials changed")
 	}
 	if !correct {
 		// A wrong password and a wrong code give the same answer. Only the
 		// longer wait after several codes differs, and the operator needs it.
 		if err = denialAt(ctx, tx, denial, now); err != nil {
 			return empty, err
+		}
+		if who.named {
+			blocked = 0
 		}
 		return management.Response{Code: reason, Retry: int(max(retry-last, blocked) / 1000)}, tx.Commit()
 	}
@@ -364,7 +472,7 @@ func (a *authenticator) login(ctx context.Context, r management.Request, id stri
 			return empty, err
 		}
 	}
-	if _, err = tx.ExecContext(ctx, "INSERT INTO sessions VALUES(?,?,?)", d[:], now.Unix(), now.Unix()); err != nil {
+	if _, err = tx.ExecContext(ctx, "INSERT INTO sessions VALUES(?,?,?,?)", d[:], actor, now.Unix(), now.Unix()); err != nil {
 		return empty, err
 	}
 	if err = record(ctx, tx, actor, "session.login", id); err != nil {
@@ -390,16 +498,18 @@ func (a *authenticator) session(ctx context.Context, r management.Request, logou
 	if err != nil && !anonymous {
 		return empty, err
 	}
-	f, err := a.s.factor(ctx, a.s.db)
-	if err != nil {
-		return empty, err
-	}
 	if anonymous {
 		a.s.denied.addAt("anonymous", a.now())
 		res := a.issue()
-		// The page has to show the field for the code before anyone signs in.
-		res.TwoFactor = f.on
-		return res, nil
+		// The page has to show the fields before anyone signs in, and may not say
+		// whose they are.
+		err = a.s.db.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM second_factor f JOIN active_accounts o ON o.id=f.account),
+ EXISTS(SELECT 1 FROM accounts WHERE email<>'')`).Scan(&res.TwoFactor, &res.EmailLogin)
+		return res, err
+	}
+	f, err := a.s.factor(ctx, a.s.db, actor)
+	if err != nil {
+		return empty, err
 	}
 	proof := a.proof("session", r.Session)
 	if logout {
@@ -422,23 +532,42 @@ func (a *authenticator) session(ctx context.Context, r management.Request, logou
 			return empty, err
 		}
 		a.mu.Lock()
-		a.forgetGrantLocked(d, a.now())
-		a.dropReviewLocked(d)
-		a.closePreviewsLocked(d)
-		a.forgetEnrollmentLocked(d)
+		a.endSessionLocked(d, a.now())
 		a.mu.Unlock()
 		return management.Response{Code: "logout_ok"}, tx.Commit()
 	}
-	return management.Response{Code: "authenticated", Proof: proof, Expiry: expiry, TwoFactor: f.on, Warning: f.warning()}, nil
+	me := management.Person{}
+	if err = a.s.db.QueryRowContext(ctx, "SELECT name,email,timezone,role,all_sites FROM accounts WHERE id=?", actor).Scan(&me.Name, &me.Email, &me.TimeZone, &me.Role, &me.AllSites); err != nil {
+		return empty, err
+	}
+	me.Rights = Rights(me.Role, me.AllSites)
+	return management.Response{Code: "authenticated", Proof: proof, Expiry: expiry, TwoFactor: f.on, Warning: f.warning(), Person: &me}, nil
 }
 
+// endSessionLocked forgets what the agent keeps in memory for one session.
+func (a *authenticator) endSessionLocked(d [32]byte, now time.Time) {
+	a.forgetGrantLocked(d, now)
+	a.dropReviewLocked(d)
+	a.closePreviewsLocked(d)
+	a.forgetEnrollmentLocked(d)
+	delete(a.known, d)
+}
+
+// authenticated returns the account of a session and when the session ends. In a
+// request that a person made, it is also the check that the account did not
+// change since the request began.
 func (a *authenticator) authenticated(ctx context.Context, d [32]byte, touch bool) (string, int64, error) {
 	var issued, seen int64
 	var actor string
+	var generation int64
 	now := a.now().Unix()
-	err := a.s.db.QueryRowContext(ctx, `SELECT issued,seen,id FROM sessions CROSS JOIN operator WHERE digest=? AND enabled=1 AND issued>? AND seen>?`, d[:], now-int64(maxLife.Seconds()), now-int64(idleLife.Seconds())).Scan(&issued, &seen, &actor)
+	err := a.s.db.QueryRowContext(ctx, `SELECT s.issued,s.seen,o.id,o.generation FROM sessions s JOIN active_accounts o ON o.id=s.account
+ WHERE s.digest=? AND s.issued>? AND s.seen>?`, d[:], now-int64(maxLife.Seconds()), now-int64(idleLife.Seconds())).Scan(&issued, &seen, &actor, &generation)
 	if err != nil {
 		return "", 0, err
+	}
+	if v, ok := visiting(ctx); ok && (v.id != actor || v.generation != generation) {
+		return "", 0, sql.ErrNoRows
 	}
 	if touch && now-seen >= 60 {
 		// Concurrent reads coalesce. Never upsert a session after revocation.

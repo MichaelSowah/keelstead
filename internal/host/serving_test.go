@@ -54,9 +54,9 @@ func TestServingInventoryUpgrade(t *testing.T) {
 	}
 }
 
-// The queue follows at the next start of the agent, never before the
-// inventory. An agent that keeps running stays on the earlier version.
-func TestQueueFollowsUpgrade(t *testing.T) {
+// The queue moves with the release of the agent, the inventory only when root asks
+// for it. Each works with the other at any version.
+func TestQueueApartFromInventory(t *testing.T) {
 	ctx := t.Context()
 	m, _, key := setupLab(t, "docker", "")
 	upgradeSetups(t, m, key)
@@ -75,26 +75,23 @@ func TestQueueFollowsUpgrade(t *testing.T) {
 		}
 	}
 	a, stop := labAgent(t, m)
-	queue(6)
+	queue(8)
 	a.call("pause", "", nil)
 	r, _, _ = openBackup(t, m, key, "")
 	_, err = m.UpgradeInventoryTo(ctx, 31, r.ID, nil, acceptUpgrade)
 	must(t, err)
-	queue(6)
-	if v, e := m.InventorySchema(ctx); e != nil || v != 31 {
-		t.Fatal(v, e)
-	}
+	queue(8)
 	stop()
 	var out bytes.Buffer
 	must(t, m.RecoverInventory(ctx, &out))
 	a, stop = labAgent(t, m)
-	queue(7)
+	queue(8)
 	a.call("resume", "", nil)
 	a.success(agent.Request{Operation: "backup"})
 	stop()
 	out.Reset()
 	must(t, m.RecoverInventory(ctx, &out))
-	if !strings.Contains(out.String(), "Schema 31 unchanged") || !strings.Contains(out.String(), "Schema 7 unchanged") {
+	if !strings.Contains(out.String(), "Schema 31 unchanged") || !strings.Contains(out.String(), "Schema 8 unchanged") {
 		t.Fatal(out.String())
 	}
 }

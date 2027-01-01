@@ -12,19 +12,9 @@ import (
 	"testing"
 
 	"github.com/google/uuid"
-	"github.com/keelstead/keelstead/internal/inspect"
 	"github.com/keelstead/keelstead/internal/testutil"
 	"github.com/keelstead/keelstead/internal/vault"
 )
-
-func TestActionLayout(t *testing.T) {
-	q := testQueue(t, &fake{})
-	h, e := inspect.LayoutHash(t.Context(), inspect.Queries(q.store.db))
-	must(t, e)
-	if h != currentHash {
-		t.Fatal(h)
-	}
-}
 
 func TestActionExportAndReturn(t *testing.T) {
 	testutil.RequireInspector(t)
@@ -33,9 +23,8 @@ func TestActionExportAndReturn(t *testing.T) {
 	must(t, os.Chmod(dir, 0700))
 	path := filepath.Join(dir, "queue.db")
 	key := vault.Generate()
-	s, e := open(path, key)
-	must(t, e)
-	defer s.db.Close()
+	// Only a queue from before the accounts can go back to an early release.
+	s := oldStore(t, path, key)
 	ctx := t.Context()
 	out := filepath.Join(dir, "out")
 	must(t, os.Mkdir(out, 0700))
@@ -43,7 +32,7 @@ func TestActionExportAndReturn(t *testing.T) {
 	if export() == nil {
 		t.Fatal("unpaused export")
 	}
-	_, e = s.db.Exec("UPDATE control SET paused=1; INSERT INTO audit(actor,event,outcome) VALUES('a','b','c'); DELETE FROM audit; INSERT INTO sessions VALUES(zeroblob(32),1,2)")
+	_, e := s.db.Exec("UPDATE control SET paused=1; INSERT INTO audit(actor,event,outcome) VALUES('a','b','c'); DELETE FROM audit; INSERT INTO sessions VALUES(zeroblob(32),1,2)")
 	must(t, e)
 	env := uuid.NewString()
 	actor := uuid.NewString()
@@ -160,7 +149,7 @@ func TestUpgradeFourRequiresSettledHistory(t *testing.T) {
 			_, e = db.Exec("UPDATE requests SET state='switched',finished='now',payload=NULL; INSERT INTO acknowledgements VALUES('x','now'); DELETE FROM dispatch_block; UPDATE api_backups SET state='succeeded'")
 			must(t, e)
 			must(t, prepareQueue(db))
-			assertCount(t, db, 1, "pragma_user_version WHERE user_version=6")
+			assertCount(t, db, 1, "pragma_user_version WHERE user_version=8")
 			assertCount(t, db, 1, "acknowledgements")
 		})
 	}

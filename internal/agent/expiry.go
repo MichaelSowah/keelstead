@@ -9,6 +9,7 @@ import (
 	"database/sql"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"strings"
 
@@ -93,10 +94,8 @@ func (s *store) policyInputs(op, stage, domain string, rev int64, plan string) [
 // Read the latest accepted decision, including failed and waiting changes.
 // Scope, signature and the linked action must match in the same snapshot.
 func (s *store) expiry(ctx context.Context, tx *sql.Tx, f expiryFacts) (string, int64, error) {
-	var actor string
-	var enabled bool
-	var generation int64
-	if e := tx.QueryRowContext(ctx, "SELECT id,enabled,generation FROM operator").Scan(&actor, &enabled, &generation); e != nil {
+	people, e := generations(ctx, tx)
+	if e != nil {
 		return "", 0, e
 	}
 	const filter = "operation GLOB 'stage-expire-*' AND json_extract(binding,'$.Environment')=?"
@@ -121,7 +120,7 @@ func (s *store) expiry(ctx context.Context, tx *sql.Tx, f expiryFacts) (string, 
 		if e != nil {
 			return "", 0, e
 		}
-		if _, known := expiryDays[a.Operation]; !known || a.Accepted <= winner.Accepted || a.Server != f.server || a.Inventory != f.inventory || a.Actor != actor || a.Generation > generation ||
+		if _, known := expiryDays[a.Operation]; !known || a.Accepted <= winner.Accepted || a.Server != f.server || a.Inventory != f.inventory || people[a.Actor] != 0 && a.Generation > people[a.Actor] ||
 			!hmac.Equal(a.Inputs, f.inputs(s, a)) {
 			return "", 0, errAction
 		}
@@ -140,8 +139,11 @@ func (s *store) expiry(ctx context.Context, tx *sql.Tx, f expiryFacts) (string, 
 	if days == 0 {
 		return "manual", 0, nil
 	}
-	if !enabled || winner.Generation != generation {
-		return "renew", 0, nil
+	if e = rows.Close(); e != nil {
+		return "", 0, e
+	}
+	if _, answers, e := s.policyOwner(ctx, tx, winner); e != nil || !answers {
+		return "renew", 0, e
 	}
 	return winner.Job, winner.Accepted + 86400*days, nil
 }
@@ -173,14 +175,96 @@ func (s *store) duePolicy(ctx context.Context, tx *sql.Tx, f expiryFacts, p Pair
 	if deadline <= 0 || deadline > now || now-deadline > expiryWindowSeconds {
 		return "", nil, errAction
 	}
-	var actor string
+	owner := actionRow{Job: policy}
 	var ready bool
-	e = tx.QueryRowContext(ctx, `SELECT id,enabled AND NOT (SELECT paused FROM control) AND NOT EXISTS(SELECT 1 FROM dispatch_block) FROM operator`).Scan(&actor, &ready)
+	e = tx.QueryRowContext(ctx, `SELECT actor,generation,NOT (SELECT paused FROM control) AND NOT EXISTS(SELECT 1 FROM dispatch_block)
+ FROM api_actions WHERE job=?`, policy).Scan(&owner.Actor, &owner.Generation, &ready)
 	if e != nil {
 		return "", nil, e
 	}
-	if !ready {
+	who, answers, e := s.policyOwner(ctx, tx, owner)
+	if e != nil {
+		return "", nil, e
+	}
+	if !ready || !answers {
 		return "", nil, errAction
 	}
-	return policy, s.mac("expiry/claim/v1", []byte(actor+"/"+policy)), nil
+	return policy, s.claimKey(who.Actor, policy), nil
+}
+
+// generations has every account, also one that may not sign in now.
+func generations(ctx context.Context, tx *sql.Tx) (map[string]int64, error) {
+	rows, e := tx.QueryContext(ctx, "SELECT id,generation FROM accounts")
+	if e != nil {
+		return nil, e
+	}
+	defer rows.Close()
+	out := map[string]int64{}
+	for rows.Next() {
+		var id string
+		var generation int64
+		if e = rows.Scan(&id, &generation); e != nil {
+			return nil, e
+		}
+		out[id] = generation
+	}
+	return out, rows.Err()
+}
+
+// policySeal binds the new owner of a policy to it, as the signature of a job does
+// for the first one.
+func (s *store) policySeal(policy, account string, generation int64) []byte {
+	data, _ := json.Marshal([]any{policy, account, generation})
+	return s.mac("expiry/owner/v1", data)
+}
+
+// policyOwner says in whose name the end date of a copy counts: the person who
+// set it, or the administrator who removed that person. answers is false when the
+// account changed since then.
+func (s *store) policyOwner(ctx context.Context, tx *sql.Tx, a actionRow) (owner actionRow, answers bool, err error) {
+	owner = actionRow{Job: a.Job, Actor: a.Actor, Generation: a.Generation}
+	var seal []byte
+	var account string
+	var generation int64
+	err = tx.QueryRowContext(ctx, "SELECT account,generation,seal FROM expiry_owners WHERE policy=?", a.Job).Scan(&account, &generation, &seal)
+	switch {
+	case err == nil:
+		if !hmac.Equal(seal, s.policySeal(a.Job, account, generation)) {
+			return owner, false, errAction
+		}
+		owner.Actor, owner.Generation = account, generation
+	case !errors.Is(err, sql.ErrNoRows):
+		return owner, false, err
+	}
+	err = tx.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM active_accounts WHERE id=? AND generation=?)", owner.Actor, owner.Generation).Scan(&answers)
+	return owner, answers, err
+}
+
+// movePolicies hands the end dates that one person set to another account, in the
+// transaction that removes the first. A date that no longer counted stays so.
+func (s *store) movePolicies(ctx context.Context, tx *sql.Tx, from string, generation int64, to string, next int64) error {
+	rows, e := tx.QueryContext(ctx, `SELECT a.job FROM api_actions a LEFT JOIN expiry_owners o ON o.policy=a.job
+ WHERE a.operation GLOB 'stage-expire-*' AND a.state='succeeded' AND coalesce(o.account,a.actor)=? AND coalesce(o.generation,a.generation)=?`, from, generation)
+	if e != nil {
+		return e
+	}
+	defer rows.Close()
+	var policies []string
+	for rows.Next() {
+		var id string
+		if e = rows.Scan(&id); e != nil {
+			return e
+		}
+		policies = append(policies, id)
+	}
+	if e = errors.Join(rows.Err(), rows.Close()); e != nil {
+		return e
+	}
+	for _, id := range policies {
+		if _, e = tx.ExecContext(ctx, `INSERT INTO expiry_owners VALUES(?,?,?,?)
+ ON CONFLICT(policy) DO UPDATE SET account=excluded.account,generation=excluded.generation,seal=excluded.seal`, id, to, next, s.policySeal(id, to, next)); e != nil {
+			return e
+		}
+	}
+	return nil
 }

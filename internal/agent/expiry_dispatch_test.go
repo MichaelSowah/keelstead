@@ -98,7 +98,7 @@ func TestExpiryRetirementIntent(t *testing.T) {
 			case "clock-back":
 				at--
 			case "revoke":
-				_, e = l.s.db.Exec("UPDATE operator SET generation=generation+1")
+				_, e = l.s.db.Exec("UPDATE accounts SET generation=generation+1")
 				must(t, e)
 			case "off":
 				_, e = fence()

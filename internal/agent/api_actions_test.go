@@ -122,7 +122,7 @@ func TestActionLimitsAndRevocation(t *testing.T) {
 	if l.check(one, "replayed").Submission.JobID != id {
 		t.Fatal("retry at quota")
 	}
-	must(t, l.admin.Control(t.Context(), "operator.revoke"))
+	must(t, l.admin.Revoke(t.Context(), ""))
 	assertCount(t, l.s.db, 3, "api_actions WHERE state='cancelled'")
 	assertCount(t, l.s.db, 3, "requests WHERE state='cancelled' AND payload IS NULL")
 	l.check(one, "session")

@@ -37,6 +37,9 @@ type pass struct {
 	value, session [32]byte
 	host, site     string
 	until          time.Time
+	// generation is that of the account. After a change of its role or its sites
+	// the person asks for access again.
+	generation int64
 }
 
 func (a *authenticator) grantPass(list *[]pass, p pass) {
@@ -66,12 +69,6 @@ func (a *authenticator) findPass(list *[]pass, value [32]byte) (pass, bool) {
 	return pass{}, false
 }
 
-func (a *authenticator) closeOtherPreviewsLocked(session [32]byte) {
-	for _, list := range []*[]pass{&a.previews.access, &a.previews.addresses} {
-		*list = slices.DeleteFunc(*list, func(p pass) bool { return p.session != session })
-	}
-}
-
 func (a *authenticator) closePreviewsLocked(session [32]byte) {
 	for _, list := range []*[]pass{&a.previews.access, &a.previews.addresses} {
 		*list = slices.DeleteFunc(*list, func(p pass) bool { return p.session == session })
@@ -96,7 +93,14 @@ func (a *authenticator) previewVisit(ctx context.Context, r management.Request) 
 	if !ok {
 		return a.deny(ctx, "session"), nil
 	}
-	_, _, err := a.authenticated(ctx, p.session, false)
+	same := false
+	actor, _, err := a.authenticated(ctx, p.session, false)
+	if err == nil {
+		err = a.s.db.QueryRowContext(ctx, "SELECT generation=? FROM active_accounts WHERE id=?", p.generation, actor).Scan(&same)
+	}
+	if err == nil && !same {
+		err = sql.ErrNoRows
+	}
 	if errors.Is(err, sql.ErrNoRows) {
 		return a.deny(ctx, "session"), nil
 	}
@@ -153,7 +157,8 @@ func (a *authenticator) previewRequest(ctx context.Context, r management.Request
 	if _, err = a.s.db.ExecContext(ctx, "INSERT INTO audit(actor,event,target,request,outcome) VALUES(?,'preview.open',?,?,'success')", actor, r.Target, id); err != nil {
 		return empty, err
 	}
-	a.grantPass(&a.previews.access, pass{browser, d, name, r.Target, a.now().Add(maxLife)})
+	v, _ := visiting(ctx)
+	a.grantPass(&a.previews.access, pass{browser, d, name, r.Target, a.now().Add(maxLife), v.generation})
 	return management.Response{Code: "preview_open", Address: name}, nil
 }
 

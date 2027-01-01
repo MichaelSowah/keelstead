@@ -130,6 +130,23 @@ type Request struct {
 	User string `json:",omitempty"`
 	// Code is the second factor.
 	Code []byte `json:",omitempty"`
+	// Email says who signs in. It is empty while the only account has none.
+	Email string `json:",omitempty"`
+	// Address is where the request came from. Nothing fills it in yet: today all
+	// requests come from this server. The waits for each address read it once the
+	// dashboard has a public address.
+	Address string `json:",omitempty"`
+}
+
+// Person is who is signed in. Rights are the rows of the table of roles that this
+// person has, so that the dashboard need not know the roles themselves.
+type Person struct {
+	Name     string   `json:"name"`
+	Email    string   `json:"email"`
+	TimeZone string   `json:"timezone"`
+	Role     string   `json:"role"`
+	AllSites bool     `json:"allSites"`
+	Rights   []string `json:"rights"`
 }
 type Submission struct {
 	JobID string `json:"jobId"`
@@ -148,6 +165,10 @@ type ExportChunk struct {
 	Sent   int64  `json:"sent"`
 }
 type Response struct {
+	// Person comes with an authenticated session. EmailLogin says that the sign-in
+	// needs an email.
+	Person         *Person         `json:",omitempty"`
+	EmailLogin     bool            `json:",omitempty"`
 	Export         *ExportChunk    `json:",omitempty"`
 	Catalogue      *CataloguePage  `json:",omitempty"`
 	BackupCapacity *BackupCapacity `json:",omitempty"`

@@ -133,7 +133,7 @@ func sessionHTTP(call func(*Request) Response) http.Handler {
 				}
 			}
 		case "POST /api/v1/login":
-			req.Password, req.Code = proofBody(r)
+			req.Email, req.Password, req.Code = proofBody(r)
 			defer clear(req.Password)
 			if len(req.Password) > 0 {
 				req.Action = "login"
@@ -167,7 +167,7 @@ func sessionHTTP(call func(*Request) Response) http.Handler {
 			req.Action = "invalid"
 		}
 		if req.Action == "invalid" {
-			req.Password, req.Code = nil, nil
+			req.Password, req.Code, req.Email = nil, nil, ""
 			// Forward only the authentication context for rejected writes.
 			// Login itself has no authenticated session yet.
 			if r.Method == "POST" && r.URL.Path != "/api/v1/login" {
@@ -326,6 +326,12 @@ func sessionHTTP(call func(*Request) Response) http.Handler {
 			if res.Warning != nil {
 				body["warning"] = res.Warning
 			}
+			if res.EmailLogin {
+				body["emailLogin"] = true
+			}
+			if res.Person != nil {
+				body["account"] = res.Person
+			}
 			_ = enc.Encode(body)
 		case "two_factor_key":
 			_ = enc.Encode(map[string]any{"key": res.Factor.Key, "address": res.Factor.Address, "serverTime": rfc(res.ServerTime), "expiresAt": expiry})
@@ -350,7 +356,7 @@ func sessionHTTP(call func(*Request) Response) http.Handler {
 			switch code {
 			case "login", "session":
 				status = http.StatusUnauthorized
-			case "reauth_denied", "reauth_required", "origin", "csrf":
+			case "forbidden", "reauth_denied", "reauth_required", "origin", "csrf":
 				status = http.StatusForbidden
 			case "review_hold", "loopback_public_cli_only", "stage_attached", "schedule_active", "candidate_pending", "removal_pending", "change_pending", "database_exists", "stage_candidate_pending", "production_candidate_pending", "site_stopped", "settings_pending", "production_changed", "deployment_required",
 				"ledger_pending", "same_release", "checks_failed", "capacity", "repository_locked", "drain_pending", "network_capacity", "definition_missing", "php_missing", "artisan_missing", "image_unverified", "managed_setting", "setting_conflict", "draft_expired", "port_reserved", "port_range_overlap", "conflict", "stale_plan", "domain_taken", "migration_target", "address_expired", "database_incomplete", "user_incomplete", "dispatch_paused", "dispatch_blocked", "stale_revision":

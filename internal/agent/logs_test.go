@@ -165,7 +165,7 @@ func TestLogExport(t *testing.T) {
 	if got := l.exported(t); got != "logs-export.access "+day+" started, logs-export.access "+day+" complete" {
 		t.Fatal(got)
 	}
-	events, err := l.queue.store.auditEvents(t.Context(), 25)
+	events, err := l.queue.store.auditEvents(t.Context(), everything, 25)
 	must(t, err)
 	raw, _ := json.Marshal(events)
 	if bytes.Count(raw, []byte(`"logs-export.access"`)) != 2 || bytes.Contains(raw, []byte("private")) {

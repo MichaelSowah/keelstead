@@ -8,6 +8,9 @@ import (
 	"github.com/keelstead/keelstead/internal/host"
 )
 
-// The agent finds this method while it runs. A renamed one would only show as
-// two-factor login that cannot be turned on.
-var _ agent.InventoryHost = host.SiteManager{}
+// The agent finds these methods while it runs. A renamed one would only show as
+// people with chosen sites who cannot open them.
+var (
+	_ agent.OwnersHost  = host.SiteManager{}
+	_ agent.OwnReleases = host.SiteManager{}
+)
