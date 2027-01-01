@@ -17,7 +17,7 @@ import urllib.request
 sys.dont_write_bytecode = True
 from dashboard import ROOT, digest, revision, verify
 
-VERSION = "v0.8.1-rc.1"
+VERSION = "v0.8.1-rc.2"
 # Pre-dashboard archives have one-line metadata. Only accept known, reviewed
 # hashes for those builds. Current releases always require a dashboard.
 LEGACY = json.loads(Path(__file__).with_name("legacy_packages.json").read_text())
