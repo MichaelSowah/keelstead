@@ -11,7 +11,9 @@ export function codeMessage(code, seconds, time) {
   if (code === 'code_used') return 'This code was already used. Wait for the next one: ' + seconds + ' s.'
   if (code === 'clock_wrong')
     return 'Server time: ' + time + ' UTC. If your phone shows another time, codes will not work.'
-  if (code === 'login') return 'The password or code is not correct.'
+  if (code === 'setup_expired') return 'This code is too old. Run keelstead operator setup-code on the server.'
+  if (code === 'setup_invalid') return 'This code is wrong or was used.'
+  if (['login','disabled','account_disabled'].includes(code)) return 'The password or code is not correct.'
   return code
 }
 export function waitMessage(s) {

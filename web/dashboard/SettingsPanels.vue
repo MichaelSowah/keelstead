@@ -1,4 +1,6 @@
 <script>
+import TeamUsers from './TeamUsers.vue'
+import AuditFilters from './AuditFilters.vue'
 import WordPressPanel from './WordPressPanel.vue'
 import CloudflareReview from './CloudflareReview.vue'
 import TrafficRestrictions from './TrafficRestrictions.vue'
@@ -34,7 +36,7 @@ import RegistryPanel from './RegistryPanel.vue'
 import ReviewPassword from './ReviewPassword.vue'
 export default {
   inject: { runtimeAction: { default: null } },
-  components: { ProxyRuntime, DockerRuntime, WordPressPanel, BackupSchedules, CachePolicy, SftpAccounts, TrafficRules, CloudflareReview, TrafficRestrictions, CiAccess, AccessSecrets, WritableFolders, PhpRuntimes, ReleaseSource, CronJobs, WorkerDialog, Commands, Domains, StaticSettings, RuntimeSettings, RegistryPanel, SiteResult, CataloguePanel, RuntimePanel, DashboardPanel, RecordTable, VariablesPanel, ListPager, ReviewPassword },
+  components: { TeamUsers, AuditFilters, ProxyRuntime, DockerRuntime, WordPressPanel, BackupSchedules, CachePolicy, SftpAccounts, TrafficRules, CloudflareReview, TrafficRestrictions, CiAccess, AccessSecrets, WritableFolders, PhpRuntimes, ReleaseSource, CronJobs, WorkerDialog, Commands, Domains, StaticSettings, RuntimeSettings, RegistryPanel, SiteResult, CataloguePanel, RuntimePanel, DashboardPanel, RecordTable, VariablesPanel, ListPager, ReviewPassword },
   setup: useDashboard,
   computed:{scheduleModel(){return this.curr ? this.curr.ops?.schedule : this.s.schedule}},
   methods: {
@@ -65,7 +67,7 @@ export default {
   <div class="card" v-if="s.area==='server'&&s.page==='Settings'&&s.tab==='CI access'&&!ready"><CiAccess/></div>
   <WorkerDialog v-if="curr?.ops?.worker?.visible && s.page==='Workers & Cron'" :model="curr.ops.worker" :sample="!s.live" @close="curr.ops.worker.visible=false" @save="curr.ops.worker.save"/>
   <WordPressPanel v-if="s.area==='site' && curr?.wp && s.page==='Settings'" id="wordpress" :key="curr.id"
-    :model="curr.ops?.wordpress" :info="curr.wp" :sample="!s.live"
+    :model="curr.ops?.wordpress" :denied="s.rights?.manage===false" :info="curr.wp" :sample="!s.live"
     @action="(...args)=>curr.ops.wordpress.action(...args)" @queue="curr.ops.wordpress.queue($event)"
     @reset="curr.ops.wordpress.reset()" @open="curr.ops.wordpress.open($event)"
     @stage="curr.ops.wordpress.stage()" @review="curr.ops.wordpress.review($event)"
@@ -77,6 +79,7 @@ export default {
     :title="title"
     :count="title==='SSH & SFTP'?curr.ops?.sftp?.rows?.length:title==='IP and bot rules'?curr.ops?.trafficRules?.rows?.length:title==='CI access'?null:title==='Runtimes'&&s.projects?.runtimes?s.projects.runtimes.rows.length+(s.projects.nodeRuntimes?.rows.length||0)+(s.projects.pythonRuntimes?.rows.length||0):closed || liveRuntime(p) ? null : s.live && title === 'Migrations' ? curr.migrationTotal : recs.rows?.length"
     :show-header="!recs.config"
+    :denied="!!curr && (s.rights?.readOnly || s.rights?.blockedPanels?.includes(title) || title==='Build settings'&&s.rights?.server===false)"
     :collapsible="!!curr"
     :initial="i === 0 && !['Backups', 'Files & SSH'].includes(s.page)"
   >
@@ -118,7 +121,7 @@ export default {
     @action="curr.ops.domains.action" @lookup="curr.ops.domains.lookup" @close="curr.ops.domains.close"/>
     <Commands :program="curr.type===1 && !curr.project ? undefined : programFor(curr.type)" v-else-if="title==='Commands'" :sample="!s.live" :model="curr.ops?.commands" :no-database="!curr.db.length"
       @edit="curr.ops.commands.edit()" @save="curr.ops.commands.save($event)"/>
-    <CronJobs v-else-if="title==='Cron jobs'" :model="curr.ops?.cron" :sample="!s.live" :scheduler="curr.ops?.cron?.scheduler ?? curr.scheduler" :paused="curr.ops?.cron?.paused ?? s.flow?.deploying(curr)" @action="curr.ops.cron.action" @close="curr.ops.cron.close"/>
+    <CronJobs :read-only="s.rights?.manage===false" v-else-if="title==='Cron jobs'" :model="curr.ops?.cron" :sample="!s.live" :scheduler="curr.ops?.cron?.scheduler ?? curr.scheduler" :paused="curr.ops?.cron?.paused ?? s.flow?.deploying(curr)" @action="curr.ops.cron.action" @close="curr.ops.cron.close"/>
     <p v-else-if="closed" class="empty">Not connected yet</p>
     <template v-else-if="liveRuntime(p)">
      <RuntimePanel :site="curr" :title="title"/>
@@ -176,7 +179,7 @@ export default {
     <div class="pad config" v-if="recs?.config && !(s.live && title==='Build settings' && curr.type===2)">
       <ProxyRuntime v-if="title==='Runtime' && curr.type===4" :key="curr.id"
         :info="curr.proxy || {upstream:curr.settings?.Upstream,address:curr.settings?.['Pinned address'],health:curr.settings?.['Health path']}"
-        :model="curr.ops?.proxy" :blocked="!!s.flow?.deploying(curr)" @save="curr.ops.proxy.save($event)" @reset="curr.ops.proxy.reset()"/>
+        :model="curr.ops?.proxy" :blocked="s.rights?.server===false || !!s.flow?.deploying(curr)" @save="curr.ops.proxy.save($event)" @reset="curr.ops.proxy.reset()"/>
       <StaticSettings v-else-if="title==='Runtime' && curr.type===2" :model="curr.ops?.staticSettings" :blocked="!!s.flow?.deploying(curr)"
         @edit="curr.ops.staticSettings.reset()" @save="curr.ops.staticSettings.save($event)"/>
       <RuntimeSettings :stop-first="!!curr.ops?.docker?.stopFirst" :program="curr.type===1 && !curr.project && !curr.programRuntime ? undefined : programFor(curr.type)" :start="curr.ops?.start" :sample="!s.live" @reset-start="curr.ops.start.reset()" @save-start="curr.ops.start.save($event)" :php-model="curr.ops?.php" @save-php="curr.ops.php.save($event)" @edit-php="curr.ops.php.edit()" @routing="go('Routing',curr)" :project="curr.project" :version="curr.version" @version="s.projects.version(curr)" v-else-if="title==='Runtime' && s.runtime" :key="curr.id"
@@ -275,7 +278,7 @@ export default {
           <UButton v-if="s.live && curr.container && !curr.staging && !curr.stopped" variant="link" color="neutral" class="btn"
             :disabled="!curr.rev || curr.privateRecovery || s.update.results[curr.id]?.kind === 'working'" @click="restartSite(curr)">Restart</UButton>
           <UButton v-if="!s.live && s.flow && curr.container && !curr.stopped" variant="link" color="neutral" class="btn"
-            :disabled="s.flow.deploying(curr)" @click="s.flow.restart(curr)">Restart</UButton>
+            :disabled="s.rights?.readOnly || s.flow.deploying(curr)" @click="s.flow.restart(curr)">Restart</UButton>
           <UButton variant="link" color="neutral" class="btn" v-bind="off('stopSite')" :disabled="off('stopSite').disabled || s.live && !!staticClosed(curr)" @click="stopSite(curr)">
             {{ curr.stopped ? 'Start site' : 'Stop site' }}{{s.live ? staticShort(curr) : ''}}
           </UButton>
@@ -292,8 +295,11 @@ export default {
     <!-- What the variables wait for. Above the list, which can be long. -->
     <div v-if="title==='Variables'" id="variable-notes"></div>
     <VariablesPanel v-if="title==='Variables' && recs?.rows && !closed" :records="recs" @action="action => action.fn()" />
+    <TeamUsers v-if="title==='Users & roles'" :model="s.accounts" :rows="s.roles" :sites="active" :keys="s.ci?.keys" :code="s.access?.enabled"
+      @open="r=>r.label==='CI keys'?s.ci.open(r.a,true):go(r.page,r.a,r.part)"/>
+    <AuditFilters v-if="title==='Audit trail'" :people="auditPeople" :sites="auditSites" :filter="auditFilter"/>
     <RecordTable
-      v-else-if="recs?.rows"
+      v-if="title!=='Variables' && recs?.rows"
       :records="recs"
       :edit-index="editing ? recs.rows.findIndex((_, i) => editing.key === title + i) : -1"
       @action="

@@ -7,6 +7,7 @@ const props = defineProps<{
   sites?: string
   server?: string
   compact?: boolean
+  sitesOnly?: boolean
 }>()
 const emit = defineEmits<{ sites: []; server: [] }>()
 const items = computed<NavigationMenuItem[]>(() => [
@@ -17,14 +18,14 @@ const items = computed<NavigationMenuItem[]>(() => [
     active: props.section === 'sites',
     onSelect: props.sites ? undefined : () => emit('sites')
   },
-  {
+  ...(props.sitesOnly ? [] : [{
     label: 'Server',
     icon: 'i-lucide-server',
     to: props.server,
     active: props.section === 'server',
     ui: { link: 'serverLink' },
     onSelect: props.server ? undefined : () => emit('server')
-  }
+  }])
 ])
 </script>
 

@@ -101,7 +101,7 @@ export function workspace({
     } catch {}
   })
   const initials = computed(() =>
-    s.settings['Display name']
+    (s.accounts?.me?.Name || s.settings['Display name'])
       .trim()
       .split(/\s+/)
       .slice(0, 2)
@@ -179,13 +179,13 @@ export function workspace({
       if (serverTabs.value.length > 1)
         entries.push(...serverTabs.value.map((t) => [t, s.page, 'panel-top', () => selectServerTab(t)]))
       entries.push(
-        ...serverNav.map(([n, i], index) => [
+        ...(s.rights?.server===false?[]:serverNav).map(([n, i], index) => [
           n === 'Overview' ? 'Server overview' : n,
           index < 3 ? 'Server' : 'Admin area',
           i,
           () => go(n)
         ]),
-        ['Add site', 'New application', 'plus', create],
+        ...(s.rights?.add===false?[]:[['Add site', 'New application', 'plus', create]]),
         ['Account settings', 'Preferences', 'user', accountEdit]
       )
     }

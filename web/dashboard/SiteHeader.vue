@@ -25,6 +25,7 @@ export default {
     // Why a backup cannot start now.
     waits() {
       const { curr, s } = this
+      if(s.rights?.readOnly)return 'Your role cannot do this.'
       return databaseBlock(curr) || (curr.capture && !curr.capture.done ? 'A backup is running.' : s.error?.site === curr.id ? 'Review the last backup first.' : '')
     }
   },
@@ -76,6 +77,7 @@ export default {
       </div>
     </slot>
   </div>
+  <p v-if="s.rights?.readOnly&&!s.rights.hiddenTabs.includes(s.page)" class="banner">Your role cannot do this.</p>
   <SectionTabs label="Site" :items="tabs" :icons="iconTabs" :notes="notes" :current="s.page" @change="go($event, tabTarget(curr, s.page))" />
   <div v-if="s.page !== 'Overview'" class="sectionLead between wrap">
     <div>

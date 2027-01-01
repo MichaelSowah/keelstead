@@ -1,5 +1,6 @@
 <script setup>
 import { computed, ref } from 'vue'
+import {actorLabel} from '../dashboard/team.js'
 import JobsList from '../src/JobsList.vue'
 const props = defineProps({ jobs: Array, paused: Boolean })
 defineEmits(['pause', 'details'])
@@ -53,7 +54,7 @@ const page = computed(() => {
       @go="(page, count = size) => { number = page; size = count }"
       @details="$emit('details', $event.original)"
     >
-      <template #operation="{ job }">{{ job.operation }}</template>
+      <template #operation="{ job }">{{ job.operation }} · {{actorLabel(job.original)}}</template>
       <template #tools>
         <UButton class="btn" variant="outline" @click="$emit('pause')">
           {{ paused ? 'Resume queue' : 'Pause queue' }}

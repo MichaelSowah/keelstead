@@ -1,0 +1,29 @@
+.adminForm,.adminForm fieldset{display:grid;gap:16px;min-width:0}
+.adminForm{overflow-wrap:anywhere}
+.adminForm fieldset{padding:0;margin:0;border:0}
+.adminForm fieldset:disabled{opacity:.65}
+.adminForm .taskField,.adminForm .taskGap{margin-top:0}
+.adminForm .taskInput{width:100%;max-width:100%;min-width:0}
+.adminForm :is(small,.hint),.adminList small{color:var(--sub);display:block}
+.adminForm :is(.row,.between){gap:12px}
+.adminForm .pair{display:grid;gap:16px;grid-template-columns:repeat(auto-fit,minmax(min(230px,100%),1fr))}
+.adminForm .choices{display:grid;gap:10px}
+.adminForm .choices label{display:flex;align-items:baseline;gap:10px}
+.adminForm :is(input[type=radio],input[type=checkbox]){flex-shrink:0;accent-color:var(--blue)}
+.adminForm button{justify-self:start}
+.adminList{width:100%;border-collapse:collapse;font-size:14px;text-align:left}
+.adminList :is(th,td){border-top:1px solid var(--line);padding:13px 14px;overflow-wrap:anywhere;vertical-align:middle}
+.adminList th{color:var(--sub);font-size:13px;font-weight:500}
+.adminList .row{gap:8px 13px}
+.adminList .link{white-space:normal;text-align:left}
+.adminList .actions{max-width:220px}
+.adminList td:first-child,.adminForm .selected{font-weight:550}
+.adminForm :disabled,.adminList button:disabled{cursor:not-allowed}
+@media(max-width:1000px){
+ .adminList,.adminList tbody,.adminList tr{display:block}
+ .adminList thead{position:absolute;clip-path:inset(50%);width:1px;height:1px;overflow:hidden}
+ .adminList tr{padding:12px 18px;border-top:1px solid var(--line)}
+ .adminList td{display:grid;grid-template-columns:minmax(84px,33%) minmax(0,1fr);gap:6px;padding:5px 0;border:0}
+ .adminList td:before{content:attr(data-label);font-weight:450;color:var(--sub)}
+ .adminList .actions{display:block;max-width:none;margin-top:6px}
+}

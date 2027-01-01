@@ -234,11 +234,11 @@ const check = require('node:assert/strict')
       await nav('sign-in')
       await tap('Create account')
       for (let [selector, val] of Object.entries({
-        '#setup-code': '123456',
+        '#setup-code': 'abcdefghjklm',
         '#auth-name': 'Test Admin',
         '#auth-email': 'sample@example.test',
-        '#auth-password': 'fake123456',
-        '#auth-confirm': 'fake123456'
+        '#auth-password': 'fake12345678901',
+        '#auth-confirm': 'fake12345678901'
       }))
         await p.locator(selector).fill(val)
       await tap('Create account')

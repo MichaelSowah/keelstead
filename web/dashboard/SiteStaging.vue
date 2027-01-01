@@ -131,13 +131,13 @@ export default {
             <Icon name="arrow-up-right" /> Open preview
           </UButton>
           <UButton variant="link" color="neutral" class="btn" v-bind="off('changeStage')" @click="changeStage(a)">Edit release</UButton>
-          <UButton variant="link" color="neutral" class="btn" :disabled="!!databaseBlock(a)" @click="clone(a)">Refresh copy</UButton>
+          <UButton variant="link" color="neutral" class="btn" :disabled="s.rights?.manage===false || !!databaseBlock(a)" @click="clone(a)">Refresh copy</UButton>
           <UButton variant="link" color="neutral" class="ic" title="Remove staging" aria-label="Remove staging" v-bind="off('dropStage')" @click="dropStage(a)">
             <Icon name="trash-2" />
           </UButton>
         </div>
         <div class="row wrap">
-          <UButton variant="link" color="neutral" class="btn" @click="testStage(a)" :disabled="a.stage.testing">
+          <UButton variant="link" color="neutral" class="btn" @click="testStage(a)" :disabled="s.rights?.readOnly || a.stage.testing">
             {{ a.stage.testing ? 'Testing…' : 'Run checks' }}
           </UButton>
           <UButton
@@ -146,7 +146,7 @@ export default {
             class="primary"
             @click="promote(a)"
             :disabled="
-              !!databaseBlock(a) || a.rev !== a.stage.baseline || !a.stage.checks || a.stage.migration === 'Incompatible migration'
+              s.rights?.manage===false || !!databaseBlock(a) || a.rev !== a.stage.baseline || !a.stage.checks || a.stage.migration === 'Incompatible migration'
             "
           >
             Review promotion
@@ -202,7 +202,7 @@ export default {
           <UButton v-else class="primary" @click="clone(curr, 'stage-create')">Create private copy</UButton>
         </div>
       </template>
-      <UButton variant="link" color="neutral" :class="curr?.prepared ? 'btn gap' : 'primary gap'" :disabled="!!databaseBlock(curr)" @click="clone(curr)">
+      <UButton variant="link" color="neutral" :class="curr?.prepared ? 'btn gap' : 'primary gap'" :disabled="s.rights?.manage===false || !!databaseBlock(curr)" @click="clone(curr)">
         <Icon name="git-branch" />
         Clone to staging
       </UButton>

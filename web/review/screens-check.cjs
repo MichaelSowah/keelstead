@@ -73,7 +73,7 @@ async function run(browser, width) {
     await see('0 sites')
     await narrow()
     await nav('sign-in')
-    await p.locator('#auth-email').fill('sample@example.test')
+    await p.locator('#auth-email').fill('operator@example.test')
     await p.locator('[name=password]').fill('test-password')
     await click('Sign in')
     await click('Lost your phone?')

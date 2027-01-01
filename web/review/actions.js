@@ -1,3 +1,4 @@
+import {sampleAccounts} from './team.js'
 import {proxyModel,changeProxy} from './proxy.js'
 import {describeImage,setPaths} from './docker.js'
 import {wordpress, applyChanges, wordpressCode} from './wordpress.js'
@@ -31,6 +32,8 @@ export function reviewActions(ctx) {
   const flow = walkthrough({ s, confirm, validDomain, exists, route, go, job, note, makeBackup, activate })
   s.flow = flow
   s.access=sampleAccess(s)
+  s.accounts=sampleAccounts(s,{logout,record,go})
+  s.legacyAccount=location.hash.startsWith('#/sign-in/legacy')
   s.runtime=reviewRuntime(s,activate)
   s.projects=projects(s,{go,clone,activate,job})
   for(const site of s.sites)setupOperations(site,s,exists)
@@ -64,6 +67,7 @@ export function reviewActions(ctx) {
     flow.variable = null
     flow.database = null
     const [, area, id, sub] = location.hash.split('/')
+    s.accountOpen=area==='account'
     if (area === 'sign-in' || area === 'create-account') {
       flow.page = ''
       flow.form.vars = []
@@ -75,6 +79,7 @@ export function reviewActions(ctx) {
       s.error = null
       s.expired = !!history.state?.expired
       readAdminSetup()
+      s.authFailure=''
       s.register = area === 'create-account' && s.canCreateAdmin
       if (area === 'create-account' && !s.register) history.replaceState(history.state, '', '#/sign-in')
       s.scenario = s.expired ? 'expired' : 'login'
@@ -82,8 +87,13 @@ export function reviewActions(ctx) {
       window.scrollTo(0, 0)
       return
     }
+    if(s.completeAccount)return
     if (s.login) return logout(s.expired)
+    if ((area==='server' && !s.rights.server && !(id==='activity' && s.rights.audit)) ||
+      (area==='sites' && ['new','configure'].includes(id) && !s.rights.add))return go()
+    s.accountOpen=area==='account'
     const a = area === 'site' ? active.value.find((a) => String(a.id) === id) : null
+    if (area==='site'&&!a)return go()
     if (a) {
       setupOperations(a,s,exists)
       if(a.proxy)a.ops.proxy??=proxyModel(a,activate)
@@ -156,7 +166,7 @@ export function reviewActions(ctx) {
   }
   window.addEventListener('popstate', route)
   function expiry() {
-    s.expiry = new Date(Date.now() + 1800000).toISOString().slice(11, 16) + ' UTC'
+    s.expiresAt=Date.now()+1800000
   }
   expiry()
   // The preview remembers only that initial setup finished, never the form values.
@@ -200,7 +210,23 @@ export function reviewActions(ctx) {
     s.codeStep = false
     s.authFailure = ''
   }
-  function login({ name, email = s.previewEmail, code }) {
+  function login({ name, email = s.previewEmail, code, password,setupCode }) {
+    if(s.completeAccount){
+      Object.assign(s.accounts.me,{Name:name,Email:email})
+      s.previewEmail=email
+      s.legacyAccount=s.completeAccount=false
+      leaveAuth()
+      return go()
+    }
+    if(s.register && setupCode!=='ABCDEFGHJKLM'){
+      s.authFailure=setupCode==='EXPIRED12345'?'setup_expired':'setup_invalid'
+      return
+    }
+    if(!name&&!s.codeStep){
+      const member=s.legacyAccount?s.roles[0]:s.roles.find(u=>u.Email.toLowerCase()===email.toLowerCase())
+      if(!member||member.Status==='Disabled'||password==='wrong')return s.authFailure='login'
+      s.accounts.select(member)
+    }
     if (!name && s.access.enabled && !s.codeStep) {
       s.previewEmail = email
       s.authFailure = ''
@@ -209,6 +235,8 @@ export function reviewActions(ctx) {
     }
     if(!name && !s.access.login(code))return
     s.codeStep = false
+    s.authFailure=''
+    if(s.legacyAccount&&!name){s.completeAccount=true;return}
     if (name) {
       readAdminSetup()
       if (!s.register || !s.canCreateAdmin) return route()
@@ -218,13 +246,14 @@ export function reviewActions(ctx) {
       } catch {
         /* Keep setup closed for this page. */
       }
-      s.settings['Display name'] = name
+      Object.assign(s.roles[0],{Name:name,Email:email})
+      s.accounts.select(s.roles[0])
     }
     s.previewEmail = email
     leaveAuth()
     expiry()
     route()
-    if (name) note('Main administrator created in preview')
+    if (name) flow.create()
   }
   let tick
   function cooldown(seconds) {
@@ -369,14 +398,14 @@ export function reviewActions(ctx) {
     )
   }
   function record(action, target = curr.value?.name || host, announce = true, operation) {
-    s.activity.unshift({ action, target, age: 0, actor: 'Michael Sowah' })
+    s.activity.unshift({ action, target, age: 0, actor: s.accounts.me.Name,actorId:s.accounts.me.id })
     if (!announce) return
     if (curr.value && [curr.value.name, curr.value.stage?.name].includes(target)) flow.result(curr.value, action, s.page, operation)
     else if (s.area === 'sites') flow.result(null, action + ' · ' + target)
     else note(action + ' · ' + target)
   }
   function job(name, target, state = 'Succeeded', operation) {
-    const j = { id: newID(), name, target, state, age: 0 }
+    const j = { id: newID(), name, target, state, age: 0,actor:s.accounts.me.Name,actorId:s.accounts.me.id }
     s.jobs.unshift(j)
     record(name, target, state === 'Succeeded', operation)
     return s.jobs[0]
@@ -607,7 +636,7 @@ export function reviewActions(ctx) {
         ...(a.type===1 && {programs:a.project.programs}),
         ...(a.type===6 && {modules:a.project.modules, startFiles:a.project.startFiles, packageList:a.project.packageList})
       }),
-      rev:a.rev, title, age:0, version, by:source
+      rev:a.rev, title, age:0, version, by:source,actor:source==='CI'?'CI':s.accounts.me.Name,actorId:source==='CI'?null:s.accounts.me.id
     })
     if(a.type===2 && a.staticConfig){
       a.releases[0].staticConfig=a.staticConfig
@@ -1005,10 +1034,9 @@ export function reviewActions(ctx) {
     modal.value.values['Runtime version'] = a.pending['PHP version'] || a.version
   }
   function accountEdit() {
-    edit('Operator profile', s.settings, [
-      'Display name',
-      ['Time zone', ['Africa/Accra', 'UTC', 'Europe/London']]
-    ])
+    s.accounts.reset()
+    history.pushState(null,'','#/account')
+    route()
   }
   function serverReload() {
     s.updated = true

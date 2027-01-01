@@ -1,3 +1,4 @@
+import {actorLabel,zone,localTime,denied} from './team.js'
 import {ciLabel} from './ci.js'
 import { filesGone } from './project.js'
 import { databaseRecords, databaseBlock, disableAction, guardDatabaseAction } from './database.js'
@@ -62,7 +63,7 @@ const stamp = (m) =>
     ? 'Never'
     : m === undefined
       ? 'Unknown'
-      : new Date(Date.now() - m * 60000).toISOString().replace('T', ' ').slice(0, 16) + ' UTC'
+      : localTime(Date.now() - m * 60000)
 
 export { Icon, Mark, Lucide, editorFields, calendarDay, clock, when, snapshot, enabled, yes, sl, stamp }
 
@@ -82,7 +83,14 @@ export function createModel(source) {
     ['Activity', 'activity'],
     ['Settings', 'settings-2']
   ]
-  const active = computed(() => s.sites.filter((a) => !a.retired))
+  watch(()=>s.accounts?.me?.Zone,value=>zone.value=value||'UTC',{immediate:true})
+  const active = computed(() => s.sites.filter(a=>!a.retired && (!Array.isArray(s.rights?.sites)||s.rights.sites.includes(a.stagingOf?.name||a.name))))
+  const auditFilter=reactive({person:'',site:''})
+  const auditRows=computed(()=>s.activity.filter(entry=>!s.rights || s.rights.server || s.rights.audit&&active.value.some(site=>site.name===entry.target||site.stage?.name===entry.target)))
+  const who=entry=>actorLabel(entry,s.roles)
+  const auditPeople=computed(()=>[...new Set(auditRows.value.map(who))])
+  const auditSites=computed(()=>[...new Set(active.value.flatMap(a=>[a.name,...(a.stage?[a.stage.name]:[])]))])
+  const filteredAudit=computed(()=>auditRows.value.filter(x=>(!auditFilter.person||who(x)===auditFilter.person)&&(!auditFilter.site||x.target===auditFilter.site)))
   const curr = computed(() => active.value.find((a) => a.id === s.sid))
   // The list of sites knows only a summary. Its empty fields say nothing about
   // the site, so its page waits for the details.
@@ -373,7 +381,7 @@ export function createModel(source) {
       )
     if (p === 'Deployments')
       return table(
-        'Release|Application|Deployed|Status',
+        'Release|Application|Actor|Deployed|Status',
         // A source may supply the server-wide history apart from the sites list.
         (!a && s.releaseSites ? s.releaseSites : ls)
           .flatMap((site) => site.releases.map((r, i) => ({ r, i, site })))
@@ -383,6 +391,7 @@ export function createModel(source) {
               [
                 label(r.title, ('r' + r.rev + ' · ' + site.kind + ' ' + r.version + (r.ci?' · '+ciLabel(r.ci):r.edited?' · '+r.edited:r.file||r.commit?' · '+(r.file||r.commit.shortId):'')+(r.kept===false?(site.type===2?' · Files removed':' · Files no longer kept.'):'')).trim()),
                 site.name,
+                who(r),
                 when(r.age),
                 pill(live ? 'Live' : 'Previous')
               ],
@@ -402,7 +411,7 @@ export function createModel(source) {
                     ['Build', site.container ? 'Pinned digest · ' + site.id + '-' + r.rev : 'Revision ' + r.rev],
                     ...(r.port?[['HTTP port',r.port]]:[]),
                     ...(r.healthPath?[['Health path',r.healthPath]]:[]),
-                    ['Actor', r.by],
+                    ['Actor', who(r)],
                     ['Revision', r.rev],
                     ['Version', r.version],
                     ['State', live ? 'Live' : 'Previous']
@@ -649,40 +658,13 @@ export function createModel(source) {
         ],
         'Private SSH tunnel only. No public listener is opened.'
       )
-    // A source with one built-in account gives its own Edit; adding and
-    // removing users stay off until it provides them.
-    if (p === 'Users & roles' && 'manageOperator' in provided)
-      return table(
-        'Name|Email|Zone|Role|Sites|Status',
-        s.roles.map((u) =>
-          row(
-            [u.Name, u.Email, u.Zone, u.Role, u.Sites, pill(u.Status)],
-            act('Edit', () => x.manageOperator(u)),
-            del('user', s.roles, u)
-          )
-        ),
-        act('Add user', () => x.addUser(), 'plus', 'addUser')
-      )
-    if (p === 'Users & roles')
-      return collection(
-        'user',
-        s.roles,
-        [
-          'Name',
-          'Email',
-          ['Zone', ['UTC', 'Africa/Accra', 'Europe/London']],
-          ['Role', ['Administrator', 'Site manager', 'User', 'Viewer']],
-          ['Sites', ['All sites', ...active.value.map((x) => x.name)]],
-          ['Status', ['Active', 'Invited', 'Disabled']]
-        ],
-        { Zone: 'Africa/Accra', Role: 'Site manager', Sites: 'All sites', Status: 'Invited' }
-      )
+    if(p==='Users & roles')return {}
     if (p === 'Activity log' || (p === 'Security' && t === 'Audit'))
       return table(
-        'Action|Target|Actor|Time (UTC)',
-        s.activity.map((x) =>
+        'Action|Target|Actor|Time',
+        filteredAudit.value.map((x) =>
           row(
-            [x.action, x.target, x.actor, x.time ?? clock(x.age)],
+            [x.action, x.target, who(x), x.time ?? stamp(x.age)],
             act('Details', () =>
               info(
                 'Activity details',
@@ -690,8 +672,8 @@ export function createModel(source) {
                   Object.entries(x)
                     .slice(0, 2)
                     .concat([
-                      ['Actor', x.actor],
-                      ['Time (UTC)', clock(x.age)]
+                      ['Actor', who(x)],
+                      ['Time', stamp(x.age)]
                     ])
               )
             )
@@ -700,7 +682,7 @@ export function createModel(source) {
         // A source that keeps the log elsewhere gives its own export.
         'exportAudit' in provided
           ? act('Export', () => x.exportAudit(), 'download')
-          : act('Export sample', () => download('activity.json', JSON.stringify(s.activity, null, 2)), 'download')
+          : act('Export sample', () => download('activity.json', JSON.stringify(filteredAudit.value, null, 2)), 'download')
       )
     if (p === 'Integrations') {
       if (t === 'CI access') return {}
@@ -1011,7 +993,8 @@ export function createModel(source) {
           ],
           Security: [
             ['Firewall', 'Security', 'Firewall'],
-            ['Panel access', 'Security', 'Panel access']
+            ['Panel access', 'Security', 'Panel access'],
+            ['Audit trail', 'Security', 'Audit']
           ],
           Users: [['Users & roles', 'Users & roles', '']],
           Activity: [
@@ -1030,7 +1013,7 @@ export function createModel(source) {
             ['CI access', 'Integrations', 'CI access']
           ]
         }
-    return (lists[s.page] || []).map(([title, p, t = '']) => ({ title, p, t, recs: recordsFor(p, t) }))
+    return (lists[s.page] || []).filter(([title])=>a || s.rights?.server!==false || (title==='Audit trail' && s.rights.audit)).map(([title, p, t = '']) => ({ title, p, t, recs: recordsFor(p, t) }))
   })
   const serverTabs = computed(() => {
     if (s.area !== 'server') return []
@@ -1044,6 +1027,7 @@ export function createModel(source) {
   const ready = computed(() => {
     if (!plan || s.login) return true
     if (s.area === 'site') return plan.site.includes(s.page)
+    if (s.area==='server' && ['Users & roles','Audit trail'].includes(s.tab))return true
     if (s.area === 'server') return (plan.server[s.page] || []).includes(s.tab)
     return true
   })
@@ -1053,7 +1037,7 @@ export function createModel(source) {
       : s.area === 'server'
         ? panels.value.filter((panel) => panel.title === s.tab && panel.p !== 'Jobs')
         : panels.value
-    ).map((panel) => ({ ...panel, off: !!plan && !plan.panels.includes(panel.title) }))
+    ).map((panel) => ({ ...panel, off: !!plan && panel.title!=='Audit trail' && !plan.panels.includes(panel.title) }))
   )
   function selectServerTab(title) {
     if (title !== s.tab) go(s.page, null, title === serverTabs.value[0] ? '' : title)
@@ -1159,6 +1143,7 @@ export function createModel(source) {
       controls.unshift(item('Restart', 'refresh-cw', () => provided.restartSite(a), { disabled: !a.container || a.staging || !a.rev || a.stopped }))
     else if (s.flow && a.container && !a.stopped)
       controls.unshift(item('Restart', 'refresh-cw', () => s.flow.restart(a), { disabled: s.flow.deploying(a) }))
+    if(s.rights?.readOnly)for(const entry of [...changes,...controls])Object.assign(entry,{disabled:true,title:denied})
     return [access, changes, pages, controls]
   }
   watch(
@@ -1183,8 +1168,16 @@ export function createModel(source) {
   const ctx = { act, active, add, centerActiveTab, checkmark, choose, cli, closePanel, collection, conf, confirm, copyDomain, curr, del, dialog, dismiss, download, editing, exists, filtered, focused, form, fsUI, hasChanges, health, host, info, inlineAt, jump, label, markStatus, modal, note, open, openFile, leaveFile, panels, pill, ranges, recordsFor, row, s, saveEdit, selectServerTab, serverNav, serverTabs, unsaved, showMetric, shownPanels, siteActions, stages, submit, tab, tabDrafts, table, tabs, timer, update, validDomain }
   const provided = source.actions(ctx)
   const x = new Proxy(provided, { get: (t, k) => (k in t ? t[k] : notConnected) })
-  const { accountEdit, activate, backup, capture, changeStage, clone, cooldown, create, dbUser, deploy, directory, drafts, dropStage, edit, editDomains, editList, editWorker, expiry, fileActions, fileAdd, fileSet, fm, go, job, leaveAuth, login, logout, logs, exportLogs, olderLogs, makeBackup, manualSnapshot, metricData, metricVal, newDB, pause, problems, promote, purge, readAdminSetup, record, remove, resolveError, retire, rollback, rootPath, route, runCapture, runChecks, serverReload, service, setupKey, signInBack, simulate, startBackup, stopSite, switchAuth, syncAdminSetup, taskDetails, testStage, tick, uuid } = x
+  const { activate, backup, capture, changeStage, clone, cooldown, create, dbUser, deploy, directory, drafts, dropStage, edit, editDomains, editList, editWorker, expiry, fileActions, fileAdd, fileSet, fm, go, job, leaveAuth, login, logout, logs, exportLogs, olderLogs, makeBackup, manualSnapshot, metricData, metricVal, newDB, pause, problems, promote, purge, readAdminSetup, record, remove, resolveError, retire, rollback, rootPath, route, runCapture, runChecks, serverReload, service, setupKey, signInBack, simulate, startBackup, stopSite, switchAuth, syncAdminSetup, taskDetails, testStage, tick, uuid } = x
+  function accountEdit(){
+    if(provided.accountEdit)return provided.accountEdit()
+    go()
+    s.accountOpen=true
+  }
+  watch(()=>[s.area,s.sid,s.page,s.login],()=>{if(!provided.accountEdit)s.accountOpen=false},{flush:'sync'})
+  watch(()=>s.accessChanged,changed=>{if(changed)setTimeout(()=>location.reload(),1200)})
   const off = (name) => {
+    if(s.rights && ((!s.rights.server&&name==='retire')||(!s.rights.manage&&['promote','changeStage','dropStage'].includes(name))||s.rights.readOnly&&['deploy','stopSite'].includes(name)))return {disabled:true,title:denied}
     if(name==='deploy' && s.live && staticClosed(curr.value))
       return {disabled:true,title:staticClosed(curr.value)}
     if (['retire', 'drafts'].includes(name) && databaseBlock(curr.value)) return { disabled: true, title: databaseBlock(curr.value) }
@@ -1215,7 +1208,7 @@ export function createModel(source) {
     saveFile,
     serverTabs,
     selectServerTab,
-    shownPanels,
+    shownPanels, auditFilter,auditPeople,auditSites,
     newDB,
     dbAction: provided.dbAction,
     dbBlocked: provided.dbBlocked,
