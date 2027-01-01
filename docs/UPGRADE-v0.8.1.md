@@ -1,6 +1,6 @@
 # Upgrade Keelstead from v0.7.1 to v0.8.1
 
-> v0.8.1 is not released yet. Keelstead has no stable public release yet.
+> [v0.8.1](milestones/v0.8.1.md#package-identity) was released on 1 January 2027. The upgrade and the way back before the inventory upgrade were tried on a local ARM64 server with v0.8.1-rc.3, the upgrade again with v0.8.1-rc.4. It then ran on a public AMD64 server with v0.8.1-rc.4. The way back has not run on a public server. Keelstead has no stable public release yet.
 
 **This time the programs alone are already a one-way step.** The first start of the new agent moves the job queue to [schema 8](JOBS.md#queue-8-on-v081), which v0.7.1 cannot open. The copy from step 1 is the way back, as long as nothing was changed since. Schema 40 of the inventory is a second one-way step that you choose yourself.
 

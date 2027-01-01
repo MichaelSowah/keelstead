@@ -117,11 +117,11 @@ The default flow lets your workstation pull an encrypted file over SSH. The VPS 
 
 ## 2. Build and transfer the CLI
 
-**With a release package**, compare its SHA-256 with the [release record](milestones/v0.7.1.md#package-identity) and use it instead of building. It also holds the agent, the API and their units.
+**With a release package**, compare its SHA-256 with the [release record](milestones/v0.8.1.md#package-identity) and use it instead of building. It also holds the agent, the API and their units.
 
 ```bash
 TARGET=keelstead-test
-PACKAGE=keelstead-v0.7.1-linux-amd64.tar.gz
+PACKAGE=keelstead-v0.8.1-linux-amd64.tar.gz
 shasum -a 256 "$PACKAGE"
 ssh "$TARGET" 'umask 077 && mkdir keelstead-package && tar -xzf - -C keelstead-package' < "$PACKAGE"
 ssh "$TARGET" 'cd keelstead-package && sha256sum -c SHA256SUMS && test ! -e /usr/local/bin/keelstead && install -m 0755 keelstead /usr/local/bin/keelstead'
@@ -200,8 +200,8 @@ Before confirmation, interrupted transfers can be retried and return the same ci
 
 A new installation starts at the current inventory, 40. [WordPress](DEPLOYMENT.md#wordpress), Node.js sites, [Python sites](DEPLOYMENT.md#python-http-service), [Go sites from a finished program](DEPLOYMENT.md#a-go-site-from-a-finished-program), [release folders](CLI.md#release-folders), the [one-form site setup](CLI.md#inventory-schema-29), [several databases for one site](CLI.md#inventory-schema-30), [two-factor login](SECURITY.md#two-factor-login), [cron jobs](CLI.md#cron-jobs), [PHP sites from files](CLI.md#inventory-schema-33), [CI set up in the dashboard](CLI.md#inventory-schema-34), [Node.js sites from a finished build](DEPLOYMENT.md#a-nodejs-site-from-a-finished-build) and [static sites from finished files](DEPLOYMENT.md#a-static-site-from-finished-files) work at once. No upgrade or backup is needed first.
 
-- **A new server cannot run a release older than v0.7.1.** Older programs refuse inventory 39. There is no earlier state to go back to.
-- **An existing server keeps its version.** Installing newer programs or running `keelstead init` again changes nothing. Follow the upgrade guide [to v0.4.1](UPGRADE-v0.4.1.md), then [to v0.4.2](UPGRADE-v0.4.2.md), then [to v0.4.3](UPGRADE-v0.4.3.md), then [to v0.4.4](UPGRADE-v0.4.4.md), then [to v0.4.5](UPGRADE-v0.4.5.md), then [to v0.4.6](UPGRADE-v0.4.6.md), then [to v0.4.7](UPGRADE-v0.4.7.md), then [to v0.4.8](UPGRADE-v0.4.8.md), then [to v0.5.1](UPGRADE-v0.5.1.md), then [to v0.5.2](UPGRADE-v0.5.2.md), then [to v0.6.1](UPGRADE-v0.6.1.md) and then [to v0.7.1](UPGRADE-v0.7.1.md).
+- **A new server cannot run a release older than v0.8.1.** Older programs refuse inventory 40 and queue 8. There is no earlier state to go back to.
+- **An existing server keeps its version.** Installing newer programs or running `keelstead init` again changes nothing. Follow the upgrade guide [to v0.4.1](UPGRADE-v0.4.1.md), then [to v0.4.2](UPGRADE-v0.4.2.md), then [to v0.4.3](UPGRADE-v0.4.3.md), then [to v0.4.4](UPGRADE-v0.4.4.md), then [to v0.4.5](UPGRADE-v0.4.5.md), then [to v0.4.6](UPGRADE-v0.4.6.md), then [to v0.4.7](UPGRADE-v0.4.7.md), then [to v0.4.8](UPGRADE-v0.4.8.md), then [to v0.5.1](UPGRADE-v0.5.1.md), then [to v0.5.2](UPGRADE-v0.5.2.md), then [to v0.6.1](UPGRADE-v0.6.1.md), then [to v0.7.1](UPGRADE-v0.7.1.md) and then [to v0.8.1](UPGRADE-v0.8.1.md).
 - **To receive a [whole-host restore](BACKUP-RECOVERY.md#run-the-private-restore),** stop here. Add no site, take no backup and submit no job first.
 
 ## Unattended setup
