@@ -42,8 +42,10 @@ func (s Service) Change(ctx context.Context, e Edit) (waits bool, err error) {
 		return false, nil
 	}
 	var ssh []int
-	if now.On || next.On {
-		if ssh, err = s.sshPorts(ctx); err != nil {
+	if next.On {
+		// Without an SSH service there is nothing to close for it. Turning on refused
+		// that before.
+		if ssh, err = s.sshPorts(ctx); err != nil && !(now.On && errors.Is(err, NoSSH)) {
 			return false, err
 		}
 	}
@@ -210,7 +212,11 @@ func (s Service) turnedOn(ctx context.Context, now state, ipv6 bool, allowed []s
 		}
 		to.V4, to.V6 = opened(to.V4, v4), opened(to.V6, v6)
 	}
-	to.On, to.Incoming, to.Outgoing = true, "deny", "allow"
+	// What is refused instead of dropped, and a limit on outgoing connections, were
+	// somebody's choice.
+	if to.On = true; to.Incoming != "reject" {
+		to.Incoming = "deny"
+	}
 	return to, nil
 }
 

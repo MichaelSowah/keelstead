@@ -232,7 +232,7 @@ Keelstead reads every copy back in full and compares it. Some providers charge f
 After each run of a schedule, its copies older than the period of the destination are deleted there, also if the new copy failed. The rules are strict:
 
 - Only copies that this schedule made and that Keelstead has in its own list. Any other file stays, also one with a similar name.
-- The newest two copies of the schedule always stay, even if newer ones have failed for weeks.
+- The newest two copies of the schedule always stay, even if newer ones have failed for weeks. The newest are those that were sent last, also if the clock of the server was wrong.
 - Copies sent by hand, of a schedule that was removed, and at a destination that the schedule used before stay. Delete them at the provider.
 - A bucket that keeps old versions still has the deleted files, and they cost space. Set a rule for that at the provider.
 
@@ -383,7 +383,7 @@ The replacement pulls the retained digests for active sites and recreates manage
 
 Treat the replacement as sensitive. It contains real data and settings. Recovery uses [staging integration controls](CLI.md#staging-integration-controls) at runtime. Keep the machine isolated and confirm each application respects those controls. Workers and schedulers remain suspended. Previous migration IDs remain reserved. A fingerprint made with the original host key cannot authenticate a newly submitted command under the replacement key. Never replay a migration solely because its fingerprint differs.
 
-After checking records and new writes, remove the private plaintext tar from the target. Retain the encrypted set and both hosts’ separate recovery material. This command does not perform public cutover, resume background work or merge a site into an existing installation. If a preflight fails, correct the dependency and rerun the check. After provisioning starts, an interrupted restore can leave private files, databases or containers. Keep the host isolated and discard that disposable target before retrying. Never remove the pending marker to bypass recovery checks.
+After checking records and new writes, remove the private plaintext tar from the target. Retain the encrypted set and both hosts’ separate recovery material. If a [destination](#destinations) is an SFTP server with the key of Keelstead, the new server has another one: open the destination, copy its public key and allow it there. This command does not perform public cutover, resume background work or merge a site into an existing installation. If a preflight fails, correct the dependency and rerun the check. After provisioning starts, an interrupted restore can leave private files, databases or containers. Keep the host isolated and discard that disposable target before retrying. Never remove the pending marker to bypass recovery checks.
 
 ## Public cutover
 

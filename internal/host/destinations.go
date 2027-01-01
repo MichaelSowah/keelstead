@@ -383,7 +383,16 @@ func (m SiteManager) cleanPlace(ctx context.Context, to place, schedule string, 
 		if err = retentionStep(ctx, "copy"); err != nil {
 			return err
 		}
-		if to.Keep == 0 {
+		whole := false
+		if c.State == inventory.CopySending {
+			// It may have ended just before the server stopped.
+			if whole, err = destination.Complete(ctx, store, c.Backup); err != nil {
+				return err
+			}
+		}
+		if whole {
+			err = m.noteCopy(ctx, func(ctx context.Context, db *inventory.Store) error { return db.KeepCopy(ctx, to.ID, c.Backup) })
+		} else if to.Keep == 0 {
 			// Its parts cost money, but nobody loses a backup if they stay.
 			if destination.Abandon(ctx, store, c.Backup, c.Upload) == nil {
 				err = m.noteCopy(ctx, func(ctx context.Context, db *inventory.Store) error { return db.NoteUpload(ctx, to.ID, c.Backup, "") })

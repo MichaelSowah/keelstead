@@ -467,6 +467,59 @@ func TestGuard(t *testing.T) {
 	}
 }
 
+// A connection may wait longer than an answer may take, as while the list of
+// copies waits for another change.
+func TestSFTPRests(t *testing.T) {
+	_, s := openBox(t)
+	before := stall
+	stall = 200 * time.Millisecond
+	t.Cleanup(func() { stall = before })
+	for range 2 {
+		time.Sleep(500 * time.Millisecond)
+		_, err := Test(t.Context(), s, true, func(string) {})
+		must(t, err)
+	}
+}
+
+func TestSFTPStall(t *testing.T) {
+	b, s := openBox(t)
+	before := stall
+	stall = 200 * time.Millisecond
+	t.Cleanup(func() { stall = before })
+	b.Lock()
+	err := func() error {
+		defer b.Unlock()
+		_, err := Test(t.Context(), s, true, func(string) {})
+		return err
+	}()
+	if ReasonOf(err) != Interrupted {
+		t.Fatal(err)
+	}
+}
+
+func TestComplete(t *testing.T) {
+	for name, open := range map[string]func(testing.TB) Store{
+		"s3":     func(t testing.TB) Store { _, s := openBucket(t); return s },
+		"webdav": func(t testing.TB) Store { _, s := openCollection(t); return s },
+		"sftp":   func(t testing.TB) Store { _, s := openBox(t); return s },
+	} {
+		t.Run(name, func(t *testing.T) {
+			s, b := open(t), sample(noise(5000))
+			want := func(want bool) {
+				t.Helper()
+				if got, err := Complete(t.Context(), s, b.ID); err != nil || got != want {
+					t.Fatal(got, err)
+				}
+			}
+			want(false)
+			must(t, Push(t.Context(), s, b))
+			want(true)
+			must(t, s.remove(t.Context(), receiptName(b.ID)))
+			want(false)
+		})
+	}
+}
+
 func TestStall(t *testing.T) {
 	b, s := openBucket(t)
 	before := stall

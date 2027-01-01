@@ -11,6 +11,7 @@ import (
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -152,6 +153,28 @@ func Push(ctx context.Context, s Store, b Backup) error {
 		return fmt.Errorf("receipt: %w", err)
 	}
 	return nil
+}
+
+// Complete says whether a whole backup is there. Push writes the receipt only
+// after every byte of the archive was compared, so a whole receipt is enough.
+func Complete(ctx context.Context, s Store, id string) (bool, error) {
+	if !backup.ValidID(id) {
+		return false, errors.New("invalid backup ID")
+	}
+	r, err := s.open(ctx, receiptName(id))
+	// A key that may not list a bucket gets "denied" for a file that is not there.
+	if errors.Is(err, errMissing) || errors.Is(err, Denied) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	defer r.Close()
+	text, err := io.ReadAll(io.LimitReader(r, 1<<20))
+	if err != nil {
+		return false, cut(err)
+	}
+	return json.Valid(text), nil
 }
 
 // Abandon ends an upload in parts that was cut off.

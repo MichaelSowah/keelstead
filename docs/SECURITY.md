@@ -40,9 +40,9 @@ The file of `nftables.service` on Ubuntu removes every rule of the server when i
 
 **New in v0.8.1.** The dashboard shows and changes the firewall through UFW, the firewall that Ubuntu brings. It stays off until an administrator turns it on under **Security → Firewall**. Every change needs the password and, with two-factor login, a code.
 
-- **Turning it on** refuses all incoming connections except the web (80 and 443, also UDP 443 for HTTP/3), the ports where SSH really listens, file transfer on 2222 while an account is on, and the programs you tick. If you already have a rule for one of these ports, Keelstead leaves that rule as it is. Outgoing connections stay allowed.
+- **Turning it on** refuses all incoming connections except the web (80 and 443, also UDP 443 for HTTP/3), the ports where SSH really listens, file transfer on 2222 while an account is on, and the programs you tick. If you already have a rule for one of these ports, Keelstead leaves that rule as it is. What UFW already has for outgoing connections stays, which is to allow them unless you changed it.
 - **Ports that Docker publishes stay open.** Docker has its own rules, which come before those of UFW. Keelstead publishes its containers only on the server itself, so this is only about containers you started yourself. Publish those on `127.0.0.1` to close them.
-- **A change that could lock you out is undone after two minutes** unless somebody chooses **Keep**. That is every change that turns the firewall on, or closes or narrows SSH, 80 or 443. An open SSH connection goes on even if the new rules would refuse it, so it proves nothing. If the rules do not clearly let your SSH address in, **Keep** first asks you to connect once more. Keep and Undo need only a signed-in administrator.
+- **A change that could lock you out is undone after two minutes** unless somebody chooses **Keep**. That is every change that turns the firewall on, or closes or narrows SSH, 80 or 443. An open SSH connection goes on even if the new rules would refuse it, so it proves nothing. At least one address that was connected by SSH before the change must be let in by the rules, or connect once more. Otherwise **Keep** asks for that first. Strangers who try passwords over SSH at that moment do not matter. Keep and Undo need only a signed-in administrator.
 - **The undo needs only the disk.** `keelstead-firewall-undo.timer` starts it, so it also works while the agent is stopped. After a restart of the server within the two minutes the change is undone at once. `keelstead doctor` warns if the two units are missing. Until they are there, such a change is refused.
 - **Rules from the terminal stay.** They are in the list with the word Terminal. Keelstead can change simple ones, which makes them its own. Others, for example with a network interface or `limit`, are only shown. A rule that changed since you saw it is not touched.
 - **Keelstead only uses single UFW commands.** It never uses `ufw reset`, never writes the files of UFW and never starts `nftables.service`, which would [remove the rules of Docker](#other-network-rules). The rules between sites and server stay beside it.
@@ -58,7 +58,7 @@ If you are locked out after all, use the console of your provider and run `sudo 
 
 **What the password alone costs:** then only the password of an account keeps strangers out, and the sign-in page is open to everybody. Everything below is your choice and off at first.
 
-- **Basic authentication:** one name and password for the whole team, asked before the sign-in page. Keelstead keeps only a hash, sealed, and never shows the password again.
+- **Basic authentication:** one name and password for the whole team, asked before the sign-in page. Private previews have names of their own, where a browser would not send it. There the session of the dashboard is asked for. Keelstead keeps only a hash, sealed, and never shows the password again.
 - **Only these networks:** everybody else gets a refusal. If you leave out the address you are using, Keelstead saves it and says that you need the tunnel from now on.
 - **Two-factor login** belongs to each person, in the account settings.
 - **Session timeout:** 15, 30 or 60 minutes without activity, for the tunnel too. After 12 hours everybody signs in again.
@@ -76,17 +76,19 @@ What holds at the public address:
 - **Browsers remember HTTPS** for 30 days and only for this one name (HSTS). Nothing is cached, and search engines are asked to stay away.
 - **The page for the first account** never answers there.
 
-**Wrong passwords at the public address** count for the address of the visitor. IPv6 counts by /64, and from 16 on also by /48. The wait doubles from one second to 15 minutes and is forgotten after an hour. They never touch the count of the tunnel, and a new address never waits for the mistakes of others. After 20 wrong passwords of strangers in an hour for one account, each address that was wrong waits longer. A browser that signed in before has a count of its own for 90 days. Its cookie opens nothing.
+**Wrong passwords at the public address** count for the address of the visitor. IPv6 counts by /64, and from 16 on also by /48. The wait doubles from one second to 15 minutes and is forgotten after an hour. They never touch the count of the tunnel, and a new address never waits for the mistakes of others. After 20 wrong passwords of strangers in an hour for one account, each address that was wrong waits longer. A browser that signed in before has a count of its own for 90 days. Its cookie opens nothing. With two-factor login the page sends the password first, which counts as wrong until the code comes. Then that is taken back.
 
 **What remains:**
 
 - The passwords are checked one at a time. The tunnel and people who are signed in come first, then known browsers, then strangers. Somebody with very many addresses can still keep a browser that never signed in from getting a turn. Use a known browser, the tunnel, or limit the networks.
-- At most 64 requests are open at this address at once. A flood can fill it. The tunnel has places of its own.
+- At most 64 requests are open at this address at once, and at most half of them from one visitor address. A flood from a few addresses can fill it. The tunnel has places of its own.
+- Each password that a stranger tries costs the server 64 MiB of memory and some processor time for a moment, one after the other. `keelstead operator reset` waits up to 15 seconds for its turn. If it is still busy, run `keelstead api public --off` first.
+- Sites and previews below the panel domain, such as `app.panel.example.com`, count as the same site for a browser. They cannot read or use your session, but a hostile one can sign you out by filling up your cookies. Give sites of other people another domain.
 - People behind the same router or VPN share one count.
 - A long answer of a private preview that began before you signed out may run to its end.
 - Basic authentication is checked with every request, and a wrong one waits like a wrong password.
 
-**Private previews** open there too if `*.panel.example.com` also leads to this server. Each has its own name, its own cookie and the same [guard](#private-previews), and gets its certificate when somebody opens it first. Only names of sites that exist can ask for one. Without that DNS record they open only through the tunnel, and so does every private WordPress site, because WordPress knows only one address.
+**Private previews** open there too if `*.panel.example.com` also leads to this server. Each has its own name, its own cookie and the same [guard](#private-previews), and gets its certificate when somebody opens it first. Only names of sites that exist can ask for one. Every certificate is listed in [public logs](https://certificate.transparency.dev/), so these names, and with them the IDs of the sites, can be seen by everybody. They open nothing. Without that DNS record they open only through the tunnel, and so does every private WordPress site, because WordPress knows only one address.
 
 ### Files and signals of a site
 

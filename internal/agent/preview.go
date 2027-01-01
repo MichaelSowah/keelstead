@@ -20,7 +20,8 @@ import (
 
 const (
 	addressLife = 30 * time.Minute
-	// previewLimit bounds each list below. The oldest entry makes room.
+	// previewLimit bounds each list below. The oldest entry of the session that has
+	// most makes room, so nobody closes the previews of somebody else.
 	previewLimit = 64
 )
 
@@ -55,7 +56,14 @@ func (a *authenticator) grantPass(list *[]pass, p pass) {
 		}
 	}
 	if len(kept) >= previewLimit {
-		kept = kept[len(kept)-previewLimit+1:]
+		of, most := map[[32]byte]int{}, kept[0].session
+		for _, old := range kept {
+			if of[old.session]++; of[old.session] > of[most] {
+				most = old.session
+			}
+		}
+		i := slices.IndexFunc(kept, func(old pass) bool { return old.session == most })
+		kept = slices.Delete(kept, i, i+1)
 	}
 	*list = append(kept, p)
 }

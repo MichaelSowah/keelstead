@@ -130,19 +130,13 @@ func TestScheduledCopies(t *testing.T) {
 	l := copies(t, 7)
 	// Nine copies, one of each day. Five are older than the period, and the daily
 	// schedule keeps seven.
+	// On one day there are more than the schedule makes, but within the period.
 	var ids []string
-	for days := range 12 {
+	for _, days := range []int{11, 10, 9, 8, 7, 6, 5, 4, 3, 2, 1, 1, 1, 1, 0} {
 		id := l.put(time.Duration(days) * day)
 		must(t, l.PushBackup(t.Context(), id, ""))
 		l.age(id, days)
-		ids = append(ids, id)
-	}
-	// More than the schedule makes, but all within the period.
-	for range 3 {
-		id := l.put(time.Hour)
-		must(t, l.PushBackup(t.Context(), id, ""))
-		l.age(id, 1)
-		ids = append(ids[:1], append([]string{id}, ids[1:]...)...)
+		ids = append([]string{id}, ids...)
 	}
 	// Sent by hand, by another schedule or by somebody else: never Keelstead's to
 	// delete here.
@@ -177,11 +171,11 @@ func TestCopiesNewestTwo(t *testing.T) {
 	l := copies(t, 7)
 	l.inventory("UPDATE backup_schedules SET kind='weekly'") // Keeps two.
 	var ids []string
-	for _, days := range []int{30, 37, 44, 51} {
+	for _, days := range []int{51, 44, 37, 30} {
 		id := l.put(time.Duration(days) * day)
 		must(t, l.PushBackup(t.Context(), id, ""))
 		l.age(id, days)
-		ids = append(ids, id)
+		ids = append([]string{id}, ids...)
 	}
 	l.bucket.Lock()
 	l.bucket.Room = 1
@@ -199,14 +193,44 @@ func TestCopiesNewestTwo(t *testing.T) {
 	}
 }
 
-func TestCopyDeletionGoesOn(t *testing.T) {
+// The transfer ended, but the server stopped before the list heard of it. The
+// whole copy is there, so it is no leftover.
+func TestCopyKeptAfterStop(t *testing.T) {
+	l := copies(t, 7)
+	id := l.put(0)
+	must(t, l.PushBackup(t.Context(), id, ""))
+	l.inventory("UPDATE remote_copies SET state='sending' WHERE backup_id=?", id)
+	must(t, l.cleanCopies(t.Context(), l.s.ID, time.Now()))
+	if !l.has(id) || l.listed(l.id)[id] != inventory.CopyKept {
+		t.Error(l.has(id), l.listed(l.id))
+	}
+}
+
+// The clock was behind when the newest copy was sent.
+func TestCopyAfterWrongClock(t *testing.T) {
 	l := copies(t, 7)
 	var ids []string
-	for days := range 10 {
+	for days := 9; days >= 0; days-- {
 		id := l.put(time.Duration(days) * day)
 		must(t, l.PushBackup(t.Context(), id, ""))
 		l.age(id, days)
 		ids = append(ids, id)
+	}
+	l.age(ids[9], 400)
+	must(t, l.cleanCopies(t.Context(), l.s.ID, time.Now()))
+	if !l.has(ids[9]) || l.has(ids[0]) {
+		t.Error(l.has(ids[9]), l.has(ids[0]))
+	}
+}
+
+func TestCopyDeletionGoesOn(t *testing.T) {
+	l := copies(t, 7)
+	var ids []string
+	for days := 9; days >= 0; days-- {
+		id := l.put(time.Duration(days) * day)
+		must(t, l.PushBackup(t.Context(), id, ""))
+		l.age(id, days)
+		ids = append([]string{id}, ids...)
 	}
 	l.bucket.Lock()
 	l.bucket.Forbidden = map[string]bool{"DELETE": true}

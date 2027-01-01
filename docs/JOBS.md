@@ -182,7 +182,7 @@ After an unexpected exit, only unstarted waiters return to the queue. A running 
 |---|---|---|
 | A backup failed or is overdue | The last backup of a site or of the whole server failed or is incomplete, or a schedule that is on made none for more than its usual time | The next one succeeds |
 | A copy elsewhere failed | The last copy to a place outside this server failed | The next one arrives |
-| A site is down | Its health path fails, and again one and two minutes later | It answers again |
+| A site is down | Its health path fails, and again one and two minutes later | It answers, and again one and two minutes later |
 | A deployment failed | A deployment from the dashboard or CI failed or stopped halfway | Told once |
 | A certificate ends in 14 days | The certificate of a public site ends in 14 days and was not renewed, or has expired | It is renewed |
 | A service stopped | Caddy, PostgreSQL, MySQL, Docker or the network protection is stopped for two minutes, or the dashboard failed | It runs again |

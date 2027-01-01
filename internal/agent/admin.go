@@ -8,6 +8,7 @@ import (
 	"database/sql"
 	"errors"
 	"os"
+	"time"
 
 	"github.com/google/uuid"
 )
@@ -146,11 +147,33 @@ func (a *Admin) begin(ctx context.Context, email string) (*sql.Tx, string, error
 
 type hasher func(context.Context, []byte, []byte) ([]byte, error)
 
+// terminalHash is for root in the terminal. Strangers who sign in at the public
+// address can keep the helper busy, and the agent holds no place for the terminal.
+var terminalHash = untilFree(isolatedHash, 15*time.Second)
+
+func untilFree(hash hasher, limit time.Duration) hasher {
+	return func(ctx context.Context, salt, password []byte) ([]byte, error) {
+		ctx, cancel := context.WithTimeout(ctx, limit+5*time.Second)
+		defer cancel()
+		for end := time.Now().Add(limit); ; {
+			out, err := hash(ctx, salt, password)
+			if !errors.Is(err, errBusy) || !time.Now().Before(end) {
+				return out, err
+			}
+			select {
+			case <-ctx.Done():
+				return nil, err
+			case <-time.After(50 * time.Millisecond):
+			}
+		}
+	}
+}
+
 const MaxPassword = 1024
 
 // Password makes the first account, or gives the only one a new password.
 func (a *Admin) Password(ctx context.Context, reset bool, password []byte) error {
-	return a.password(ctx, reset, password, isolatedHash)
+	return a.password(ctx, reset, password, terminalHash)
 }
 
 func (a *Admin) password(ctx context.Context, reset bool, password []byte, hash hasher) error {
@@ -188,13 +211,13 @@ func (a *Admin) password(ctx context.Context, reset bool, password []byte, hash 
 
 // Add makes another account.
 func (a *Admin) Add(ctx context.Context, in Account, password []byte) error {
-	_, err := addAccount(ctx, a.db, visitor{id: localActor}, in, password, isolatedHash)
+	_, err := addAccount(ctx, a.db, visitor{id: localActor}, in, password, terminalHash)
 	return err
 }
 
 // Reset gives an account a new password and ends its sessions.
 func (a *Admin) Reset(ctx context.Context, email string, password []byte) error {
-	return a.reset(ctx, email, password, isolatedHash)
+	return a.reset(ctx, email, password, terminalHash)
 }
 
 func (a *Admin) reset(ctx context.Context, email string, password []byte, hash hasher) error {

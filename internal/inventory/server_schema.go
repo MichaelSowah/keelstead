@@ -132,12 +132,13 @@ func PanelScope() vault.Scope {
 
 // suspendServer closes the public address on a server restored from a backup. Its
 // name still leads to the old server. Everything else stays, also the list of
-// copies, which no schedule deletes any more.
+// copies, which no schedule deletes any more. Those that were on their way belong
+// to the old server, which may have ended them since.
 func suspendServer(tx *sql.Tx, version int) error {
 	if version < ServerSchemaVersion {
 		return nil
 	}
-	if _, err := tx.Exec("DELETE FROM panel_address"); err != nil {
+	if _, err := tx.Exec("DELETE FROM panel_address; DELETE FROM remote_copies WHERE state<>'kept'"); err != nil {
 		return err
 	}
 	at := PanelScope()

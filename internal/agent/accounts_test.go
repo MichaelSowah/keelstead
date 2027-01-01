@@ -582,3 +582,31 @@ func TestTerminalNamesAccount(t *testing.T) {
 		t.Fatal("a second first account")
 	}
 }
+
+// Strangers at the public address can keep the helper busy. A new password from the
+// terminal tries again for a while.
+func TestTerminalWaitsForTheHelper(t *testing.T) {
+	tries := 0
+	hash := untilFree(func(context.Context, []byte, []byte) ([]byte, error) {
+		if tries++; tries < 4 {
+			return nil, errBusy
+		}
+		return []byte("done"), nil
+	}, time.Minute)
+	if got, err := hash(t.Context(), nil, nil); err != nil || string(got) != "done" {
+		t.Fatal(err, tries)
+	}
+	tries = -1 << 30
+	hash = untilFree(hash, 0)
+	ctx, cancel := context.WithTimeout(t.Context(), 300*time.Millisecond)
+	defer cancel()
+	if _, err := hash(ctx, nil, nil); !errors.Is(err, errBusy) {
+		t.Fatal(err)
+	}
+	// Without a helper there is nothing to wait for.
+	tries = 0
+	_, err := untilFree(func(context.Context, []byte, []byte) ([]byte, error) { tries++; return nil, errHash }, time.Minute)(t.Context(), nil, nil)
+	if err != errHash || tries != 1 {
+		t.Fatal(err, tries)
+	}
+}

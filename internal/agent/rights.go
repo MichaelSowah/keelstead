@@ -489,7 +489,7 @@ func (a *authenticator) allowedInput(ctx context.Context, v visitor, r managemen
 		if in.Upload != "" {
 			return a.ownFiles(ctx, v, "files.upload", in.Upload)
 		}
-	case "setup_preview":
+	case "setup_preview", "setup-continue_preview":
 		in, ok := management.ParseDeployment(r.Action, r.Body)
 		if !ok || in.Setup == nil {
 			return "", nil

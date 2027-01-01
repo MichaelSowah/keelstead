@@ -118,12 +118,13 @@ func slowPath(r *http.Request) bool {
 // The service cannot know yet who sends it, so only a few have this time. The
 // others hear at once that they have to wait, and no other request does.
 func pieceHTTP(next http.Handler, limit time.Duration) http.Handler {
-	slots := make(chan struct{}, openPieces)
+	both := newPlaces(openPieces)
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if !slowPath(r) {
 			next.ServeHTTP(w, r)
 			return
 		}
+		slots := both.of(r)
 		select {
 		case slots <- struct{}{}:
 			defer func() { <-slots }()

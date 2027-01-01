@@ -380,6 +380,11 @@ func TestOwnAccount(t *testing.T) {
 	l.check(r, "reauth_denied")
 	l.at = l.at.Add(time.Minute)
 	in.Email = l.email(other.id)
+	// Only somebody who knows the password hears that an email has an account.
+	r = l.form(session, management.AccountProfile, in)
+	r.Password = []byte("a wrong long password")
+	l.check(r, "reauth_denied")
+	l.at = l.at.Add(time.Minute)
 	l.send(session, management.AccountProfile, in, "email_taken")
 	in.Email = "next@example.com"
 	l.send(session, management.AccountProfile, in, "account_saved")

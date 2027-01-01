@@ -15,6 +15,7 @@ import (
 	"net"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/keelstead/keelstead/internal/backup"
@@ -22,7 +23,7 @@ import (
 )
 
 // OwnKey is the SSH key of this server for destinations. It is made from the key
-// of the host, so nothing has to be saved and a recovered server still has it.
+// of the host, so nothing has to be saved. A replacement server gets a new one.
 func OwnKey(hostKey []byte) (signer ssh.Signer, public string, err error) {
 	seed, err := hkdf.Key(sha256.New, hostKey, nil, "keelstead backup destination ssh key", ed25519.SeedSize)
 	if err != nil {
@@ -46,7 +47,7 @@ func LookUpHostKey(ctx context.Context, server string, port int) (fingerprint, l
 		return "", "", err
 	}
 	var seen ssh.PublicKey
-	_, err = connect(ctx, s, &ssh.ClientConfig{User: "nobody", HostKeyCallback: func(_ string, _ net.Addr, key ssh.PublicKey) error {
+	_, _, err = connect(ctx, s, &ssh.ClientConfig{User: "nobody", HostKeyCallback: func(_ string, _ net.Addr, key ssh.PublicKey) error {
 		seen = key
 		return errSeen
 	}})
@@ -59,27 +60,48 @@ func LookUpHostKey(ctx context.Context, server string, port int) (fingerprint, l
 	return ssh.FingerprintSHA256(seen), strings.TrimSpace(string(ssh.MarshalAuthorizedKey(seen))), nil
 }
 
-// patient gives up when a connection stands still.
-type patient struct{ net.Conn }
+// patient gives up when a connection stands still while somebody waits for it.
+// Between two requests it may rest.
+type patient struct {
+	net.Conn
+	mu      sync.Mutex
+	waiting int
+}
 
-func (p patient) Read(b []byte) (int, error) {
-	_ = p.SetReadDeadline(time.Now().Add(stall))
+func (p *patient) limit(more int) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.waiting += more; p.waiting > 0 {
+		_ = p.SetReadDeadline(time.Now().Add(stall))
+	} else {
+		_ = p.SetReadDeadline(time.Time{})
+	}
+}
+
+// wait begins a time in which something has to arrive, and returns its end.
+func (p *patient) wait() func() {
+	p.limit(1)
+	return func() { p.limit(-1) }
+}
+
+func (p *patient) Read(b []byte) (int, error) {
+	p.limit(0)
 	return p.Conn.Read(b)
 }
 
-func (p patient) Write(b []byte) (int, error) {
+func (p *patient) Write(b []byte) (int, error) {
 	_ = p.SetWriteDeadline(time.Now().Add(stall))
 	return p.Conn.Write(b)
 }
 
-func connect(ctx context.Context, s Settings, config *ssh.ClientConfig) (*ssh.Client, error) {
+func connect(ctx context.Context, s Settings, config *ssh.ClientConfig) (*ssh.Client, *patient, error) {
 	if !backup.MaySend(ctx) {
-		return nil, Stopped
+		return nil, nil, Stopped
 	}
 	address := net.JoinHostPort(s.Server, strconv.Itoa(s.Port))
 	conn, err := (&net.Dialer{Timeout: 15 * time.Second}).DialContext(ctx, "tcp", address)
 	if err != nil {
-		return nil, Unreachable
+		return nil, nil, Unreachable
 	}
 	stop := context.AfterFunc(ctx, func() { conn.Close() })
 	accepted := false
@@ -90,7 +112,9 @@ func connect(ctx context.Context, s Settings, config *ssh.ClientConfig) (*ssh.Cl
 		return err
 	}
 	shake := time.AfterFunc(30*time.Second, func() { conn.Close() })
-	c, channels, requests, err := ssh.NewClientConn(patient{conn}, address, config)
+	line := &patient{Conn: conn}
+	defer line.wait()()
+	c, channels, requests, err := ssh.NewClientConn(line, address, config)
 	if !shake.Stop() && err == nil {
 		err = Unreachable
 	}
@@ -99,16 +123,16 @@ func connect(ctx context.Context, s Settings, config *ssh.ClientConfig) (*ssh.Cl
 		conn.Close()
 		switch {
 		case errors.Is(err, HostKey):
-			return nil, HostKey
+			return nil, nil, HostKey
 		case accepted && strings.Contains(err.Error(), "unable to authenticate"):
-			return nil, Denied
+			return nil, nil, Denied
 		// The server has no key of the confirmed kind any more.
 		case config.HostKeyAlgorithms != nil && strings.Contains(err.Error(), "no common algorithm for host key"):
-			return nil, HostKey
+			return nil, nil, HostKey
 		}
-		return nil, Unreachable
+		return nil, nil, Unreachable
 	}
-	return ssh.NewClient(c, channels, requests), nil
+	return ssh.NewClient(c, channels, requests), line, nil
 }
 
 // algorithms limits the server to the kind of key that was confirmed.
@@ -137,7 +161,7 @@ func dialSFTP(ctx context.Context, s Settings, c Secret) (Store, error) {
 	if s.OwnKey {
 		auth = []ssh.AuthMethod{ssh.PublicKeys(c.Signer)}
 	}
-	client, err := connect(ctx, s, &ssh.ClientConfig{User: s.User, Auth: auth, HostKeyAlgorithms: algorithms(pinned), HostKeyCallback: func(_ string, _ net.Addr, key ssh.PublicKey) error {
+	client, line, err := connect(ctx, s, &ssh.ClientConfig{User: s.User, Auth: auth, HostKeyAlgorithms: algorithms(pinned), HostKeyCallback: func(_ string, _ net.Addr, key ssh.PublicKey) error {
 		if !bytes.Equal(key.Marshal(), pinned.Marshal()) {
 			return HostKey
 		}
@@ -146,7 +170,7 @@ func dialSFTP(ctx context.Context, s Settings, c Secret) (Store, error) {
 	if err != nil {
 		return nil, err
 	}
-	f := &folder{client: client}
+	f := &folder{client: client, line: line}
 	if f.base = strings.TrimSuffix(s.Folder, "/"); f.base != "" || strings.HasPrefix(s.Folder, "/") {
 		f.base += "/"
 	}
@@ -160,6 +184,7 @@ func dialSFTP(ctx context.Context, s Settings, c Secret) (Store, error) {
 // folder speaks version 3 of the SFTP protocol, as far as backups need it.
 type folder struct {
 	client *ssh.Client
+	line   *patient
 	in     io.WriteCloser
 	out    io.Reader
 	base   string
@@ -200,6 +225,7 @@ func (f *folder) Close() {
 }
 
 func (f *folder) start() error {
+	defer f.line.wait()()
 	session, err := f.client.NewSession()
 	if err != nil {
 		return Refused
@@ -249,6 +275,7 @@ func putText(b []byte, s string) []byte {
 }
 
 func (f *folder) receive() (kind byte, body []byte, err error) {
+	defer f.line.wait()()
 	var head [5]byte
 	if _, err = io.ReadFull(f.out, head[:]); err != nil {
 		return 0, nil, Interrupted
@@ -265,6 +292,7 @@ func (f *folder) receive() (kind byte, body []byte, err error) {
 }
 
 func (f *folder) send(kind byte, body []byte) (id uint32, err error) {
+	defer f.line.wait()()
 	f.next++
 	packet := binary.BigEndian.AppendUint32(make([]byte, 0, len(body)+9), uint32(len(body)+5))
 	packet = binary.BigEndian.AppendUint32(append(packet, kind), f.next)

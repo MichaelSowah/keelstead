@@ -74,6 +74,8 @@ type authenticator struct {
 	tools  toolState
 	door   door
 	trials trials
+	// expected are the sign-ins at the public address that a code is missing for.
+	expected map[string]expectedCode
 }
 
 func (q *Queue) Management(authority func() string) management.Handler {
@@ -500,6 +502,14 @@ func (a *authenticator) login(ctx context.Context, r management.Request, id stri
 		return empty, err
 	}
 	if !correct {
+		if who.outside != nil {
+			// The public address counts in its own way.
+			wait, err := who.outside.left(ctx, tx)
+			if err != nil {
+				return empty, err
+			}
+			last, retry = 0, wait*1000
+		}
 		// A wrong password and a wrong code give the same answer. Only the
 		// longer wait after several codes differs, and the operator needs it.
 		if err = denialAt(ctx, tx, denial, now); err != nil {
@@ -508,7 +518,13 @@ func (a *authenticator) login(ctx context.Context, r management.Request, id stri
 		if who.named {
 			blocked = 0
 		}
-		return management.Response{Code: reason, Retry: int(max(retry-last, blocked) / 1000)}, tx.Commit()
+		if err = tx.Commit(); err != nil {
+			return empty, err
+		}
+		if who.outside != nil && denial == "code_required" {
+			a.expectCode(who)
+		}
+		return management.Response{Code: reason, Retry: int(max(retry-last, blocked) / 1000)}, nil
 	}
 	switch r.Action {
 	case "reauth":
@@ -531,8 +547,14 @@ func (a *authenticator) login(ctx context.Context, r management.Request, id stri
 		// What checkCode just moved from wrong to shown.
 		f.shown, f.shownAt = f.wrong, f.wrongAt
 	}
+	if who.outside != nil {
+		if err = a.takeBack(ctx, tx, who); err != nil {
+			return empty, err
+		}
+	}
 	res, err := a.openSession(ctx, tx, r, actor, id, now, f.warning())
-	if who.outside != nil && res.Code == "login_ok" {
+	if err == nil && who.outside != nil && res.Code == "login_ok" {
+		a.codeCame(who)
 		res.Known = a.newBrowser(who)
 	}
 	return res, err

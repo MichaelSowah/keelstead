@@ -163,6 +163,10 @@ func (s Service) guarded(ctx context.Context, before, after state, ssh []int) er
 	if err != nil {
 		return errors.Join(Units, err)
 	}
+	// If the agent stops in between, these are the ones that prove nothing.
+	if p.Peers, err = s.peers(ctx, ssh); err != nil {
+		return errors.Join(Failed, err)
+	}
 	if err = s.keep(p); err != nil {
 		return errors.Join(Failed, err)
 	}
@@ -272,8 +276,9 @@ func (s Service) Settle(ctx context.Context, keep bool) error {
 
 // reachable says whether the operator can come back. A connection from before
 // the change goes on even if the new rules would refuse it, so that it still
-// answers proves nothing. Each address that is connected by SSH needs a rule
-// that lets it in, or a connection made after the change.
+// answers proves nothing. One address that was connected by SSH before needs a
+// rule that lets it in, or a connection made after the change. Not each of them:
+// strangers who try passwords are connected too.
 func (s Service) reachable(ctx context.Context, p pending) (bool, error) {
 	now, _, err := s.read(ctx)
 	if err != nil {
@@ -283,22 +288,29 @@ func (s Service) reachable(ctx context.Context, p pending) (bool, error) {
 	if err != nil {
 		return false, err
 	}
-	var back []netip.Addr
+	var old, back []netip.Addr
 	for _, c := range peers {
-		if !slices.Contains(p.Peers, c) {
+		if slices.Contains(p.Peers, c) {
+			old = append(old, c.Addr())
+		} else {
 			back = append(back, c.Addr())
 		}
 	}
-	for _, c := range peers {
-		if !slices.Contains(back, c.Addr()) && !slices.ContainsFunc(p.SSH, func(port int) bool { return now.open(c.Addr(), port) }) {
-			return false, nil
-		}
+	if len(old) > 0 {
+		return slices.ContainsFunc(old, func(a netip.Addr) bool {
+			return slices.Contains(back, a) || slices.ContainsFunc(p.SSH, func(port int) bool { return now.open(a, port) })
+		}), nil
 	}
-	if len(peers) > 0 {
+	if len(back) > 0 {
 		return true, nil
 	}
 	// Without SSH, the browser comes through the web server.
-	return now.open(netip.AddrFrom4([4]byte{192, 0, 2, 1}), 443), nil
+	for _, a := range []netip.Addr{netip.MustParseAddr("192.0.2.1"), netip.MustParseAddr("2001:db8::1")} {
+		if p.Before.open(a, 443) && !now.open(a, 443) {
+			return false, nil
+		}
+	}
+	return true, nil
 }
 
 // open goes through the rules as UFW does. A rule with more conditions than

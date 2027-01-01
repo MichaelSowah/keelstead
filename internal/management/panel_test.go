@@ -260,3 +260,120 @@ func TestPanelPreviewHosts(t *testing.T) {
 		t.Error("the check answers at the dashboard")
 	}
 }
+
+// Requests that do not arrive hold their places. One customer cannot hold all. Who
+// that is, the agent says: behind Cloudflare everybody seems to come from there.
+func TestPanelOneAddressLeavesRoom(t *testing.T) {
+	h := wholeAPI(func(r *Request) Response {
+		if r != nil && r.Action == PanelCheck {
+			return Response{Code: "panel_ok", Visitor: strings.TrimPrefix(r.Address, "104.16.1.1 for ")}
+		}
+		return Response{Code: "authenticated"}
+	})
+	var all sync.WaitGroup
+	var bodies []*io.PipeWriter
+	from := func(address string) func(*http.Request) {
+		return func(r *http.Request) { r.Header.Set(VisitorHeader, address) }
+	}
+	busy := atomic.Int32{}
+	for range openVisits {
+		body, end := io.Pipe()
+		bodies = append(bodies, end)
+		all.Go(func() {
+			r := httptest.NewRequest("POST", "https://"+panelHost+"/api/v1/login", body)
+			r.Host = panelHost
+			r.Header.Set("Content-Type", "application/json")
+			r.Header.Set("Origin", "https://"+panelHost)
+			from("104.16.1.1 for one")(r)
+			w := httptest.NewRecorder()
+			h.ServeHTTP(w, r)
+			if w.Code == http.StatusServiceUnavailable {
+				busy.Add(1)
+			}
+		})
+	}
+	until := time.Now().Add(5 * time.Second)
+	for busy.Load() < openVisits-addressVisits && time.Now().Before(until) {
+		time.Sleep(time.Millisecond)
+	}
+	if w := visitPanel(h, "GET", panelHost, "/", "", from("104.16.1.1 for two")); w.Code != 200 {
+		t.Error("somebody else", w.Code)
+	}
+	if w := visitPanel(h, "GET", panelHost, "/", "", from("104.16.1.1 for one")); w.Code != 503 {
+		t.Error("the same customer", w.Code)
+	}
+	for _, b := range bodies {
+		b.Close()
+	}
+	all.Wait()
+	if w := visitPanel(h, "GET", panelHost, "/", "", from("104.16.1.1 for one")); w.Code != 200 {
+		t.Error("the places are not free again", w.Code)
+	}
+}
+
+// What opens previews and takes files has places for each of the two addresses.
+func TestPanelHasPlacesOfItsOwn(t *testing.T) {
+	stop, held := make(chan struct{}), atomic.Int32{}
+	h := wholeAPI(func(r *Request) Response {
+		if r.Action == PanelCheck {
+			return Response{Code: "panel_ok"}
+		}
+		if r.Address != "" {
+			held.Add(1)
+			<-stop
+		}
+		return Response{Code: "session"}
+	})
+	piece := "/api/v1/files/uploads/01b14e78-50bf-48b9-9019-3dd394dd7105/pieces/0"
+	preview := func(r *http.Request) {
+		r.AddCookie(&http.Cookie{Name: PreviewCookie, Value: strings.Repeat("a", 43)})
+		r.Header.Set(previewSite, "01b14e78-50bf-48b9-9019-3dd394dd7105")
+	}
+	var all sync.WaitGroup
+	for range previewChecks {
+		all.Go(func() { visitPanel(h, "GET", "site-3f9a1c20."+panelHost, "/check", "", preview) })
+	}
+	until := time.Now().Add(5 * time.Second)
+	for held.Load() < previewChecks && time.Now().Before(until) {
+		time.Sleep(time.Millisecond)
+	}
+	if held.Load() != previewChecks {
+		t.Fatal("previews at the agent", held.Load())
+	}
+	began := time.Now()
+	visitPanel(h, "GET", "site-3f9a1c20.localhost:9443", "/check", "", preview)
+	if time.Since(began) > time.Second {
+		t.Error("a preview in the tunnel waits", time.Since(began))
+	}
+	close(stop)
+	all.Wait()
+	// A file that does not arrive.
+	slow := func(host string) func() {
+		body, end := io.Pipe()
+		all.Go(func() {
+			r := httptest.NewRequest("POST", "https://"+host+piece, body)
+			r.Host = host
+			r.Header.Set("Origin", "https://"+host)
+			r.Header.Set("Content-Type", "application/octet-stream")
+			r.Header.Set("X-CSRF-Token", strings.Repeat("a", 43))
+			r.AddCookie(&http.Cookie{Name: cookieNames(publicCookies).session, Value: strings.Repeat("a", 43)})
+			if host == panelHost {
+				r.Header.Set(VisitorHeader, "198.51.100.7")
+			}
+			h.ServeHTTP(httptest.NewRecorder(), r)
+		})
+		return func() { end.Close() }
+	}
+	var ends []func()
+	for range openPieces {
+		ends = append(ends, slow(panelHost))
+	}
+	time.Sleep(200 * time.Millisecond)
+	if w := visitPanel(h, "POST", "ks-test.localhost:9443", piece, "x", nil); w.Code == 429 {
+		t.Error("no place for a file in the tunnel")
+	}
+	for _, end := range ends {
+		end()
+	}
+	all.Wait()
+}

@@ -170,13 +170,13 @@ type RemoteCopy struct {
 	State, Upload, Sent                  string
 }
 
-// RemoteCopies lists the copies at one destination, the newest first. Without
-// an ID it lists those of all.
+// RemoteCopies lists the copies at one destination, the one sent last first, also
+// if the clock was wrong in between. Without an ID it lists those of all.
 func (s *Store) RemoteCopies(destination string) (list []RemoteCopy, err error) {
 	if ready, err := s.ServerReady(); err != nil || !ready {
 		return nil, err
 	}
-	rows, err := s.db.Query("SELECT destination_id,backup_id,schedule_id,scope,size,state,upload,sent_at FROM remote_copies WHERE ?1 IN ('',destination_id) ORDER BY sent_at DESC,rowid DESC", destination)
+	rows, err := s.db.Query("SELECT destination_id,backup_id,schedule_id,scope,size,state,upload,sent_at FROM remote_copies WHERE ?1 IN ('',destination_id) ORDER BY rowid DESC", destination)
 	if err != nil {
 		return nil, err
 	}

@@ -11,6 +11,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/keelstead/keelstead/internal/site"
@@ -251,7 +252,46 @@ const (
 	panelChecks = 4
 	panelCalls  = 6
 	panelWait   = 3 * time.Second
+	// addressVisits is how many of them one customer can have.
+	addressVisits = openVisits / 2
 )
+
+// shares counts the requests of each customer that are here.
+type shares struct {
+	mu   sync.Mutex
+	held map[string]int
+}
+
+func (s *shares) take(who string) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.held[who] >= addressVisits {
+		return false
+	}
+	s.held[who]++
+	return true
+}
+
+func (s *shares) leave(who string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.held[who]--; s.held[who] == 0 {
+		delete(s.held, who)
+	}
+}
+
+// places are some for the tunnel and as many for the public address, so that
+// strangers never take one away from the tunnel.
+type places [2]chan struct{}
+
+func newPlaces(n int) places { return places{make(chan struct{}, n), make(chan struct{}, n)} }
+
+func (p places) of(r *http.Request) chan struct{} {
+	if fromPublic(r) {
+		return p[1]
+	}
+	return p[0]
+}
 
 func takePlace(r *http.Request, slots chan struct{}) bool {
 	wait := time.NewTimer(panelWait)
@@ -268,6 +308,7 @@ func takePlace(r *http.Request, slots chan struct{}) bool {
 // panelHTTP stands in front of everything. At the public address no path answers
 // before the agent said that this visitor may come in, not even a static file.
 func panelHTTP(call func(*Request) Response, next http.Handler) http.Handler {
+	customers := shares{held: map[string]int{}}
 	visits, checks := make(chan struct{}, openVisits), make(chan struct{}, panelChecks)
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if strings.HasSuffix(r.Host, ":"+site.PreviewPort) || len(r.Header.Values(VisitorHeader)) == 0 {
@@ -303,6 +344,11 @@ func panelHTTP(call func(*Request) Response, next http.Handler) http.Handler {
 			refuseVisit(w, res)
 			return
 		}
+		if !customers.take(res.Visitor) {
+			refuseVisit(w, Response{Code: "busy", Retry: 1})
+			return
+		}
+		defer customers.leave(res.Visitor)
 		next.ServeHTTP(w, r)
 	})
 }

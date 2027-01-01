@@ -175,6 +175,8 @@ type ExportChunk struct {
 	Sent   int64  `json:"sent"`
 }
 type Response struct {
+	// Visitor is the network that a visitor of the public address counts with.
+	Visitor string `json:",omitempty"`
 	// Person comes with an authenticated session. EmailLogin says that the sign-in
 	// needs an email.
 	Person     *Person `json:",omitempty"`

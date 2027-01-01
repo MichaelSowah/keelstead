@@ -243,9 +243,8 @@ func (a *authenticator) ownAccount(ctx context.Context, r management.Request, id
 		if len(r.Password) == 0 {
 			return a.deny(ctx, "reauth_required"), nil
 		}
-		if err := change(false); err != nil {
-			return a.accountRefusal(ctx, err)
-		}
+		// No code is asked for here, so the password can come first. Somebody who
+		// only has the open session does not hear which emails have an account.
 		if res, err := a.login(ctx, r, id); err != nil || res.Code != "confirmed" {
 			return res, err
 		}

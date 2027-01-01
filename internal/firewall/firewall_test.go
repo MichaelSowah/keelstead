@@ -459,6 +459,85 @@ func TestKeepAfterReconnect(t *testing.T) {
 	l.settle(true, nil)
 }
 
+// A stranger who was connected already and is closed out now is no reason to
+// take the change back. One that the rules let in is no proof either.
+func TestKeepBesideStranger(t *testing.T) {
+	l := newLab(t)
+	l.on()
+	l.Connect(home + ":5000")
+	l.Connect(away + ":4000")
+	r := l.rule("SSH")
+	r.Source, r.Family = "203.0.113.0/24", "IPv4"
+	l.change(Edit{Action: "edit", ID: r.ID, Rule: r}, nil)
+	l.settle(true, nil)
+}
+
+// The agent stops after the rules changed, but before it noted who was
+// connected. The old connection still is no proof.
+func TestKeepAfterAgentStopped(t *testing.T) {
+	l := newLab(t)
+	l.on()
+	l.Connect(home + ":5000")
+	r := l.rule("SSH")
+	r.Source, r.Family = away, "IPv4"
+	changed := false
+	l.Before = func(program string, args []string) error {
+		if filepath.Base(program) == "ufw" && args[0] != "status" && args[0] != "show" {
+			changed = true
+		}
+		if changed && filepath.Base(program) == "ss" {
+			panic("killed")
+		}
+		return nil
+	}
+	func() {
+		defer func() { _ = recover() }()
+		_, _ = l.s.Change(t.Context(), Edit{Action: "edit", ID: r.ID, Rule: r})
+		t.Fatal("goes on")
+	}()
+	l.Before = nil
+	l.lets(home, "tcp", 22, false)
+	l.settle(true, Reconnect)
+}
+
+// What somebody set for outgoing connections is not Keelstead's to open.
+func TestTurnOnKeepsDefaults(t *testing.T) {
+	l := newLab(t)
+	l.UFW("default", "deny", "outgoing")
+	l.UFW("default", "reject", "incoming")
+	l.on()
+	b, err := os.ReadFile(filepath.Join(l.Root, "etc/default/ufw"))
+	must(t, err)
+	if text := string(b); !strings.Contains(text, `DEFAULT_INPUT_POLICY="REJECT"`) || !strings.Contains(text, `DEFAULT_OUTPUT_POLICY="DROP"`) {
+		t.Fatal(text)
+	}
+}
+
+// Without an SSH service the firewall cannot be turned on, but still changed
+// and turned off.
+func TestWithoutSSHService(t *testing.T) {
+	l := newLab(t)
+	l.on()
+	l.s.SSH = func(context.Context) ([]int, error) { return nil, errors.New("no sshd") }
+	l.Active, l.Sockets = map[string]bool{}, nil
+	l.change(Edit{Action: "add", Rule: allow("x", "3000")}, nil)
+	l.change(Edit{Action: "off"}, nil)
+	if l.look().On {
+		t.Fatal("still on")
+	}
+	l.change(Edit{Action: "on"}, NoSSH)
+}
+
+// The browser may come over IPv6.
+func TestKeepWithoutSSHOverIPv6(t *testing.T) {
+	l := newLab(t)
+	l.on()
+	r := l.rule("HTTPS")
+	r.Family = "IPv4"
+	l.change(Edit{Action: "edit", ID: r.ID, Rule: r}, nil)
+	l.settle(true, Reconnect)
+}
+
 // Nobody has SSH open: the browser comes through the web server.
 func TestKeepWithoutSSH(t *testing.T) {
 	l := newLab(t)

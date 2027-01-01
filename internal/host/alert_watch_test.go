@@ -243,6 +243,22 @@ func TestSiteIntervals(t *testing.T) {
 	}
 }
 
+// A site that restarts again and again is down once.
+func TestSiteGoesUpAndDown(t *testing.T) {
+	w, told := siteWatch{}, ""
+	for i, c := range "...xxx.x..xxxx...xx." {
+		w = w.after(c == '.', int64(600+i))
+		if s := w.state(); s == agent.Bad && !strings.HasSuffix(told, "down ") {
+			told += "down "
+		} else if s == agent.Fine && strings.HasSuffix(told, "down ") {
+			told += "up "
+		}
+	}
+	if told != "down up " {
+		t.Fatal(told)
+	}
+}
+
 func TestFiftySitesFailAtOnce(t *testing.T) {
 	w := newWatched(t)
 	w.services("email", "slack")
@@ -259,7 +275,7 @@ func TestFiftySitesFailAtOnce(t *testing.T) {
 		t.Fatal(len(slack), text)
 	}
 	w.docker.missing = false
-	w.pass(6)
+	w.pass(8)
 	w.told("site-00.test is up again, and 49 more")
 }
 

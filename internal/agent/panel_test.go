@@ -293,7 +293,9 @@ func TestPanelVisitorAddress(t *testing.T) {
 	r.Reported = "192.0.2.1"
 	l.check(r, "panel_network")
 	r.Address = "104.16.1.1"
-	l.check(r, "panel_ok")
+	if got := l.check(r, "panel_ok"); got.Visitor != "192.0.2.1/32" {
+		t.Error(got.Visitor)
+	}
 	r.Reported = visitorAt
 	l.check(r, "panel_network")
 	// What somebody claims in the tunnel is not kept.
@@ -852,5 +854,85 @@ func TestPanelAsksForTheCode(t *testing.T) {
 	}
 	if l.public() != "" {
 		t.Error("still on")
+	}
+}
+
+// The page sends the password alone first, and then with the code. Somebody who did
+// both right was never wrong, also not for the others behind the same address.
+func TestPanelCodesAreNoMistakes(t *testing.T) {
+	l := newPanel(t)
+	f := &factorLab{authLab: l.authLab}
+	l.at = time.Unix(l.at.Unix()/codePeriod*codePeriod+10, 0)
+	token := l.check(l.inside(), "login_ok").Token
+	f.enroll(token)
+	f.confirm(token, f.code(0), "two_factor_saved")
+	first := func(address string) {
+		t.Helper()
+		l.at = l.at.Add(5 * time.Minute)
+		if res := l.check(l.form(address), "login"); res.Retry < 1 {
+			t.Error("the page does not hear how long to wait")
+		}
+		l.at = l.at.Add(codePeriod * time.Second)
+	}
+	signIn := func(address string) {
+		t.Helper()
+		first(address)
+		r := l.form(address)
+		r.Code = f.code(0)
+		l.check(r, "login_ok")
+	}
+	for range 12 {
+		signIn(visitorAt)
+	}
+	signIn("2001:db8::7")
+	assertCount(t, l.s.db, 0, "sign_in_waits WHERE failures>0")
+	// It takes back no mistake of anybody else there, and a wrong code stays one.
+	for range 2 {
+		l.at = l.at.Add(5 * time.Minute)
+		r := l.form(visitorAt)
+		r.Email = "other@example.com"
+		l.check(r, "login")
+	}
+	signIn(visitorAt)
+	here := l.waitKey("address", visitorAt+"/32")
+	assertCount(t, l.s.db, 1, "sign_in_waits WHERE key=? AND failures=2", here)
+	first(visitorAt)
+	r := l.form(visitorAt)
+	r.Code = []byte("000000")
+	l.check(r, "login")
+	l.at = l.at.Add(5 * time.Minute)
+	signIn(visitorAt)
+	assertCount(t, l.s.db, 1, "sign_in_waits WHERE key=? AND failures=3", here)
+}
+
+// The wait in the answer is the one that holds.
+func TestPanelSaysTheRealWait(t *testing.T) {
+	l := newPanel(t)
+	last := 0
+	for range 6 {
+		r := l.form(visitorAt)
+		r.Password = []byte("a wrong long password")
+		last = l.check(r, "login").Retry
+		l.at = l.at.Add(time.Duration(last) * time.Second)
+	}
+	if last != 32 {
+		t.Error(last)
+	}
+}
+
+// Somebody who opens preview after preview closes only own ones.
+func TestPreviewPassesAreShared(t *testing.T) {
+	a := &authenticator{now: time.Now}
+	until := time.Now().Add(time.Hour)
+	mine, theirs := [32]byte{1}, [32]byte{2}
+	a.grantPass(&a.previews.access, pass{value: [32]byte{0, 1}, session: mine, until: until})
+	for i := range 300 {
+		a.grantPass(&a.previews.access, pass{value: [32]byte{1, byte(i), byte(i >> 8)}, session: theirs, until: until})
+	}
+	if _, ok := a.findPass(&a.previews.access, [32]byte{0, 1}); !ok {
+		t.Error("closed by somebody else")
+	}
+	if _, ok := a.findPass(&a.previews.access, [32]byte{1, 43, 1}); !ok || len(a.previews.access) > previewLimit {
+		t.Error("the last one is missing", len(a.previews.access))
 	}
 }

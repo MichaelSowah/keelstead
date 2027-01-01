@@ -617,6 +617,8 @@ func TestNamedInputs(t *testing.T) {
 		{"one", "runtime_preview", l.own, `{"proxy":{"healthPath":"/up","keepHost":true}}`, ""},
 		{"one", "runtime_preview", l.own, `{"proxy":{"follow":true}}`, ""},
 		{"first", "runtime_preview", l.own, `{"proxy":{"upstream":"http://127.0.0.1:2019"}}`, ""},
+		{"all", "setup-continue_preview", l.foreign, `{"preparedId":"` + foreignCheck + `"}`, ""},
+		{"all", "setup-continue_preview", l.foreign, `{"preparedId":"` + myCheck + `"}`, "not_found"},
 		{"one", management.CISetAddress, l.own, `{"host":"203.0.113.5","port":22}`, "forbidden"},
 		{"all", management.CISetAddress, l.own, `{"host":"203.0.113.5","port":22}`, "forbidden"},
 	} {

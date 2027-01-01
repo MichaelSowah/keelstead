@@ -112,15 +112,42 @@ func (f alertFacts) interval(id string) int64 {
 type siteWatch struct {
 	asked  int64 // minute
 	failed int
+	// good counts the answers since the site counted as down.
+	good int
+}
+
+// after is what one answer changes. A site that counts as down has to answer as
+// often in a row as it failed before, so that one that restarts again and again
+// does not send two messages each time.
+func (w siteWatch) after(up bool, minute int64) siteWatch {
+	next := siteWatch{asked: minute}
+	switch {
+	case !up:
+		next.failed = min(w.failed+1, siteTries)
+	case w.failed >= siteTries && w.good+1 < siteTries:
+		next.failed, next.good = w.failed, w.good+1
+	}
+	return next
+}
+
+func (w siteWatch) state() agent.FindingState {
+	switch {
+	case w.failed >= siteTries && w.good == 0:
+		return agent.Bad
+	case w.asked > 0 && w.failed == 0:
+		return agent.Fine
+	}
+	return agent.Unsure
 }
 
 // siteChecks remembers every site between two rounds.
 type siteChecks struct{ sites map[string]siteWatch }
 
 // due says whether the minute of this site has come. All sites with the same
-// interval share their minutes. A site that failed is asked again a minute later.
+// interval share their minutes. A site that failed is asked again a minute later,
+// and so is one that is down and answers again.
 func (w siteWatch) due(now, every int64) bool {
-	return every > 0 && (w.asked == 0 || now/every > w.asked/every || w.failed > 0 && w.failed < siteTries && now > w.asked)
+	return every > 0 && (w.asked == 0 || now/every > w.asked/every || (w.failed > 0 && w.failed < siteTries || w.good > 0) && now > w.asked)
 }
 
 // round asks every site that is due, and returns once all have answered.
@@ -142,11 +169,7 @@ func (c *siteChecks) round(ctx context.Context, m SiteManager, f alertFacts, now
 		return
 	}
 	for i, s := range due {
-		w := siteWatch{asked: minute}
-		if !up[i] {
-			w.failed = min(next[s.ID].failed+1, siteTries)
-		}
-		next[s.ID] = w
+		next[s.ID] = next[s.ID].after(up[i], minute)
 	}
 	c.sites = next
 }
@@ -156,13 +179,7 @@ func (c *siteChecks) findings(f alertFacts) (list []agent.Finding) {
 		if !live(s) || f.interval(s.ID) == 0 {
 			continue
 		}
-		x := agent.Finding{Event: agent.EventSite, Subject: s.ID, Site: s.ID, Name: s.Domain}
-		if w := c.sites[s.ID]; w.failed >= siteTries {
-			x.State = agent.Bad
-		} else if w.asked > 0 && w.failed == 0 {
-			x.State = agent.Fine
-		}
-		list = append(list, x)
+		list = append(list, agent.Finding{Event: agent.EventSite, Subject: s.ID, Site: s.ID, Name: s.Domain, State: c.sites[s.ID].state()})
 	}
 	return list
 }

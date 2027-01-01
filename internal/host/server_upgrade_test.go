@@ -125,7 +125,7 @@ func TestServerSettingsRestore(t *testing.T) {
 	labSQL(t, m, `INSERT INTO destinations(id,name,kind,settings,keep_days) VALUES('`+id+`','Vault','s3','{"bucket":"b"}',30);
 INSERT INTO backup_schedules(id,kind) VALUES('`+schedule+`','daily');
 INSERT INTO schedule_destinations VALUES('`+schedule+`','`+id+`');
-INSERT INTO remote_copies(destination_id,backup_id,schedule_id,size,state) VALUES('`+id+`','one','`+schedule+`',5,'kept');
+INSERT INTO remote_copies(destination_id,backup_id,schedule_id,size,state) VALUES('`+id+`','one','`+schedule+`',5,'kept'),('`+id+`','two','`+schedule+`',5,'sending'),('`+id+`','three','`+schedule+`',5,'leaving');
 INSERT INTO message_services(kind,service,settings) VALUES('email','brevo','{}'),('slack','webhook','{}');
 INSERT INTO panel_address(singleton,domain,username) VALUES(1,'panel.example.com','team')`)
 	scopes := []vault.Scope{inventory.DestinationScope(id), inventory.MessageScope("email"), inventory.MessageScope("slack"), inventory.PanelScope()}

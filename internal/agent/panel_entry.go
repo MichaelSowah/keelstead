@@ -230,7 +230,7 @@ func (a *authenticator) basicLogin(ctx context.Context, g management.PanelGuard,
 		return "", nil
 	}
 	place := a.waitKey("basic", neighbours(visitor))
-	if wait, err := a.waiting(ctx, place); err != nil || wait > 0 {
+	if wait, err := a.waiting(ctx, a.s.db, place); err != nil || wait > 0 {
 		return "throttled", err
 	}
 	if !lockWithin(ctx, &a.door.compare, basicWait) {
@@ -291,7 +291,11 @@ func (a *authenticator) panelCheck(ctx context.Context, r management.Request) (m
 			return management.Response{}, err
 		}
 	}
-	return management.Response{Code: "panel_ok"}, nil
+	visitor, err := netip.ParseAddr(r.Address)
+	if err != nil {
+		return management.Response{}, err
+	}
+	return management.Response{Code: "panel_ok", Visitor: neighbours(visitor)}, nil
 }
 
 // guardedName is the private name that a host name stands for: with the port of

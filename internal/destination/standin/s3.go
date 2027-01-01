@@ -187,7 +187,7 @@ func (b *Bucket) serve(w http.ResponseWriter, r *http.Request) {
 		refuse(w, 501, "NotImplemented")
 	case values.Has("uploadId") && !known:
 		refuse(w, 404, "NoSuchUpload")
-	case r.Method != "DELETE" && b.Room > 0 && b.used()+len(body) > b.Room:
+	case (r.Method == "PUT" || r.Method == "POST") && b.Room > 0 && b.used()+len(body) > b.Room:
 		refuse(w, 403, "QuotaExceeded")
 	case r.Method == "GET" && !found && b.HidesMissing:
 		refuse(w, 403, "AccessDenied")

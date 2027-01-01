@@ -11,6 +11,7 @@ import (
 	"encoding/base64"
 	"encoding/binary"
 	"errors"
+	"maps"
 	"net/netip"
 	"sync"
 	"time"
@@ -80,9 +81,9 @@ func neighbours(address netip.Addr) string {
 }
 
 // waiting returns how many seconds this count still has to wait.
-func (a *authenticator) waiting(ctx context.Context, key []byte) (int64, error) {
+func (a *authenticator) waiting(ctx context.Context, db countReader, key []byte) (int64, error) {
 	var retry int64
-	err := a.s.db.QueryRowContext(ctx, "SELECT retry FROM sign_in_waits WHERE key=?", key).Scan(&retry)
+	err := db.QueryRowContext(ctx, "SELECT retry FROM sign_in_waits WHERE key=?", key).Scan(&retry)
 	if err != nil && !errors.Is(err, sql.ErrNoRows) {
 		return 0, err
 	}
@@ -161,14 +162,65 @@ func (a *authenticator) outside(ctx context.Context, r management.Request, p *si
 			p.outside.counts = append(p.outside.counts, counted{a.waitKey("address", netip.PrefixFrom(address, 48).Masked().String()), wrongWide})
 		}
 	}
-	for _, c := range p.outside.counts {
-		one, err := a.waiting(ctx, c.key)
+	return p.outside.left(ctx, a.s.db)
+}
+
+// left is how many seconds this visitor still has to wait.
+func (o *outsider) left(ctx context.Context, db countReader) (wait int64, err error) {
+	for _, c := range o.counts {
+		one, err := o.a.waiting(ctx, db, c.key)
 		if err != nil {
 			return 0, err
 		}
 		wait = max(wait, one)
 	}
 	return wait, nil
+}
+
+// The page sends the password first and asks for a code after the refusal. That
+// refusal counts like a wrong password, so that nobody learns that it was right.
+// Once the code came too, it is taken back. Otherwise a few colleagues behind one
+// address would lock each other out. Nothing else is taken back, so somebody with an
+// account cannot clear the count of other attempts.
+type expectedCode struct {
+	refusals int64
+	last     time.Time
+}
+
+const expectedMost = 1024
+
+func (o *outsider) expected(p signer) string { return p.id + string(o.counts[0].key) }
+
+func (a *authenticator) expectCode(p signer) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	now, key := a.now(), p.outside.expected(p)
+	maps.DeleteFunc(a.expected, func(_ string, e expectedCode) bool { return now.Sub(e.last).Abs() >= waitLife })
+	if a.expected == nil || len(a.expected) >= expectedMost {
+		a.expected = map[string]expectedCode{}
+	}
+	a.expected[key] = expectedCode{a.expected[key].refusals + 1, now}
+}
+
+func (a *authenticator) takeBack(ctx context.Context, tx countReader, p signer) error {
+	a.mu.Lock()
+	e := a.expected[p.outside.expected(p)]
+	a.mu.Unlock()
+	if e.refusals == 0 || a.now().Sub(e.last).Abs() >= waitLife {
+		return nil
+	}
+	for _, c := range p.outside.counts {
+		if _, err := tx.ExecContext(ctx, "UPDATE sign_in_waits SET failures=max(0,failures-?) WHERE key=?", e.refusals, c.key); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (a *authenticator) codeCame(p signer) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	delete(a.expected, p.outside.expected(p))
 }
 
 // delay does for the public address what signer.delay does for the tunnel.
