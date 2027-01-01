@@ -216,13 +216,11 @@ func TestPanelNothingWithoutProtection(t *testing.T) {
 	hash, err := bcrypt.GenerateFromPassword([]byte("in front of it"), visitorCost)
 	must(t, err)
 	basic := base64.StdEncoding.EncodeToString([]byte("team:in front of it"))
-	for want, set := range map[string]func(){
-		"panel_password": func() { l.panel.guard.User, l.panel.guard.Hash, l.panel.guard.Networks = "team", hash, nil },
-		"panel_network": func() {
+	for _, want := range []string{"panel_password", "panel_network"} {
+		l.panel.guard.User, l.panel.guard.Hash, l.panel.guard.Networks = "team", hash, nil
+		if want == "panel_network" {
 			l.panel.guard.User, l.panel.guard.Hash, l.panel.guard.Networks = "", nil, []string{"192.0.2.0/24"}
-		},
-	} {
-		set()
+		}
 		l.forgetGuard()
 		l.check(outside(management.PanelCheck, visitorAt), want)
 		for action := range rules {

@@ -78,16 +78,16 @@ func checkMoved(t *testing.T, path string) *factorLab {
 	assertCount(t, s.db, 1, `active_accounts a JOIN accounts USING(id) WHERE id=? AND a.role='administrator' AND a.all_sites=1
  AND name='' AND email='' AND timezone='' AND a.generation=2 AND failures=1`, id)
 	assertCount(t, s.db, 1, "second_factor WHERE account=? AND failures=1 AND wrong=1 AND step>0", id)
-	assertCount(t, s.db, 14, "audit")
 	assertCount(t, s.db, 5, "requests")
 	assertCount(t, s.db, 4, "requests JOIN api_actions ON job=id WHERE requests.actor=?", id)
 	assertCount(t, s.db, 1, "review_holds")
 	// Work that waited is still there. After a change of the release it asks to be
 	// sent again, as with every release.
-	waits := "queued"
+	waits, events := "queued", 14
 	if Version != "v0.7.1" {
-		waits = "incompatible"
+		waits, events = "incompatible", 16
 	}
+	assertCount(t, s.db, events, "audit")
 	for _, op := range []string{"restart", "backup"} {
 		assertCount(t, s.db, 1, "requests WHERE operation=? AND state=?", op, waits)
 	}
