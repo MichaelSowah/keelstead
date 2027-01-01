@@ -7,9 +7,6 @@ import "context"
 
 const AppsSchemaVersion = 39
 
-// NewestVersion is the last schema this build can read or write.
-const NewestVersion = AppsSchemaVersion
-
 // A site from an older schema has no row in any of the new tables and keeps
 // working as it always did. planned_stages is made again with one more stage, the
 // installation of WordPress. No other table refers to it.

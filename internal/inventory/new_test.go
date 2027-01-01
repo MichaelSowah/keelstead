@@ -62,7 +62,7 @@ func TestCreateCurrent(t *testing.T) {
 		t.Fatal("a new inventory differs from an upgraded one")
 	}
 	for name, rows := range got.tables {
-		if want := map[string]int{"jobs": 1, "server": 1}[name]; len(rows) != want {
+		if want := map[string]int{"jobs": 1, "server": 1, "metric_alerts": 1}[name]; len(rows) != want {
 			t.Fatalf("%s: %d rows, expected %d", name, len(rows), want)
 		}
 	}
@@ -104,6 +104,8 @@ func TestCheckNew(t *testing.T) {
 		"removal audit": "INSERT INTO purge_audit(at_utc,actor_uid,server_id,inventory_id,operation_id,phase,waived,reason) VALUES('t',0,'s','i','o','upgrade',0,'schema27')",
 		"request":       "INSERT INTO request_journal(id,operation,target,state) VALUES('r','backup','t','done')",
 		"layout":        "CREATE TABLE extra(v)",
+		"alert":         "UPDATE metric_alerts SET threshold=90",
+		"muted event":   "INSERT INTO muted_events VALUES('site_down')",
 	} {
 		t.Run(name, func(t *testing.T) {
 			s, _ := emptyFile(t)

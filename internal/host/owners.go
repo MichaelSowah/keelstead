@@ -14,9 +14,10 @@ import (
 // to. Rights are given for production sites only.
 //
 // A site that was restored beside its original belongs to the original, as the
-// receipt of its backup says. The name of the original is no proof: another site
-// may have it by now. Without the receipt, or from another server, the restored
-// one is a site of its own, which only people with all sites can see.
+// inventory says, or the receipt of its backup for one from before schema 40. The
+// name of the original is no proof: another site may have it by now. Without
+// either, or from another server, the restored one is a site of its own, which
+// only people with all sites can see.
 func (m SiteManager) ManagementOwners(ctx context.Context) (map[string]string, error) {
 	var rows []inventory.Owned
 	var server string
@@ -36,11 +37,15 @@ func (m SiteManager) ManagementOwners(ctx context.Context) (map[string]string, e
 		if r.ID != r.Production || r.Server != server || r.Backup == "" {
 			continue
 		}
-		receipt, err := m.readReceipt(r.Backup)
-		if err != nil || receipt.ServerID != server || !backup.ValidID(receipt.Scope) || receipt.Scope == r.ID {
-			continue
+		from := r.Original
+		if from == "" {
+			receipt, err := m.readReceipt(r.Backup)
+			if err != nil || receipt.ServerID != server || !backup.ValidID(receipt.Scope) {
+				continue
+			}
+			from = receipt.Scope
 		}
-		if original := out[receipt.Scope]; original != "" {
+		if original := out[from]; original != "" {
 			out[r.ID] = original
 		}
 	}

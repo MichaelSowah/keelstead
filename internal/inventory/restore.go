@@ -155,6 +155,9 @@ func (s *Store) Rebind(target Server, version int, oldKey, newKey []byte, backup
 	if err = suspendProtection(tx, v); err != nil {
 		return err
 	}
+	if err = suspendServer(tx, v); err != nil {
+		return err
+	}
 	// A private site keeps its address. Nobody else can reach it there, and
 	// only the tunnel decides which server a browser asks.
 	private := "0"
@@ -288,7 +291,23 @@ func credentialScopes(tx *sql.Tx) (map[vault.Scope]bool, error) {
 			scopes[CredentialScope(id)] = true
 		}
 	}
-	return scopes, rows.Err()
+	if err = rows.Err(); err != nil || v < ServerSchemaVersion {
+		return scopes, err
+	}
+	scopes[PanelScope()], scopes[MessageScope("email")], scopes[MessageScope("slack")] = true, true, true
+	places, err := tx.Query("SELECT id FROM destinations")
+	if err != nil {
+		return nil, err
+	}
+	defer places.Close()
+	for places.Next() {
+		var id string
+		if err = places.Scan(&id); err != nil {
+			return nil, err
+		}
+		scopes[DestinationScope(id)] = true
+	}
+	return scopes, places.Err()
 }
 
 func (s *Store) RestoreBinding(item site.Site, c site.Candidate) error {
@@ -420,6 +439,12 @@ func (s *Store) MarkRecovered(item site.Site, source site.Site, backupID string)
 	}
 	if err = change(tx, "INSERT INTO restored_sites(site_id,original_domain,source_server,backup_id) VALUES(?,?,?,?)", item.ID, source.Domain, source.ServerID, backupID); err != nil {
 		return err
+	}
+	if v >= ServerSchemaVersion {
+		// Only on the server of the original does its ID mean anything.
+		if _, err = tx.Exec("INSERT INTO restored_from(site_id,original) SELECT ?,? FROM server WHERE id=?", item.ID, source.ID, source.ServerID); err != nil {
+			return err
+		}
 	}
 	if err = change(tx, "INSERT INTO jobs(id,operation,target,step,finished_at) VALUES(?,'site.restore',?,'complete',CURRENT_TIMESTAMP)", uuid.NewString(), item.ID); err != nil {
 		return err
