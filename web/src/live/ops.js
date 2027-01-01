@@ -10,6 +10,7 @@ import { refusal } from './refusals.js'
 import { siteCi } from './ci.js'
 import { siteCommands } from './commands.js'
 import { siteCron } from './cron.js'
+import { siteDocker } from './docker.js'
 import { siteDomains } from './domains.js'
 import { sitePhpSettings } from './phpSettings.js'
 import { siteStart } from './start.js'
@@ -18,23 +19,29 @@ import { siteFolders, siteSource } from './siteFiles.js'
 import { upgradeStep } from './inventory.js'
 import { programs as programLookup } from './programs.js'
 import { cloudflareNetworks, siteProtection } from './protection.js'
+import { foundInfo, siteProxy } from './proxy.js'
 import { siteRouting } from './routing.js'
 import { siteSftp } from './sftp.js'
 import { serverSchedule, siteSchedule } from './schedules.js'
 import { siteCache } from './cache.js'
 import { siteLogs } from './logs.js'
 import { followJob, lost } from './updates.js'
+import { siteWordPress } from './wordpress.js'
 import { siteWorker } from './worker.js'
 
 const states = reactive({})
 // A read of the site replaces its record. The state of its forms must stay.
-export const keepOps = (site, { version = '' } = site) => Object.defineProperties(site, {
+export const keepOps = (site, { version = '', newAddress } = site) => Object.defineProperties(site, {
   ops: { configurable: true, enumerable: false, get() { return states[site.id] } },
   // Only a site from files has a project.
   project: { configurable: true, enumerable: false, get() { return states[site.id]?.source?.project } },
   version: { configurable: true, get() { return states[site.id]?.source?.project?.version || version } },
   newerImage: { configurable: true, enumerable: false, get() { return states[site.id]?.source?.newerImage } },
   ci: { configurable: true, enumerable: false, get() { return states[site.id]?.ci } },
+  // Where a reverse proxy sends its visitors, or only that DNS has another address.
+  proxy: { configurable: true, enumerable: false, get() { return states[site.id]?.proxy?.info || foundInfo(newAddress) } },
+  // Only a site that runs WordPress has this.
+  wp: { configurable: true, enumerable: false, get() { return states[site.id]?.wordpress?.info } },
   // A deployment of CI that left commands out says so where their result would be.
   lastCommands: { configurable: true, enumerable: false, get() {
     const last = states[site.id]?.last.result
@@ -129,13 +136,14 @@ export function siteOps({ s, c, curr }) {
   }
   const tools = { s, c, curr, change, use, read, programs }
   const logs = siteLogs(tools)
-  const parts = { cache: siteCache(tools), logs, ci: siteCi(tools), domains: siteDomains(tools), routing: siteRouting(tools), commands: siteCommands(tools), cron: siteCron(tools), worker: siteWorker(tools), source: siteSource(tools), folders: siteFolders(tools), php: sitePhpSettings(tools), start: siteStart(tools), staticSettings: siteStatic(tools), schedule: siteSchedule(tools), sftp: siteSftp(tools), ...siteProtection(tools) }
+  const parts = { cache: siteCache(tools), logs, ci: siteCi(tools), domains: siteDomains(tools), routing: siteRouting(tools), commands: siteCommands(tools), cron: siteCron(tools), worker: siteWorker(tools), source: siteSource(tools), folders: siteFolders(tools), php: sitePhpSettings(tools), start: siteStart(tools), staticSettings: siteStatic(tools), schedule: siteSchedule(tools), sftp: siteSftp(tools), docker: siteDocker(tools), proxy: siteProxy(tools), wordpress: siteWordPress(tools), ...siteProtection(tools) }
   serverSchedule(tools)
   cloudflareNetworks(tools)
 
   watch(() => s.login, (login) => {
     if (!login) return
     for (const flight of gone) flight.abort()
+    for (const { wordpress, proxy } of Object.values(states)) { wordpress?.stop(); proxy?.stop() }
     gone.clear()
     programs.clear()
     for (const kept of [open, states, reads]) for (const id of Object.keys(kept)) delete kept[id]

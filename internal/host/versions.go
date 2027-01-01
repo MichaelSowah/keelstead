@@ -89,9 +89,12 @@ func (l layout) siteStore(s site.Site, parts ...string) (string, error) {
 
 // openVersion checks the files of the version in s.Candidate, gets its folders
 // ready and saves what its containers get. Every start of a version goes
-// through here. It does nothing for a finished image.
+// through here. It does nothing for a finished image without choices of its own.
 func (m SiteManager) openVersion(ctx context.Context, db *inventory.Store, s *site.Site, env site.Environment) error {
 	c := &s.Candidate
+	if c.Listed() {
+		return m.openImage(ctx, db, s, env)
+	}
 	if !c.FromFiles() {
 		return nil
 	}
@@ -135,14 +138,7 @@ func (m SiteManager) openVersion(ctx context.Context, db *inventory.Store, s *si
 	if contents.Values, err = versionValues(list, *c, writable, added); err != nil {
 		return err
 	}
-	for folder, wanted := range map[string]bool{site.Socket: env.Postgres, site.MySQLSocket: env.MySQL} {
-		if wanted {
-			contents.Mounts = append(contents.Mounts, site.Mount{Source: folder, Target: folder})
-		}
-	}
-	if env.UploadDir != "" {
-		contents.Mounts = append(contents.Mounts, site.Mount{Source: env.UploadDir, Target: "/uploads", Writable: true})
-	}
+	contents.Mounts = append(contents.Mounts, databaseMounts(env)...)
 	if err = m.addToVersion(*s, *c, added, &contents); err != nil {
 		return err
 	}
@@ -295,7 +291,7 @@ func WithEmptyFolders(ctx context.Context) context.Context {
 func (m SiteManager) openCommands(ctx context.Context, db *inventory.Store, d candidateEngine, s *site.Site) (done func(), err error) {
 	done = func() {}
 	c := s.Candidate
-	if !c.FromFiles() {
+	if !c.HasContents() {
 		return done, nil
 	}
 	if _, err = d.CheckFolder(ctx, *s); err != nil {
@@ -456,6 +452,9 @@ func (m SiteManager) madeKey(c site.Candidate, env []string) (string, error) {
 	if c.Tree.Start != "" {
 		parts = append(parts, "start", c.Tree.Start)
 	}
+	if c.Tree.WordPress != "" {
+		parts = append(parts, "wordpress", c.Tree.WordPress)
+	}
 	data, err := json.Marshal(parts)
 	if err != nil {
 		return "", err
@@ -470,7 +469,7 @@ func (m SiteManager) madeKey(c site.Candidate, env []string) (string, error) {
 // writable folders: a read-only file, variables and a temporary folder. These
 // are its PHP settings, or the address of a Node.js program.
 func (m SiteManager) addition(s site.Site, c site.Candidate) (a site.Addition, err error) {
-	add := ownAddition
+	add := m.ownAddition
 	if m.tools.additions != nil {
 		add = m.tools.additions
 	}
@@ -482,12 +481,12 @@ func (m SiteManager) addition(s site.Site, c site.Candidate) (a site.Addition, e
 
 // addToVersion writes what an addition has beside its variables.
 func (m SiteManager) addToVersion(s site.Site, c site.Candidate, a site.Addition, out *site.Contents) error {
-	if a.Name != "" {
-		dir, err := m.host.addedFile(s, a)
+	for _, f := range a.All() {
+		dir, err := m.host.addedFile(s, f)
 		if err != nil {
 			return err
 		}
-		out.Mounts = append(out.Mounts, site.Mount{Source: dir, Target: a.Folder})
+		out.Mounts = append(out.Mounts, site.Mount{Source: dir, Target: f.Folder})
 	}
 	if a.Temporary != "" {
 		if uuid.Validate(c.ID) != nil {
@@ -508,7 +507,11 @@ func (m SiteManager) addToVersion(s site.Site, c site.Candidate, a site.Addition
 
 // addedFile writes the file once. Its folder is named by its name and text, so
 // it never changes under a container that runs.
-func (l layout) addedFile(s site.Site, a site.Addition) (string, error) {
+func (l layout) addedFile(s site.Site, a site.AddedFile) (string, error) {
+	mode := os.FileMode(0444)
+	if a.Program {
+		mode = 0555
+	}
 	parent, err := l.siteStore(s, addedFiles)
 	if err != nil {
 		return "", err
@@ -517,7 +520,7 @@ func (l layout) addedFile(s site.Site, a site.Addition) (string, error) {
 	file := filepath.Join(dir, a.Name)
 	if _, err = os.Lstat(dir); errors.Is(err, os.ErrNotExist) {
 		draft := filepath.Join(parent, unmade+uuid.NewString())
-		err = errors.Join(os.Mkdir(draft, 0755), os.Chmod(draft, 0755), os.WriteFile(filepath.Join(draft, a.Name), a.Text, 0444), os.Chmod(filepath.Join(draft, a.Name), 0444))
+		err = errors.Join(os.Mkdir(draft, 0755), os.Chmod(draft, 0755), os.WriteFile(filepath.Join(draft, a.Name), a.Text, mode), os.Chmod(filepath.Join(draft, a.Name), mode))
 		if err == nil {
 			err = errors.Join(syncFile(filepath.Join(draft, a.Name)), syncFile(draft))
 		}
@@ -542,7 +545,7 @@ func (l layout) addedFile(s site.Site, a site.Addition) (string, error) {
 		return "", err
 	}
 	text, err := os.ReadFile(file)
-	if err != nil || len(entries) != 1 || info.Mode() != 0444 || int(info.Sys().(*syscall.Stat_t).Uid) != os.Geteuid() || string(text) != string(a.Text) {
+	if err != nil || len(entries) != 1 || info.Mode() != mode || int(info.Sys().(*syscall.Stat_t).Uid) != os.Geteuid() || string(text) != string(a.Text) {
 		return "", errors.Join(errors.New("the added file of this version was changed"), err)
 	}
 	return dir, nil

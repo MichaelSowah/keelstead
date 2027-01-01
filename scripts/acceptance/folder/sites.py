@@ -585,7 +585,13 @@ def proxy():
     expect(site.domain, (200, 'app GET /app.js'), '/app.js')
     site.rollback()
     expect(site.domain, (200, 'script'), '/app.js')
-    restored(site, 'copy-proxy.test', [('/app.js', (200, 'script'))])
+    # The copy has no destination until somebody approves one on this server.
+    restored(site, 'copy-proxy.test', [])
+    copy = Site('copy-proxy.test')
+    refused('authorize this exact upstream', 'site', 'deploy', copy.domain, '--upstream=' + live, '--private')
+    ks('site', 'authorize', copy.domain, '--upstream=' + live)
+    copy.deploy('--upstream=' + live, '--files=' + built, '--root=assets')
+    expect(copy.domain, (200, 'script'), '/app.js')
     ok('proxy: files, folder, promotion, rollback and private restore')
     retire('copy-proxy.test')
     # A tested release without files removes them from production.
@@ -683,6 +689,10 @@ def upgrade():
         saved_data(38)
         expect('before.test', (200, 'before web'))
         ok('schema 38 keeps the sites')
+    if (LAB / 'schema-39').exists():
+        saved_data(39)
+        expect('before.test', (200, 'before web'))
+        ok('schema 39 keeps the sites')
     return site
 
 
@@ -715,7 +725,7 @@ def archives():
 
 
 # A new installation starts with it.
-NEWEST = 38
+NEWEST = 39
 
 
 def first_inventory(recipient):
@@ -791,7 +801,7 @@ def install(storage='vfs', new=False):
     run('systemctl', 'stop', 'docker', 'docker.socket', 'containerd')
     run('systemctl', 'start', 'docker', 'postgresql', 'caddy')
     run('install', '-m', '0755', str(LAB / 'keelstead'), '/usr/local/bin/keelstead')
-    for name, mode in [('composer.phar', '0644'), ('uv', '0755')]:
+    for name, mode in [('composer.phar', '0644'), ('uv', '0755'), ('wp-cli.phar', '0644')]:
         if (LAB / name).exists():
             run('install', '-D', '-m', mode, str(LAB / name), '/usr/local/lib/keelstead/' + name)
     old = os.umask(0o077)
@@ -851,8 +861,11 @@ def replacement():
     before = reloads()
     site = Site('before.test')
     site.rev = int(field(ks('site', 'status', site.domain), 'Revision'))
+    # A version from before schema 37 gets the rules of today once.
     site.root('--default')
     expect(site.domain, (200, 'before'))
+    assert reloads() - before <= 1, 'a restored folder reloaded Caddy more than once'
+    before = reloads()
     site.root('web')
     expect(site.domain, (200, 'before web'))
     assert reloads() == before, 'a restored folder reloaded Caddy'

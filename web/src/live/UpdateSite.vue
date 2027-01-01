@@ -4,7 +4,6 @@
 import { computed, watch } from 'vue'
 import { useDashboard } from '../../dashboard/context.js'
 import DeployUpdate from '../../dashboard/DeployUpdate.vue'
-import { releaseDigest } from '../update'
 import CommandResults from '../../dashboard/CommandResults.vue'
 import OperatorPassword from './OperatorPassword.vue'
 import '../../dashboard/styles/flow.css'
@@ -13,7 +12,7 @@ const { curr, s, go } = useDashboard()
 const flow = computed(() => s.update)
 const v = computed(() => flow.value.view)
 // Show what a typed tag means. Only this site's own repository is looked up.
-watch(() => flow.value.plan && releaseDigest(flow.value.plan.source, flow.value.plan.repository).image, (image) => flow.value.image.type(image), { immediate: true })
+watch(() => flow.value.imageText(), (image) => flow.value.image.type(image), { immediate: true })
 // The text above already has the sentence of the server about a push.
 const commands = computed(() => {
   const x = v.value?.commands

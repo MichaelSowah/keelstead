@@ -232,8 +232,11 @@ func (s *Store) RegisterPrivate(serverID string, spec site.Spec) (site.Site, err
 
 // registerPrivate needs inventory 29, which its callers have checked.
 func registerPrivate(tx *sql.Tx, version int, serverID string, spec site.Spec, id string) (site.Site, error) {
-	if !site.PreviewHost(spec.Domain) || !spec.Container() && spec.Type != "static" {
-		return site.Site{}, errors.New("a private site needs a preview address and a container or files")
+	if !site.PreviewHost(spec.Domain) {
+		return site.Site{}, errors.New("a private site needs a preview address")
+	}
+	if spec.Type == "proxy" && version < AppsSchemaVersion {
+		return site.Site{}, tooOld(version, site.OriginUpgrade)
 	}
 	if spec.Type == "static" && version < StaticFilesSchemaVersion {
 		return site.Site{}, tooOld(version, site.StaticUpgrade)
@@ -387,8 +390,18 @@ func loadEnvironment(q interface{ QueryRow(string, ...any) *sql.Row }, s *site.S
 		columns += ",EXISTS(SELECT 1 FROM go_clients WHERE site_id=environments.id)"
 		fields = append(fields, &s.GoClients)
 	}
+	if version >= AppsSchemaVersion && s.Type == "docker" {
+		columns += `,EXISTS(SELECT 1 FROM image_sites WHERE site_id=environments.id),
+ EXISTS(SELECT 1 FROM image_sites WHERE site_id=environments.id AND overlap=1),EXISTS(SELECT 1 FROM image_sites WHERE site_id=environments.id AND clients=1)`
+		fields = append(fields, &s.Managed, &s.Overlap, &s.OwnImage.Clients)
+	}
 	if err := q.QueryRow("SELECT "+columns+" FROM environments WHERE id=?", s.ID).Scan(fields...); err != nil {
 		return err
+	}
+	if version >= AppsSchemaVersion {
+		if err := loadWordPress(q, s); err != nil {
+			return err
+		}
 	}
 	// The zero value represents the same default on pre-policy inventories.
 	if s.MemoryMiB == 256 {

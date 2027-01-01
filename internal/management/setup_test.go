@@ -437,7 +437,7 @@ func TestSetupFromFiles(t *testing.T) {
 	if !ok || in.Setup == nil || in.Setup.Prepared != check || !in.Setup.Sealed(false, "") {
 		t.Fatal(in.Setup, ok)
 	}
-	for _, raw := range []string{`{"writableFolders":[]}`, `{"preparedId":""}`, `{"preparedId":"x"}`, `{"preparedId":"` + check + `","folder":"public"}`} {
+	for _, raw := range []string{`{"writableFolders":[{"path":"storage","kind":"kept"}]}`, `{"preparedId":""}`, `{"preparedId":"x"}`, `{"preparedId":"` + check + `","folder":"public"}`} {
 		if _, ok = ParseDeployment("setup-continue_preview", []byte(raw)); ok {
 			t.Error("accepted", raw)
 		}

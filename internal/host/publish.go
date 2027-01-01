@@ -27,7 +27,7 @@ const publishOp = "site.publish"
 // one, which serves until HTTPS works. A restored private site also gets its
 // normal network and all of its settings back here.
 func (m SiteManager) PutOnline(ctx context.Context, domain, address string, expected int64) error {
-	return m.updateSite(ctx, domain, false, func(db *inventory.Store, s site.Site) error {
+	return m.updateSite(ctx, domain, false, func(db *inventory.Store, s site.Site) (err error) {
 		if s.Revision != expected {
 			return errors.New("active revision changed")
 		}
@@ -53,7 +53,10 @@ func (m SiteManager) PutOnline(ctx context.Context, domain, address string, expe
 			return err
 		}
 		defer docker.Close()
-		ctx, cancel := context.WithTimeout(ctx, 7*time.Minute+s.Active.Tree.CommandTime())
+		if err = m.addressBackup(ctx, db, s); err != nil {
+			return err
+		}
+		ctx, cancel := context.WithTimeout(ctx, moveTime(s))
 		defer cancel()
 		if err = checkNewRelease(ctx, db, docker, next); err != nil {
 			return err
@@ -61,8 +64,9 @@ func (m SiteManager) PutOnline(ctx context.Context, domain, address string, expe
 		if next.Candidate, err = db.BeginPublish(s, address); err != nil {
 			return err
 		}
+		defer func() { err = m.endMove(ctx, db, s, err) }()
 		next.Candidate.ImageID = s.Active.ImageID
-		if s.Candidate, err = m.launch(ctx, db, docker, next, s.Active.Runtime); err != nil {
+		if s.Candidate, err = m.launchMoved(ctx, db, docker, s, next); err != nil {
 			return err
 		}
 		if err = m.publishAs(ctx, db, s, address, next.Mode, publishOp, docker); err != nil {

@@ -15,6 +15,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/google/uuid"
+
 	"github.com/keelstead/keelstead/internal/agent"
 	"github.com/keelstead/keelstead/internal/inventory"
 	"github.com/keelstead/keelstead/internal/management"
@@ -112,6 +114,34 @@ func TestApplicationPassword(t *testing.T) {
 		t.Fatal("not changed again")
 	}
 	h.serving(t)
+	// Only an application with the rights of the owner could have changed this.
+	h.pg.logins["store_owner"] = "of the application"
+	must(t, h.ChangeApplicationPassword(t.Context(), s.Domain, "store"))
+	if h.pg.logins["store_owner"] != "of the application" {
+		t.Fatal("ended the migration login")
+	}
+}
+
+// The application of a finished image is the owner, and can give it another
+// password. A new one for the application ends that as well.
+func TestApplicationPasswordOfOwner(t *testing.T) {
+	h := emptyBoxLab(t)
+	h.id = uuid.NewString()
+	form := imageForm()
+	form.Database = true
+	if _, out := h.run(t, h.id, "setup", form); out.State != agent.Success {
+		t.Fatal(out)
+	}
+	s := h.now(t)
+	if !s.Database.Owns || s.Database.MySQL() {
+		t.Fatalf("%+v", s.Database)
+	}
+	owner := s.Database.Role(true)
+	h.pg.logins[owner] = "of the application"
+	must(t, h.ChangeApplicationPassword(t.Context(), s.Domain, s.Database.Name))
+	if h.pg.logins[owner] != h.password(t, s, true) {
+		t.Fatal("the application still has the login of the owner")
+	}
 }
 
 func TestApplicationPasswordRefusals(t *testing.T) {

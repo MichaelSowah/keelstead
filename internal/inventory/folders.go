@@ -47,6 +47,11 @@ func (s *Store) CheckFolder(item site.Site, c site.Candidate) error {
 	if err := treeChoice(item, c); err != nil {
 		return err
 	}
+	if ready, err := s.AppsReady(); err != nil {
+		return err
+	} else if c.Listed() && !ready {
+		return s.TooOld(site.ImageUpgrade)
+	}
 	if err := staticChoice(item, c); err != nil {
 		return err
 	}

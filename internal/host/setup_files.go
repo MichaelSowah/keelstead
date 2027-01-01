@@ -21,6 +21,7 @@ import (
 	"github.com/keelstead/keelstead/internal/management"
 	"github.com/keelstead/keelstead/internal/site"
 	"github.com/keelstead/keelstead/internal/tree"
+	"github.com/keelstead/keelstead/internal/wordpress"
 )
 
 // plannedForm is the approved form of a setup as its site keeps it: without any
@@ -31,12 +32,17 @@ type plannedForm struct {
 	// Static has the choices of a static site, and Digest is then the one of its
 	// public folder.
 	Static *site.Static `json:"static,omitempty"`
+	// Origin is the approved destination of a reverse proxy.
+	Origin *site.Origin `json:"origin,omitempty"`
 }
 
 // candidate is the version that the form asks for.
 func (f plannedForm) candidate(image string) site.Candidate {
 	if f.Static != nil {
 		return site.Candidate{Digest: f.Digest, Static: *f.Static}
+	}
+	if f.Origin != nil {
+		return f.forward(*f.Origin)
 	}
 	c := site.Candidate{Image: image, Folder: f.Spec().PlainFolder(*f.Folder)}
 	if f.Tree != nil {
@@ -87,11 +93,20 @@ func (m SiteManager) checkedFiles(db *inventory.Store, form management.Setup) (f
 	} else if !ready {
 		return f, from, folderRefusal(site.FilesUpgrade)
 	}
-	if f.nextSettings, err = formFiles(form); err != nil {
-		return f, from, err
-	}
 	r, err := m.newSiteCheck(form.Prepared)
 	if err != nil {
+		return f, from, err
+	}
+	kind := form.SiteWordPress()
+	if w := form.WordPress; w != nil {
+		if !r.Fetched || r.Language != cmp.Or(w.Language, wordpress.English) || r.View.Detected == nil || r.View.Detected.Preset != form.Preset {
+			return f, from, agent.Refusal("prepared_changed")
+		}
+		form.Writable = wordpressFolders(w.Mode)
+	} else if r.Fetched {
+		return f, from, agent.Refusal("invalid") // Its form asks for an administrator.
+	}
+	if f.nextSettings, err = formFiles(form); err != nil {
 		return f, from, err
 	}
 	images := m.images(form.Type)
@@ -109,6 +124,12 @@ func (m SiteManager) checkedFiles(db *inventory.Store, form management.Setup) (f
 	}
 	p := f.prepared
 	f.tree = f.of(site.Tree{Files: p.Files, Origin: p.Origin, Revision: p.Revision, Name: p.Name})
+	if f.tree.WordPress, err = r.wordpressIn(kind.Mode); err != nil {
+		return f, from, err
+	}
+	if form.WordPress != nil {
+		f.tree.PHP = site.WordPressPHP().Encode()
+	}
 	return f, from, m.fitsForm(form.Type, f.tree, f.folders(), *form.Folder)
 }
 
@@ -235,7 +256,7 @@ func (m SiteManager) holdCheck(ctx context.Context, id string) (func(), error) {
 // one changed on the site stays.
 func (m SiteManager) otherFiles(ctx context.Context, db *inventory.Store, s site.Site, c inventory.PlannedChange, f plannedForm, given *management.Setup) (inventory.PlannedChange, plannedForm, newFiles, error) {
 	var n newFiles
-	if f.Tree == nil || s.Revision > 0 || given.SPA != nil {
+	if f.Tree == nil || s.Revision > 0 || given.SPA != nil || f.WordPress != nil {
 		return c, f, n, agent.Refusal("invalid")
 	}
 	saved, err := nextFiles(db, s)

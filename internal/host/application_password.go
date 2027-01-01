@@ -135,6 +135,17 @@ func (m SiteManager) ChangeApplicationPassword(ctx context.Context, domain, data
 			if e = m.tools.on(d.Engine).SetApplicationPassword(ctx, d, next); e != nil {
 				return e
 			}
+			// In PostgreSQL such an application can change the login of the owner as
+			// well, and would keep it.
+			if d.Owns && !d.MySQL() {
+				owner, e := db.DatabasePassword(key, s, d, true)
+				if e != nil {
+					return e
+				}
+				if e = m.tools.on(d.Engine).SetOwnerPassword(ctx, d, owner); e != nil {
+					return e
+				}
+			}
 			return db.FinishPassword(key, s, d, false)
 		}); err != nil {
 			return err

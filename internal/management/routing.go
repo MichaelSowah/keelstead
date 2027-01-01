@@ -555,6 +555,9 @@ type RoutingFacts struct {
 	// Online is false for a site that visitors cannot reach. Its settings
 	// start when it goes online.
 	Online bool `json:"online"`
+	// KeepHost is only there for a proxy with a version online. It changes under
+	// the runtime settings, as a new version.
+	KeepHost *bool `json:"keepHost,omitempty"`
 }
 
 type RoutingVersion struct {

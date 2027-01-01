@@ -26,6 +26,8 @@ export interface SiteItem extends Summary {
   restored?: boolean
   // Cron jobs that are on and whose last three runs failed.
   cronFailing?: string[]
+  // Another address of the service of a proxy. A wrong value counts as none.
+  newAddress?: FoundAddress
   // The end of the first own certificate in use. A wrong value counts as none.
   certificateExpiresAt?: string
 }
@@ -87,7 +89,7 @@ export interface Release {
   publishedAt: string
   action: 'deploy' | 'rollback' | 'promote' | 'cutover' | 'publish' | 'restart' | 'runtime' | 'other'
   visibility: 'public' | 'local'
-  source: 'ci' | 'operator'
+  source: 'ci' | 'operator' | 'keelstead'
   live: boolean
   folder: string
   // The operator's name for this version, or ''.
@@ -99,7 +101,7 @@ export interface Release {
 export const validRelease = (r: Release) => Number.isSafeInteger(r.revision) && r.revision > 0 &&
   typeof r.publishedAt === 'string' && !Number.isNaN(Date.parse(r.publishedAt)) &&
   ['deploy', 'rollback', 'promote', 'cutover', 'publish', 'restart', 'runtime', 'other'].includes(r.action) &&
-  ['public', 'local'].includes(r.visibility) && ['ci', 'operator'].includes(r.source) && typeof r.live === 'boolean' && validFolder(r.folder) &&
+  ['public', 'local'].includes(r.visibility) && ['ci', 'operator', 'keelstead'].includes(r.source) && typeof r.live === 'boolean' && validFolder(r.folder) &&
   typeof r.label === 'string' && [...r.label].length <= 128 && (r.code === undefined || validCode(r.code)) && ['undefined', 'boolean'].includes(typeof r.kept)
 // A site address and the certificate local Caddy presents for it.
 export interface Domain {
@@ -242,18 +244,18 @@ export interface AuditEvent {
   account?: string
 }
 export interface AuditList { items: AuditEvent[] }
-export const deploymentActions = ['sftp-add','sftp-key','sftp-on','protection-save','cloudflare-accept','cache-save','access-add','access-replace','access-remove','source-save','folders-save','folder-delete','domain-add','domain-edit','domain-remove','domain-main','certificate-install','certificate-automatic','routing-apply','commands-save','cron-save','cron-remove','cron-pause','cron-resume','worker-save','credential-add','credential-replace','credential-remove','runtime','stage-runtime','stage-copy-uploads','stage-expire-7','stage-expire-14','stage-expire-30','stage-expire-off','site-schedule','host-schedule','site-unschedule','host-unschedule','host-backup','site-backup-offsite','site-verify','host-verify','site-push','host-push','database-create','database-user-add','database-user-password','database-user-remove','database-app-password','worker-scale','worker-disable','worker-enable','scheduler-enable','scheduler-disable','env-set','env-unset','uploads-enable','retire','stage-retire','stage-promote','stage-approve-repository','stage-approve-origin','stage-memory','stage-launch','stage-root','stage-discard','stage-activate', 'stage-prepare', 'stage-create', 'stage-seed', 'approve-repository','approve-origin','setup','setup-continue','publish','launch','update','activate','discard','start','stop','restart','memory', 'ci-allow', 'ci-commands-on']
+export const deploymentActions = ['sftp-add','sftp-key','sftp-on','protection-save','cloudflare-accept','cache-save','access-add','access-replace','access-remove','source-save','folders-save','folder-delete','domain-add','domain-edit','domain-remove','domain-main','certificate-install','certificate-automatic','routing-apply','commands-save','cron-save','cron-remove','cron-pause','cron-resume','worker-save','credential-add','credential-replace','credential-remove','runtime','stage-runtime','stage-copy-uploads','stage-expire-7','stage-expire-14','stage-expire-30','stage-expire-off','site-schedule','host-schedule','site-unschedule','host-unschedule','host-backup','site-backup-offsite','site-verify','host-verify','site-push','host-push','database-create','database-user-add','database-user-password','database-user-remove','database-app-password','worker-scale','worker-disable','worker-enable','scheduler-enable','scheduler-disable','env-set','env-unset','uploads-enable','retire','stage-retire','stage-promote','stage-approve-repository','stage-approve-origin','stage-memory','stage-launch','stage-root','stage-discard','stage-activate', 'stage-prepare', 'stage-create', 'stage-seed', 'approve-repository','approve-origin','setup','setup-continue','publish','launch','update','activate','discard','start','stop','restart','memory', 'ci-allow', 'ci-commands-on', 'overlap-save', 'wordpress-password', 'wordpress-updates']
 // Where an operator request goes, or '' when it does not exist. The first call
 // reviews. The second has a key and submits.
 const logActions = ['sftp/edit', 'sftp/off', 'sftp/remove', 'logs/search', 'logs/export', 'logs/export/page', 'logs/export/stop']
 export function actionPath(action: string, id: string, key?: string) {
-  const known = ['register', 'rollback', 'job-cancel', 'reauth', 'env-set/cancel', 'env-set/lookup', 'setup/continue', 'images/lookup', 'address', 'open', 'routing/draft', 'cron/run', 'cron/stop', 'cache/purge', ...logActions, ...deploymentActions].includes(action)
+  const known = ['register', 'rollback', 'job-cancel', 'reauth', 'env-set/cancel', 'env-set/lookup', 'setup/continue', 'images/lookup', 'upstream/check', 'address', 'open', 'wordpress/login', 'routing/draft', 'cron/run', 'cron/stop', 'cache/purge', ...logActions, ...deploymentActions].includes(action)
   const server = /^(host|credential|access|cloudflare)-/.test(action)
-  const noSite = server || ['setup', 'images/lookup', 'address'].includes(action)
+  const noSite = server || ['setup', 'images/lookup', 'upstream/check', 'address'].includes(action)
   if (!known || (noSite ? id !== '' : action !== 'register' && !validID(id)) || key && !validID(key) || ['cron/run', 'cache/purge'].includes(action) && !key) return ''
   const base = action === 'job-cancel' ? 'jobs/' + id + '/cancel' : action === 'register' ? 'environments' : ['setup', 'address'].includes(action) ? 'environments/' + action
-    : ['reauth', 'images/lookup'].includes(action) ? action : server ? 'server/' + action : 'environments/' + id + '/' + action
-  return base + (key || ['job-cancel', 'env-set/cancel', 'images/lookup', 'address', 'open', 'routing/draft', 'cron/stop', ...logActions].includes(action) ? '' : '/preview')
+    : ['reauth', 'images/lookup', 'upstream/check'].includes(action) ? action : server ? 'server/' + action : 'environments/' + id + '/' + action
+  return base + (key || ['job-cancel', 'env-set/cancel', 'images/lookup', 'upstream/check', 'address', 'open', 'wordpress/login', 'routing/draft', 'cron/stop', ...logActions].includes(action) ? '' : '/preview')
 }
 // The direct requests about files. They are not in the queue and have no key.
 const fileRequests: Record<string, (id: string, piece: number) => string> = {
@@ -264,7 +266,10 @@ const fileRequests: Record<string, (id: string, piece: number) => string> = {
   check: (id) => id ? 'environments/' + id + '/files/check' : 'files/checks',
   stop: (id) => 'files/checks/' + id + '/stop',
   commits: (id) => 'environments/' + id + '/files/commits',
-  php: () => 'files/php'
+  php: () => 'files/php',
+  // What wordpress.org has for a site that runs it.
+  'wordpress/check': (id) => 'environments/' + id + '/wordpress/check',
+  'wordpress/search': (id) => 'environments/' + id + '/wordpress/search'
 }
 export function filePath(action: string, id: string, piece = 0) {
   if (!Object.hasOwn(fileRequests, action) || !Number.isSafeInteger(piece) || piece < 0) return ''
@@ -274,7 +279,7 @@ export function filePath(action: string, id: string, piece = 0) {
 }
 const diskEvents = ['edit', 'reset', 'create', 'rename', 'mode', 'move', 'copy', 'compress', 'extract', 'trash', 'restore', 'delete', 'empty', 'upload', 'open', 'download'].map((verb) => 'disk.' + verb)
 const logExports = ['all', 'application', 'access', 'errors', 'caddy', 'worker', 'cron'].map((source) => 'logs-export.' + source)
-export const auditEvents = ['stage-expiry.claimed', 'stage-expiry.blocked', 'reauth.verified', 'loopback.publish', 'preview.open', 'cron.run', 'cron.stop', 'files.upload', 'files.cancel', 'files.check', 'files.stop', 'files.php', 'ci.key_add', 'ci.key_discard', 'ci.key_stop', 'ci.address', 'ci.commands_off', 'ci.install', 'ci.remove', 'ci.key', 'backup.deleted', 'cache.purge', 'sftp.edit', 'sftp.off', 'sftp.remove', ...diskEvents, ...logExports, ...deploymentActions.flatMap(a => [a + '.accepted', a + '.transition']), 'session.login', 'session.logout', 'register.accepted', 'register.transition', 'rollback.accepted', 'rollback.transition', 'backup.accepted', 'backup.transition', 'operator.create',
+export const auditEvents = ['stage-expiry.claimed', 'stage-expiry.blocked', 'reauth.verified', 'loopback.publish', 'preview.open', 'wordpress.login', 'cron.run', 'cron.stop', 'files.upload', 'files.cancel', 'files.check', 'files.stop', 'files.php', 'ci.key_add', 'ci.key_discard', 'ci.key_stop', 'ci.address', 'ci.commands_off', 'ci.install', 'ci.remove', 'ci.key', 'backup.deleted', 'cache.purge', 'sftp.edit', 'sftp.off', 'sftp.remove', ...diskEvents, ...logExports, ...deploymentActions.flatMap(a => [a + '.accepted', a + '.transition']), 'session.login', 'session.logout', 'register.accepted', 'register.transition', 'rollback.accepted', 'rollback.transition', 'backup.accepted', 'backup.transition', 'operator.create',
   'operator.reset', 'operator.revoke', 'sessions.revoke', 'api.enable', 'api.disable', 'two_factor.on', 'two_factor.off', 'two_factor.remove', 'denial']
 export const validAudit = (x: AuditList) => !!x && Array.isArray(x.items) && x.items.length <= 100 &&
   x.items.every((e) => !!e && typeof e.time === 'string' && !Number.isNaN(Date.parse(e.time)) &&
@@ -348,7 +353,26 @@ export interface RuntimeSettings {
   php?: PhpModel
   // Only a static site with a version online.
   static?: { htmlFiles: string[]; indexFile: string; spa: boolean; notFound: string }
+  // Only a site that runs WordPress has its mode.
+  wordpress?: 'standard' | 'managed' | 'project'
+  // Only a Docker site has it.
+  image?: { startCommand: string; overlap: boolean; stopsFirst: boolean; reason?: string }
+  // Only a reverse proxy with a version online.
+  proxy?: ProxySettings
 }
+// Another address that DNS gives now for the service of a proxy.
+export interface FoundAddress { host: string; current: string; address: string; since: string; problem?: string }
+export interface ProxySettings {
+  upstream: string; address: string; healthPath: string; host: string
+  keepHost: boolean; follow: boolean; local: boolean; private: boolean; canFollow: boolean; editable: boolean
+  previousAddress?: string; changedAt?: string; found?: FoundAddress
+}
+const texts = (x: any, names: string[]) => names.every((name) => typeof x[name] === 'string')
+const flags = (x: any, names: string[]) => names.every((name) => typeof x[name] === 'boolean')
+export const validFound = (x: any) => !!x && texts(x, ['host', 'current', 'address', 'since']) && ['undefined', 'string'].includes(typeof x.problem)
+const validProxy = (x: any) => !!x && texts(x, ['upstream', 'address', 'healthPath', 'host']) && flags(x, ['keepHost', 'follow', 'local', 'private', 'canFollow', 'editable']) &&
+  [x.previousAddress, x.changedAt].every((v) => ['undefined', 'string'].includes(typeof v)) && (x.found === undefined || validFound(x.found))
+const validImage = (x: any) => !!x && texts(x, ['startCommand']) && flags(x, ['overlap', 'stopsFirst'])
 const validStatic = (x: any) => !!x && Array.isArray(x.htmlFiles) && x.htmlFiles.every((s: unknown) => typeof s === 'string') && typeof x.indexFile === 'string' && typeof x.spa === 'boolean' && ['', '404.html'].includes(x.notFound)
 const validPort = (n: unknown) => Number.isSafeInteger(n) && (n as number) >= 0 && (n as number) <= 65535
 const validHealth = (s: unknown) => typeof s === 'string' && (s === '' || /^\/[A-Za-z0-9._~/-]{0,1023}$/.test(s))
@@ -357,7 +381,9 @@ const validLimit = (l: Limit<any> | undefined, valid: (x: unknown) => boolean) =
   (l.editable ? l.reason === undefined : ['fixed', 'upgrade_required'].includes(l.reason!))
 const validRuntime = (r: RuntimeSettings) => !!r && validLimit(r.port, validPort) && validLimit(r.healthPath, validHealth) &&
   validLimit(r.memory, count as (x: unknown) => boolean) && validLimit(r.grace, count as (x: unknown) => boolean) && count(r.workers) && typeof r.scheduler === 'boolean' &&
-  (r.free === null || count(r.free)) && (r.php === undefined || validPhp(r.php)) && (r.static === undefined || validStatic(r.static))
+  (r.free === null || count(r.free)) && (r.php === undefined || validPhp(r.php)) && (r.static === undefined || validStatic(r.static)) &&
+  (r.wordpress === undefined || ['standard', 'managed', 'project'].includes(r.wordpress)) &&
+  (r.image === undefined || validImage(r.image)) && (r.proxy === undefined || validProxy(r.proxy))
 // Where a version answers and its limits. A missing value is unknown, or the
 // type of site has none.
 export interface Serving { port?: number; healthPath?: string; memory?: number; grace?: number }
@@ -519,7 +545,9 @@ export interface JobSummary {
   failure?: JobFailure
 }
 // Where a new version did not answer, or how much memory in MiB was missing.
-export interface JobFailure { port?: number; healthPath?: string; status?: number; needed?: number; free?: number }
+export interface JobFailure { port?: number; healthPath?: string; status?: number; needed?: number; free?: number
+  // The folder that the image or its program needs.
+  folder?: string }
 export interface JobPage { total: number; items: JobSummary[]; nextCursor: string }
 export const jobViews = ['all', 'active', 'review', 'finished'] as const
 export type JobView = typeof jobViews[number]

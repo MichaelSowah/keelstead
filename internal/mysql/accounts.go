@@ -48,6 +48,22 @@ func rights(role string) string {
 	return strings.Join(list, ", ")
 }
 
+// appRights are those of the login that the site itself has. The login of a
+// finished image has all rights of the owner, because Ghost makes views too. With
+// Tables it can change the tables of its own database, but make nothing that later
+// runs with the rights of somebody else.
+func appRights(d site.Database) string {
+	switch {
+	case d.Owns:
+		return rights("")
+	case !d.Tables:
+		return rights(site.UserSecond)
+	}
+	list := []string{"SELECT", "INSERT", "UPDATE", "DELETE", "EXECUTE", "CREATE", "DROP", "INDEX", "ALTER", "REFERENCES", "CREATE TEMPORARY TABLES", "LOCK TABLES"}
+	slices.Sort(list)
+	return strings.Join(list, ", ")
+}
+
 type login struct {
 	// role is a permission, or empty for the first two.
 	role, verifier, rights string
@@ -158,8 +174,8 @@ func (m managed) check(d site.Database, ready bool) error {
 	}
 	for name, l := range m.logins {
 		want := rights(l.role)
-		if name == d.Role(false) {
-			want = rights(site.UserSecond)
+		if name == d.Role(false) || l.role == site.UserSecond {
+			want = appRights(d)
 		}
 		if l.rights != "" && l.rights != want || l.role == former && !l.locked ||
 			ready && l.role == "" && (l.locked || l.rights == "") || !m.schema && l.role != "" && l.role != former {
@@ -208,7 +224,7 @@ func Provision(ctx context.Context, d site.Database, appPassword, ddlPassword st
 		fmt.Fprintf(&q, "CREATE DATABASE %s CHARACTER SET utf8mb4;\n", quoted(d.Physical()))
 	}
 	on := " ON `" + pattern(d.Physical()) + "`.* TO "
-	fmt.Fprintf(&q, "GRANT %s%s%s;\nGRANT %s%s%s;\n", rights(site.UserSecond), on, account(d.Role(false)), rights(""), on, account(d.Role(true)))
+	fmt.Fprintf(&q, "GRANT %s%s%s;\nGRANT %s%s%s;\n", appRights(d), on, account(d.Role(false)), rights(""), on, account(d.Role(true)))
 	fmt.Fprintf(&q, "ALTER USER %s IDENTIFIED WITH caching_sha2_password AS %s, %s IDENTIFIED WITH caching_sha2_password AS %s ACCOUNT UNLOCK;", account(d.Role(false)), app, account(d.Role(true)), ddl)
 	if _, err = admin(ctx, q.String()); err != nil {
 		return errors.Join(errors.New("cannot create the site database"), err)
@@ -296,8 +312,9 @@ func AddUser(ctx context.Context, d site.Database, u site.DatabaseUser, verifier
 	if err = InspectManaged(ctx, d, true); err != nil {
 		return err
 	}
-	limit := userConnections
+	limit, allowed := userConnections, rights(u.Role)
 	if u.Role == site.UserSecond {
+		allowed = appRights(d)
 		// It serves the site for a moment, so it has the same room.
 		limit = 0
 	}
@@ -305,7 +322,7 @@ func AddUser(ctx context.Context, d site.Database, u site.DatabaseUser, verifier
 	if state == "free" {
 		fmt.Fprintf(&q, "CREATE USER %s IDENTIFIED WITH caching_sha2_password AS %s ACCOUNT LOCK COMMENT '%s';\n", account(u.Name), verifier, comment(d, u.Role))
 	}
-	fmt.Fprintf(&q, "GRANT %s ON `%s`.* TO %s;\n", rights(u.Role), pattern(d.Physical()), account(u.Name))
+	fmt.Fprintf(&q, "GRANT %s ON `%s`.* TO %s;\n", allowed, pattern(d.Physical()), account(u.Name))
 	fmt.Fprintf(&q, "ALTER USER %s IDENTIFIED WITH caching_sha2_password AS %s WITH MAX_USER_CONNECTIONS %d ACCOUNT UNLOCK COMMENT '%s';", account(u.Name), verifier, limit, comment(d, u.Role))
 	if _, err = admin(ctx, q.String()); err != nil {
 		return errors.Join(errors.New("cannot add the database user"), err)

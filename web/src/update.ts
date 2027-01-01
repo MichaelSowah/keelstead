@@ -41,8 +41,9 @@ export const validStages = (x: unknown, copy = false): x is Stage[] => Array.isA
   Object.keys(labels).filter(id => (id !== 'migrate' && (id !== 'backup' || !copy)) || x.some(s => s?.id === id)).join() === x.map(s => s?.id).join() && x.every(s => typeof s.state === 'string' && Object.hasOwn(notes, s.state))
 
 export type UpdateJob = Job & { stages?: Stage[]; next?: string; candidateId?: string; committedRevision?: number; safetyBackup?: string }
-export function updateView(job: UpdateJob, name: string) {
-  const view = jobView(job, name)
+// Stops is there for a site that is off for a moment, and says so.
+export function updateView(job: UpdateJob, name: string, stops = '') {
+  const view = jobView(job, name, stops)
   const push = pushView(job.push)
   if (!push) return view
   // The dashboard has nothing to send again. CI does it, or Deploy update.
@@ -50,7 +51,7 @@ export function updateView(job: UpdateJob, name: string) {
   if (job.state !== 'failed' || !push.message) return { ...view, actions }
   return { ...view, actions, text: push.message + (actions.includes('continue') ? ' The new version passed its private check and waits. Continue with it or keep the current version.' : '') }
 }
-function jobView(job: UpdateJob, name: string) {
+function jobView(job: UpdateJob, name: string, stops: string) {
   const own = privateName(name)
   const all = validStages(job.stages, !!job.push) ? job.stages : []
   const steps = all.filter(s => s.id !== 'backup' || s.state !== 'skipped')
@@ -69,11 +70,11 @@ function jobView(job: UpdateJob, name: string) {
     ? 'The database migrations finished and stay in place. ' + safety : ''
   if (['queued', 'waiting', 'running', 'background'].includes(job.state)) {
     const wait = job.state !== 'running' && job.waitCode && job.waitCode !== 'none' ? waitReasons[job.waitCode] : ''
-    if (op === 'runtime') return view('working', 'Applying the runtime settings', wait || 'The current container stays in place until the new one is healthy.')
+    if (op === 'runtime') return view('working', 'Applying the runtime settings', wait || stops || 'The current version stays in place until the new one is healthy.')
     const doing = { restart: 'Restarting ', start: 'Starting ' }[op] || 'Updating '
     if (putting) return view('working', 'Putting ' + (own ? 'the site' : name) + ' online', wait || 'It stays private until HTTPS works.')
     return view('working', op === 'discard' ? 'Keeping the current version' : doing + name,
-      wait || (op === 'start' ? own ? 'The preview opens again after its health check.' : 'Traffic resumes after its health check.' : 'The current version stays in place until all checks pass.'))
+      wait || (op === 'start' ? own ? 'The preview opens again after its health check.' : 'Traffic resumes after its health check.' : stops || 'The current version stays in place until all checks pass.'))
   }
   if (op === 'runtime' && job.state === 'succeeded')
     return view('done', 'Ready ' + name, job.committedRevision ? 'Runtime settings applied. ' + online : job.revision === 0 ? 'Runtime settings saved. The first version uses them.' : 'Runtime settings saved. They apply at the next restart.')
@@ -104,7 +105,7 @@ function jobView(job: UpdateJob, name: string) {
   const again = job.next === 'deploy' ? ['again', 'overview'] : ['overview']
   if (job.resultCode === 'migration_failed') return view('stopped', 'The database update failed',
     'The migrations did not finish, so some tables may have changed. ' + safety + 'Check the site.', again)
-  if (job.resultCode === 'readiness_failed') return view('stopped', 'The private health check failed', migrated + (job.failure?.healthPath ? jobResult(job.state, job.resultCode, op, job) + ' ' : '') + (own ? 'The preview was not changed.' : 'No traffic was switched.'), again)
+  if (job.resultCode === 'readiness_failed') return view('stopped', 'The private health check failed', migrated + (job.failure?.healthPath ? jobResult(job.state, job.resultCode, op, job) + ' ' : '') + (stops ? '' : own ? 'The preview was not changed.' : 'No traffic was switched.'), again)
   return view('stopped', failed, migrated + jobResult(job.state, job.resultCode, op, job), again)
 }
 
@@ -147,7 +148,7 @@ export function reviewed(send: Send, ask: Ask) {
         // Only a plan for a domain says where it points.
         if (plan.dns === 'missing') throw new Failure(409, 'dns_missing')
         if (plan.dns === 'elsewhere' && !ask.elsewhere) throw new Failure(409, 'dns_elsewhere')
-        if (!asks || asks.domain || asks.password && !ask.password || asks.code && !ask.code || plan.publish !== false || plan.missing?.length || plan.missingKey)
+        if (!asks || asks.domain || asks.password && !ask.password || asks.code && !ask.code || plan.publish !== false || plan.missing?.length || plan.missingKey || plan.missingAdminPassword)
           throw new ReviewRequired(plan)
         const next = { key: crypto.randomUUID(), body: ask.body(plan) }
         const target = ask.target?.(plan) ?? ask.id

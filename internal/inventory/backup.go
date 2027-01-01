@@ -155,6 +155,13 @@ func (s *Store) BackupRecords(ctx context.Context, item site.Site) (map[string][
 		{StaticFilesSchemaVersion, "release_static", "SELECT r.* FROM release_static r JOIN candidates c ON c.job_id=r.job_id WHERE c.site_id=? ORDER BY r.job_id"},
 		{StaticFilesSchemaVersion, "removed_files", "SELECT * FROM removed_files WHERE site_id=? ORDER BY digest"},
 		{TypesSchemaVersion, "package_groups", "SELECT * FROM package_groups WHERE site_id=?"},
+		{AppsSchemaVersion, "wordpress", "SELECT * FROM wordpress WHERE site_id=?"},
+		{AppsSchemaVersion, "release_wordpress", "SELECT r.* FROM release_wordpress r JOIN candidates c ON c.job_id=r.job_id WHERE c.site_id=? ORDER BY r.job_id"},
+		{AppsSchemaVersion, "image_sites", "SELECT * FROM image_sites WHERE site_id=?"},
+		// key and contents name folders of this server.
+		{AppsSchemaVersion, "release_image", "SELECT r.job_id,r.folders FROM release_image r JOIN candidates c ON c.job_id=r.job_id WHERE c.site_id=? ORDER BY r.job_id"},
+		{AppsSchemaVersion, "proxy_sites", "SELECT * FROM proxy_sites WHERE site_id=?"},
+		{AppsSchemaVersion, "release_proxy", "SELECT r.* FROM release_proxy r JOIN candidates c ON c.job_id=r.job_id WHERE c.site_id=? ORDER BY r.job_id"},
 		{ProtectionSchemaVersion, "visitor_names", "SELECT * FROM visitor_names WHERE site_id=? ORDER BY name"},
 		// The user number, the switch and the last use belong to this server.
 		{ProtectionSchemaVersion, "sftp_accounts", "SELECT site_id,name,label,public_key,home FROM sftp_accounts WHERE site_id=? ORDER BY name"},

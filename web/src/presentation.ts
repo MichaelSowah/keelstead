@@ -1,4 +1,5 @@
 import { dataMessages } from './dataMessages.ts'
+import { appFailure } from './appMessages.ts'
 import { fileMessages } from './fileMessages.ts'
 import { sharedMessages, siteMessages } from './siteMessages.ts'
 // @ts-ignore The dashboard's own words, in plain JavaScript.
@@ -84,6 +85,7 @@ const reasons: Record<string, string> = {
 export const unnamed = 'This did not work, and this page does not know the reason. Check the site before you try again.'
 export function jobResult(state: string, result: string, operation = '', { failure, registry, cause }: { failure?: JobFailure; registry?: string; cause?: unknown } = {}) {
   if (result === 'migrated_not_switched') return migratedNotSwitched(cause, failure)
+  if (appFailure(result, failure)) return appFailure(result, failure)
   // The server keeps the release when none of its commands began.
   if (result === 'job_running' && /^(stage-)?activate$/.test(operation))
     return 'A cron job of this site was still running, so nothing was switched. The private release was kept. Stop the job or wait until it ends, then try again.'
@@ -108,7 +110,7 @@ export function jobResult(state: string, result: string, operation = '', { failu
   if (result === 'image_private') return 'This image is private, or its name is wrong.' + (registry ? ' Add a credential for ' + registry + '.' : '')
   if (result === 'registry_unreachable') return 'The registry could not be reached. Nothing was saved. Try again.'
   if (result === 'two_factor_required') return 'This was refused by an earlier version because two-factor login was off. Try again.'
-  if (result === 'upgrade_required') return 'Upgrade the server’s inventory first: keelstead inventory upgrade --to=35'
+  if (result === 'upgrade_required') return 'Upgrade the server’s inventory first. Refresh to see the command.'
   if (result === 'restart_failed') return 'The site could not restart with the new settings. Check the site before trying again.'
   if (result === 'readiness_failed') return failure?.healthPath ? noAnswer(failure) : 'The container or upstream did not pass readiness checks.'
   if (result === 'port_reserved') return 'This port is reserved or in use by a managed container.'
@@ -169,6 +171,10 @@ const operations: Record<string, string> = {
   'folder-delete': 'Delete folder data',
   runtime: 'Change runtime settings',
   'stage-runtime': 'Staging · Change runtime settings',
+  'overlap-save': 'Change how versions replace each other',
+  'proxy-address': 'Use the new address',
+  'wordpress-password': 'Set WordPress password',
+  'wordpress-updates': 'Change WordPress security releases',
   'domain-add': 'Add domains',
   'domain-edit': 'Edit domain',
   'domain-remove': 'Remove domain',
@@ -228,7 +234,7 @@ export function jobName(job: { operation: string; scope: string }) {
   if (job.operation === 'backup' && job.scope === 'server') return 'Full backup'
   return Object.hasOwn(operations, job.operation) ? operations[job.operation] : 'Other job'
 }
-export const sourceName = (source: string) => source === 'terminal' ? 'Terminal' : source === 'dashboard' ? 'Dashboard' : source === 'ci' ? 'CI' : 'Unknown'
+export const sourceName = (source: string) => source === 'terminal' ? 'Terminal' : source === 'dashboard' ? 'Dashboard' : source === 'ci' ? 'CI' : source === 'keelstead' ? 'Keelstead' : 'Unknown'
 export const jobTarget = (job: { operation?: string; state?: string; scope: string; siteActive: boolean; domain: string }) =>
   job.siteActive ? job.domain : ['register', 'setup'].includes(job.operation!) && job.state !== 'succeeded' ? 'New application' : job.scope === 'server' ? 'Whole server' : 'Retired or removed site'
 export const viewNames = { all: 'All jobs', active: 'Active', review: 'Needs review', finished: 'Finished' }
@@ -258,6 +264,7 @@ const auditActions: Record<string, string> = {
   'reauth.verified': 'Password confirmed',
   'loopback.publish': 'Local service publication requested',
   'preview.open': 'Private preview opened',
+  'wordpress.login': 'Logged in to WordPress from Keelstead',
   'cron.run': 'Cron job started by hand',
   'cron.stop': 'Cron job stopped',
   'files.upload': 'ZIP upload started',

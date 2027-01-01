@@ -37,13 +37,16 @@ test('PHP presets share one type and preserve the draft without carrying a Larav
   assert.deepEqual([f.choice, f.type, f.preset, f.health], ['PHP', 0, 'Laravel', '/up'])
   selectPreset(f, 'WordPress')
   assert(isWordPress(f))
-  assert.deepEqual([f.choice, f.type, f.keyValue, f.health], ['PHP', 0, '', '/health'])
+  assert.deepEqual([f.choice, f.type, f.keyValue, f.health], ['PHP', 0, '', '/wp-login.php'])
   assert.deepEqual([f.source, f.image], ['image', 'registry.example/shop:1'])
   selectPreset(f, 'WooCommerce')
   assert(isWordPress(f))
   assert.equal(f.preset, 'WooCommerce')
+  assert.equal(f.health, '/wp-login.php')
+  f.multi=true
   selectType(f, 'Go')
   assert(!isWordPress(f))
+  assert.equal(f.multi,false)
 })
 
 test('Laravel key accepts only canonical 16 or 32 byte base64 without reflecting input', () => {
@@ -134,4 +137,10 @@ test('the temporary preview address cannot be published with or without its port
       ),
       /temporary preview/
     )
+})
+
+test('A domain is tidied for New WordPress too', () => {
+  const f = Object.assign(siteDraft('site-0a1b2c3d.localhost:9443'), { type: 0, source: 'wordpress', private: false, domain: ' Shop.Example.com ' })
+  validateDraft(f, () => '')
+  assert.equal(f.domain, 'shop.example.com')
 })

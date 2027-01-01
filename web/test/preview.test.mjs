@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { openPreview, openSite, previewName, privateName, reserveAddress } from '../src/preview.ts'
+import { openLogin, openPreview, openSite, previewName, privateName, reserveAddress } from '../src/preview.ts'
 import { Failure } from '../src/api.ts'
 
 const id = '11111111-1111-4111-8111-111111111111'
@@ -51,6 +51,9 @@ test('each site opens where it answers', async () => {
     assert.equal(await openSite(x.send, site, x.page), '')
     assert.deepEqual(x.did, [['open', url, '_blank', 'noopener,noreferrer']])
   }
+  const admin = lab()
+  assert.equal(await openSite(admin.send, { id, name: 'shop.example.com' }, admin.page, true), '')
+  assert.deepEqual(admin.did, [['open', 'https://shop.example.com/wp-admin/', '_blank', 'noopener,noreferrer']])
   const x = lab()
   x.tab.closed = true
   openSite(x.send, { id, name: 'stage.test', staging: true }, x.page)
@@ -66,6 +69,45 @@ test('the page approves the browser it opened, and nothing it can hand on', asyn
   assert.equal(await done, '')
   assert.deepEqual(x.did.slice(1), [['send', 'open', id, { challenge }], ['open', own]])
   assert.equal(x.listeners.size, 0)
+})
+
+test('wp-admin of a private site opens the same way', async () => {
+  const x = lab()
+  const done = openPreview(x.send, a, x.page, 5, true)
+  x.say({ challenge })
+  assert.equal(await done, '')
+  assert.deepEqual(x.did.at(-1), ['open wp-admin', own])
+})
+
+test('one login to WordPress, for the browser that showed its digest', async () => {
+  const pass = '-_aB'.repeat(10) + 'xyz' // As long as the agent makes them.
+  const x = lab({ pass })
+  const done = openLogin(x.send, { id, name: 'shop.test' }, '', x.page, 5)
+  assert.deepEqual(x.did, [['open', 'https://shop.test:8443/wp-login.php?keelstead=login', '_blank']])
+  x.say({ challenge }, { origin: 'https://other.test' })
+  await soon()
+  assert.equal(x.did.length, 1)
+  x.say({ challenge }, { origin: 'https://shop.test:8443' })
+  assert.equal(await done, '')
+  assert.deepEqual(x.did.slice(1), [['send', 'wordpress/login', id, { challenge }], [pass, 'https://shop.test:8443']])
+
+  // A private address first lets this browser in. Its pass needs no digest.
+  const own = 'https://copy-' + id + '.localhost:9443'
+  const y = lab()
+  y.send = async (action, _, __, more) => { y.did.push(['send', action, more]); return action === 'open' ? { address: 'copy-' + id + '.localhost' } : { pass } }
+  const copy = openLogin(y.send, { id, name: 'stage.test', staging: true }, 'kofi', y.page, 5)
+  y.say({ challenge }, { origin: own })
+  assert.equal(await copy, '')
+  assert.deepEqual(y.did, [['open', own + '/.well-known/keelstead-preview', '_blank'], ['send', 'open', { challenge }], ['send', 'wordpress/login', { user: 'kofi' }], ['login ' + pass, own]])
+
+  // An answer that is no pass, or a refusal, closes the tab.
+  for (const reply of [{ pass: 'x' }, { address: name }, new Failure(409, 'site_stopped')]) {
+    const z = lab(reply)
+    const failed = openLogin(z.send, { id, name: 'shop.test' }, 'ama', z.page, 5)
+    z.say({ challenge }, { origin: 'https://shop.test:8443' })
+    assert.match(await failed, reply instanceof Failure ? /stopped/ : /Could not log in to WordPress/)
+    assert.deepEqual(z.did.at(-1), ['close', 'https://shop.test:8443'])
+  }
 })
 
 test('only that tab, at that address, is heard, and only once', async () => {

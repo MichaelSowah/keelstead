@@ -147,6 +147,9 @@ func render(sites []site.Site, root string, returning ...string) (Config, error)
 		cfg.legacy = nil
 		return cfg, nil
 	}
+	if slices.ContainsFunc(sites, func(s site.Site) bool { return s.Revision > 0 && s.Type == "proxy" && s.HasForwards() }) {
+		return cfg, nil // Nor one with these.
+	}
 	for _, s := range sites {
 		if s.Direct() && s.Revision > 0 {
 			previous, err := renderVersion(sites, root, true)
@@ -178,7 +181,7 @@ func renderVersion(sites []site.Site, root string, literal bool, returning ...st
 		if err := CheckMode(s.Domain, s.Mode); err != nil {
 			return Config{}, err
 		}
-		if s.Private != site.PreviewHost(s.Domain) || s.Private && s.Type == "proxy" {
+		if s.Private != site.PreviewHost(s.Domain) || s.Private && s.Type == "proxy" && !s.HasForwards() {
 			return Config{}, errors.New("a private site needs a preview address, and only a private site may have one")
 		}
 		if (!s.Direct() && s.Active.Port == 0) || s.Revision < 1 {

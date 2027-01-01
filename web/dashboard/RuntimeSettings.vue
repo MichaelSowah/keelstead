@@ -1,4 +1,5 @@
 <script setup>
+import {stopFirstNotice} from './docker.js'
 import LockNotice from './LockNotice.vue'
 import ProgramRuntime from './ProgramRuntime.vue'
 import PhpSettings from './PhpSettings.vue'
@@ -6,7 +7,7 @@ import {phpLabels, memoryLine, phpValues} from './php.js'
 import { ref, computed, watch } from 'vue'
 import { followRows, neverOnline, savedValue, runtimeLabels, runtimeHelp, runtimeProblem, runtimeError, showValue } from './runtime.js'
 const props = defineProps({
-  rows: Object,project:Object,version:String,
+  stopFirst:Boolean, rows: Object,project:Object,version:String,
   program: Object, start: Object, sample:Boolean, php: Boolean, phpModel:Object,
   workers: Array,
   scheduler: Boolean,
@@ -93,6 +94,7 @@ function save(restart) {
           <dt>Engine</dt>
           <dd>FrankenPHP</dd>
         </div>
+        <slot/>
         <ProgramRuntime v-if="program" :program="program" :project="project" :version="version" :state="start" :blocked="!!(draft||blocked||busy)"
           :sample="sample" @version="emit('version')" @reset="emit('resetStart')" @save="emit('saveStart',$event)" />
         <div v-for="(row, k) in rows" :key="k">
@@ -149,6 +151,7 @@ function save(restart) {
           </p>
           <p v-if="estimate" :class="estimate.over?'banner':'taskHint'">{{estimate.text}}</p>
           <p v-if="first">The first version uses these settings.</p>
+          <p v-else-if="stopFirst">{{stopFirstNotice}}</p>
           <p v-else-if="rows.port.editable">
             The site restarts. Visitors stay on the old container until the new one is healthy.
           </p>

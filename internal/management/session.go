@@ -194,8 +194,12 @@ func sessionHTTP(call func(*Request) Response) http.Handler {
 			_ = enc.Encode(res.Export)
 		case "image_lookup":
 			_ = enc.Encode(res.Image)
+		case UpstreamCheckAction:
+			_ = enc.Encode(res.Upstream)
 		case "preview_address", "preview_open":
 			_ = enc.Encode(map[string]string{"address": res.Address})
+		case WordPressLogin:
+			_ = enc.Encode(map[string]string{"pass": res.Pass})
 		case "deployment_preview":
 			_ = enc.Encode(res.Deployment)
 		case "rollback_preview":
@@ -247,6 +251,10 @@ func sessionHTTP(call func(*Request) Response) http.Handler {
 			writeDisk(w, res)
 		case CheckBegin, CheckStop, "check":
 			_ = enc.Encode(res.Check)
+		case WordPressRead, WordPressLook:
+			_ = enc.Encode(res.WordPress)
+		case WordPressSearch:
+			_ = enc.Encode(res.Packages)
 		case CommitsLookup:
 			_ = enc.Encode(res.Commits)
 		case PHPInstall:

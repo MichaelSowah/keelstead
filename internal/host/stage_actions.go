@@ -10,7 +10,6 @@ import (
 	"io"
 	"os"
 	"path/filepath"
-	"strings"
 	"time"
 
 	"github.com/google/uuid"
@@ -114,15 +113,21 @@ func (m SiteManager) clonePlan(ctx context.Context, db *inventory.Store, s site.
 	}
 	policy := ""
 	if p.Action == "stage-seed" {
-		id, raw, e := m.host.stagePolicy(s.ID)
-		if p.Database != "empty" || e != nil || id != in.Policy {
-			return p, stale
+		if in.Full {
+			if p.Database != "empty" || s.WordPress.Mode == "" {
+				return p, stale
+			}
+			p.Database = "full"
+		} else {
+			id, raw, e := m.host.stagePolicy(s.ID)
+			if p.Database != "empty" || e != nil || id != in.Policy {
+				return p, stale
+			}
+			p.Database, policy = "masked", planHash(raw)
 		}
-		if e = m.host.captureSpace(ctx); e != nil {
+		if e := m.host.captureSpace(ctx); e != nil {
 			return p, agent.Refusal("insufficient_storage")
 		}
-		p.Database = "masked"
-		policy = planHash(raw)
 	}
 	b.Action, b.Pair = "", nil
 	p.Plan = planHash("clone/v1", b, p, in, s, policy)
@@ -176,16 +181,22 @@ func cloneOutcome(db *inventory.Store, id string) agent.Result {
 func (m SiteManager) seedRequest(ctx context.Context, db *inventory.Store, r agent.Request) agent.Result {
 	s, e := db.Site(r.Domain)
 	if e == nil {
-		id, raw, err := m.host.stagePolicy(s.ID)
-		if err == nil && id == r.Selection.Policy {
-			if _, err = m.seed(ctx, r.Domain, r.Selection.StageDomain, r.Selection.Baseline, raw, "", true); err == nil {
+		var id string
+		var raw []byte
+		if !r.Selection.Full {
+			if id, raw, e = m.host.stagePolicy(s.ID); e == nil && id != r.Selection.Policy {
+				e = agent.Refusal("unavailable")
+			}
+		}
+		if e == nil {
+			if _, e = m.seed(ctx, r.Domain, r.Selection.StageDomain, r.Selection.Baseline, raw, "", true, r.Selection.Full); e == nil {
 				return agent.Result{State: agent.Success, Info: "complete"}
 			}
 		}
 	}
 	result := interrupted
 	if jobs, err := db.RequestJobs(r.ID); err == nil && len(jobs) == 0 {
-		result = agent.Result{State: agent.Failed, Info: "unavailable"}
+		result = agent.Result{State: agent.Failed, Info: copyRefused(e)}
 	}
 	if db.FinishRequest(result.State, result.Info) != nil {
 		return interrupted
@@ -227,8 +238,11 @@ func samePair(a, b *agent.Pair) bool {
 // file in another folder.
 func startChange(now, next site.Candidate) *management.StartChange {
 	current, then := now.Tree.StartLine(), next.Tree.StartLine()
-	if a, b := now.WorkDir(), next.WorkDir(); a != b && current != "" && then != "" {
+	if a, b := now.WorkDir(), next.WorkDir(); !next.Listed() && a != b && current != "" && then != "" {
 		current, then = current+" in "+a, then+" in "+b
+	}
+	if now.Listed() || next.Listed() {
+		return management.NewImageStart(current, then)
 	}
 	return management.NewStart(current, then)
 }
@@ -285,6 +299,12 @@ func (m SiteManager) promotionReview(ctx context.Context, db *inventory.Store, p
 		}
 		// Whoever tried the command in staging gave the password for it.
 		p.StartChange = startChange(prod.Active, plan.Target)
+	} else if plan.Target.Listed() {
+		list, e := db.Folders(prod.ID)
+		if e != nil {
+			return p, e
+		}
+		reviewImage(prod, plan.Target, savedRows(list), &p)
 	}
 	if migrates(p) {
 		p.Database, p.NoUndo = prod.Database.Name, prod.Database.MySQL()
@@ -314,13 +334,13 @@ func (m SiteManager) promotionReview(ctx context.Context, db *inventory.Store, p
 			}
 		}
 	} else if prod.Type == "proxy" {
-		for _, origin := range []site.Origin{st.Active.Origin, plan.Target.Origin} {
-			if e = m.checkLocalOrigin(ctx, db, origin); e != nil {
+		for _, c := range []site.Candidate{st.Active, plan.Target} {
+			if e = m.checkUse(ctx, db, c); e != nil {
 				return p, e
 			}
 		}
 		p.Origin, p.Address = plan.Target.Origin.URL, plan.Target.Origin.Address
-		p.Publish = prod.Mode == "public" && strings.HasPrefix(p.Origin, "http://")
+		p.Publish = exposes(prod.Mode, plan.Target.Origin)
 	}
 	if m.checkPair(ctx, db, plan, d) != nil {
 		return p, agent.Refusal("checks_failed")

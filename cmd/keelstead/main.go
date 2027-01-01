@@ -75,9 +75,10 @@ var usage = `Keelstead — single-server host management
   keelstead site create DOMAIN --type=php|go|node|docker --port=8080 --health=/health [--database=postgresql|mysql]
   keelstead site create DOMAIN --type=static [--spa]
   keelstead site create DOMAIN --type=proxy [--health=/]
-  keelstead site authorize DOMAIN (--upstream=URL | --test-upstream=URL)
+  keelstead site authorize DOMAIN (--upstream=URL | --test-upstream=URL) [--allow-private]
   keelstead site deploy DOMAIN --dir=PATH [--root=FOLDER | --default-root] (--dry-run | --private [--expected-revision=N])
-  keelstead site deploy DOMAIN --upstream=URL (--dry-run | --private [--expected-revision=N])
+  keelstead site deploy DOMAIN --upstream=URL [--health=PATH] [--keep-host=on|off] (--dry-run | --private [--expected-revision=N])
+  keelstead site follow DOMAIN (--on | --off)
   keelstead site deploy DOMAIN --upstream=URL (--files=DIR [--root=FOLDER | --default-root] | --no-files) (--dry-run | --private [--expected-revision=N])
   keelstead site env list DOMAIN
   keelstead site env set DOMAIN KEY=value
@@ -132,6 +133,9 @@ var usage = `Keelstead — single-server host management
   keelstead site authorize DOMAIN --repository=REGISTRY/PATH
   keelstead site deploy DOMAIN --image=REGISTRY/PATH@sha256:DIGEST [--root=FOLDER | --default-root] --dry-run
   keelstead site deploy DOMAIN --image=REGISTRY/PATH@sha256:DIGEST [--root=FOLDER | --default-root] --private [--expected-revision=0]
+  keelstead site deploy DOMAIN --image=REGISTRY/PATH@sha256:DIGEST [--root=FOLDER | --default-root] --online --expected-revision=N
+  keelstead site image DOMAIN [[--keep=PATH]... | --no-folders] [--overlap=yes|no]
+  keelstead site image DOMAIN (--start=COMMAND | --default-start) [--expected-revision=N]
   keelstead site deploy DOMAIN --prepared=ID [--root=FOLDER] --private [--expected-revision=N]
   keelstead site root DOMAIN (FOLDER | --default) --private --expected-revision=N
   keelstead site discard DOMAIN --candidate=ID
@@ -270,6 +274,12 @@ func runAs(euid int, args []string, out, errs io.Writer) int {
 		}
 		if len(args) > 1 && args[1] == "runtime" {
 			return runtimeCommand(args[2:], out, errs, host.Sites())
+		}
+		if len(args) > 1 && args[1] == "follow" {
+			return followCommand(args[2:], out, errs, host.Sites())
+		}
+		if len(args) > 1 && args[1] == "image" {
+			return siteImageCommand(args[2:], out, errs, host.Sites())
 		}
 		if len(args) > 1 && args[1] == "uploads" {
 			if len(args) != 4 || args[3] != "--enable" {

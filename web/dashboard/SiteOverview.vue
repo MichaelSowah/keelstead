@@ -63,7 +63,7 @@ export default { setup: useDashboard }
             <dt>{{ directory.label }}</dt>
             <dd class="siteDestination">{{ directory.live }}</dd>
           </div>
-          <div v-if="curr.type!==2">
+          <div v-if="![2,4].includes(curr.type)">
             <dt>Scheduler</dt>
             <dd>
               {{ curr.schedulerLabel || (curr.scheduler ? 'Running' : curr.container ? 'Disabled' : 'Not applicable') }}
@@ -119,7 +119,7 @@ export default { setup: useDashboard }
             <Icon name="arrow-right" :size="15" />
           </span>
         </UButton>
-        <div v-if="curr.type!==2" class="card">
+        <div v-if="![2,4].includes(curr.type)" class="card">
           <div class="boxhead between"><h2>Worker groups</h2>
             <UButton v-if="s.live" class="link" variant="link" @click="go('Workers & Cron',curr)">Workers &amp; Cron</UButton>
           </div>

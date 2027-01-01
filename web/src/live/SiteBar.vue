@@ -4,10 +4,11 @@ import DatabaseNotice from '../../dashboard/DatabaseNotice.vue'
 import { unfinishedDatabase } from '../../dashboard/database.js'
 import SiteResult from '../../dashboard/SiteResult.vue'
 import { computed } from 'vue'
+import WordPressLogin from './WordPressLogin.vue'
 import { useDashboard } from '../../dashboard/context.js'
 import '../../dashboard/styles/flow.css'
 
-const { curr, s, deploy, rollback, off, openSite, publishSite } = useDashboard()
+const { curr, s, deploy, rollback, off, openSite, openAdmin, openLogin, publishSite } = useDashboard()
 const result = computed(() => s.update.results[curr.value.id])
 const working = computed(() => result.value?.kind === 'working')
 const reason = computed(() => (working.value ? 'Wait for the running change to finish.' : undefined))
@@ -25,6 +26,10 @@ const reason = computed(() => (working.value ? 'Wait for the running change to f
       <UButton v-else-if="!curr.stopped && !curr.registered" variant="link" color="neutral" class="primary" @click="openSite(curr)">
         <Icon name="arrow-up-right" /> {{ curr.staging || curr.privateRecovery ? 'Open preview' : 'Visit site' }}
       </UButton>
+      <template v-if="curr.wp && !curr.wp.project">
+        <UButton class="btn" variant="link" :disabled="curr.stopped || !curr.rev" @click="openAdmin(curr)">Open wp-admin</UButton>
+        <WordPressLogin :key="curr.id" :site="curr" :model="curr.ops?.wordpress" :disabled="working || curr.stopped || !curr.rev" :reason="reason" @login="openLogin(curr, $event)" />
+      </template>
     </template>
   </div>
   <div v-if="unfinishedDatabase(curr)" class="reviewResults"><DatabaseNotice /></div>

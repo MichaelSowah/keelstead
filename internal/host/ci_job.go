@@ -218,7 +218,7 @@ func (m SiteManager) reviewPush(ctx context.Context, db *inventory.Store, b agen
 	if err != nil {
 		return err
 	}
-	if plan.Publish || len(plan.Missing) > 0 || plan.MissingKey || management.Refused(plan) != "" {
+	if plan.Publish || len(plan.Missing) > 0 || plan.MissingKey || plan.MissingAdmin || management.Refused(plan) != "" {
 		return agent.Refusal("invalid")
 	}
 	if i := slices.IndexFunc(plan.Commands, func(c management.PlannedCommand) bool { return c.Finished && c.Include }); i >= 0 {

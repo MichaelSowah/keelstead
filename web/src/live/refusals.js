@@ -60,7 +60,7 @@ export const errors = {
   repository_locked: 'Changing the repository would change which code this site can run. The current binding is permanent.',
   image_private: 'This image is private, or its name is wrong. Add a registry credential.',
   credential_refused: 'The registry did not accept the saved user name and token. Replace the credential.',
-  upgrade_required: 'Upgrade the server’s inventory first: keelstead inventory upgrade --to=35',
+  upgrade_required: 'Upgrade the server’s inventory first. Refresh to see the command.',
   code_required: 'Enter the code from your authenticator too.',
   code_used: 'This code was already used. Wait for the next one.',
   reauth_denied: 'Password incorrect. Enter your operator password again.',

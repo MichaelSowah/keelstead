@@ -32,6 +32,10 @@ var approvedRequirements = map[string]string{
 	"commands-save": "password",
 	// v0.4.5: rows 64 and 65. A changed list leaves all data where it is.
 	"folders-save": "", "folder-delete": "password",
+	// v0.7.1: a way into wp-admin, and changes that nobody looks at.
+	"wordpress-password": "password", "wordpress-updates": "password",
+	// v0.7.1: only letting two versions run at once needs the password.
+	"overlap-save": "",
 	// v0.4.4: a cron job is a saved command too. Its removal takes its history.
 	"cron-save": "password", "cron-remove": "", "cron-pause": "", "cron-resume": "",
 	// v0.4.6: both give a machine a right that it does not have now.
@@ -125,7 +129,7 @@ func TestApprovedRequirements(t *testing.T) {
 			t.Errorf("%s has no audit events", op)
 		}
 		v := Verification{Environment: uuid.NewString(), Operation: op, Plan: strings.Repeat("a", 64)}
-		conditional := []string{"activate", "rollback", "stage-promote", "site-schedule", "host-schedule", "update", "setup", "setup-continue", "stage-launch", "stage-root", "stage-activate", "worker-save", "routing-apply", SaveProtection, AcceptCloudflare, SaveCache}
+		conditional := []string{"activate", "rollback", "stage-promote", "site-schedule", "host-schedule", "update", "setup", "setup-continue", "stage-launch", "stage-root", "stage-activate", "publish", "runtime", "stage-runtime", "worker-save", "routing-apply", SaveProtection, AcceptCloudflare, SaveCache, SaveOverlap}
 		if want := strings.Contains(want, "password") || slices.Contains(conditional, op); v.Valid() != want {
 			t.Errorf("%s password check: %t", op, !want)
 		}
@@ -136,14 +140,48 @@ func TestApprovedRequirements(t *testing.T) {
 			t.Errorf("publishing with %s asks for %q", op, got)
 		}
 	}
+	// v0.7.1: where a proxy sends visitors needs the password. To stop following
+	// new addresses does not.
+	target := ProxyTarget{Upstream: "https://a.test", Address: "93.184.216.34:443", Health: "/", Follow: true}
+	stops := target
+	stops.Follow = false
+	for op, tc := range map[string][]struct {
+		plan DeploymentPlan
+		want string
+	}{
+		"setup":   {{DeploymentPlan{Type: "proxy"}, "password"}, {DeploymentPlan{Type: "static"}, ""}},
+		"publish": {{DeploymentPlan{Exposes: true}, "password"}, {DeploymentPlan{Type: "proxy"}, ""}},
+		"runtime": {
+			{DeploymentPlan{Type: "proxy"}, "password"},
+			{DeploymentPlan{Type: "proxy", Proxy: &ProxyReview{Next: target}}, "password"},
+			{DeploymentPlan{Type: "proxy", Proxy: &ProxyReview{Next: stops, Version: true}}, "password"},
+			{DeploymentPlan{Type: "proxy", Proxy: &ProxyReview{Next: stops}}, ""},
+			{DeploymentPlan{Type: "php"}, ""},
+		},
+	} {
+		for _, c := range tc {
+			c.plan.Action = op
+			if got := strings.Join(Requires(c.plan), " "); got != c.want {
+				t.Errorf("%s of a %q site asks for %q", op, c.plan.Type, got)
+			}
+		}
+	}
 	// v0.5.1, row 88: another start command is an own command.
-	for _, op := range []string{"update", "stage-launch", "stage-root"} {
+	for _, op := range []string{"update", "stage-launch", "stage-root", "runtime", "stage-runtime"} {
 		if got := strings.Join(Requires(DeploymentPlan{Action: op, StartChange: NewStart("node a.js", "node b.js")}), " "); got != "password" {
 			t.Errorf("another start command with %s asks for %q", op, got)
 		}
 	}
 	if NewStart("node a.js", "node a.js") != nil || NewStart("", "node a.js") != nil {
 		t.Error("the same command is a change")
+	}
+	if NewImageStart("node a.js", "node a.js") != nil || NewImageStart("", "node a.js") == nil || NewImageStart("node a.js", "") == nil {
+		t.Error("the command of an image counts too")
+	}
+	for overlap, want := range map[bool]string{true: "password", false: ""} {
+		if got := strings.Join(Requires(DeploymentPlan{Action: SaveOverlap, Overlap: &overlap}), " "); got != want {
+			t.Errorf("overlap %t asks for %q", overlap, got)
+		}
 	}
 	for _, op := range []string{"site-schedule", "host-schedule"} {
 		if got := strings.Join(Requires(DeploymentPlan{Action: op, EndsOffsite: true}), " "); got != "password" {

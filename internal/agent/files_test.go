@@ -71,6 +71,16 @@ func (h *sentHost) ManagementAccess(context.Context) (management.AccessList, err
 	return management.AccessList{Items: []management.SavedAccess{}}, h.refused
 }
 
+func (h *sentHost) ManagementWordPress(context.Context, string) (management.WordPressState, error) {
+	return management.WordPressState{Version: "7.2"}, h.refused
+}
+func (h *sentHost) ManagementWordPressLook(context.Context, string) (management.WordPressState, error) {
+	return management.WordPressState{Checking: true}, h.refused
+}
+func (h *sentHost) ManagementPackages(_ context.Context, _ string, in management.PackageSearch) (management.WordPressPackages, error) {
+	return management.WordPressPackages{Items: []management.WordPressPackage{{ID: in.Query}}}, h.refused
+}
+
 const testUpload = "7b6b1c1e-6a3c-4f5e-9d53-0d6b0d2a1f11"
 
 func newSentLab(t *testing.T) (*credentialLab, *sentHost) {
@@ -107,6 +117,15 @@ func TestFilesNow(t *testing.T) {
 		t.Fatalf("%+v", res)
 	}
 	x.ask("files", id, "", "files")
+	if res := x.ask(management.WordPressRead, id, "", management.WordPressRead); res.WordPress == nil || res.WordPress.Version != "7.2" {
+		t.Fatalf("%+v", res)
+	}
+	if res := x.ask(management.WordPressLook, id, `{}`, management.WordPressLook); res.WordPress == nil || !res.WordPress.Checking {
+		t.Fatalf("%+v", res)
+	}
+	if res := x.ask(management.WordPressSearch, id, `{"kind":"plugin","query":"mail"}`, management.WordPressSearch); res.Packages == nil || res.Packages.Items[0].ID != "mail" {
+		t.Fatalf("%+v", res)
+	}
 	x.ask("access", "", "", "access")
 	assertCount(t, x.s.db, 0, "requests")
 	for event, n := range map[string]int{"files.upload": 1, "files.cancel": 1, "files.check": 2, "files.stop": 1, "files.php": 1} {
@@ -145,6 +164,7 @@ func TestFilesNowRefuses(t *testing.T) {
 		{management.CheckStop, "no-id", `{}`},
 		{management.CommitsLookup, id, `[]`},
 		{management.PHPInstall, "", `{"phpVersion":"latest"}`}, {management.PHPInstall, id, `{"phpVersion":"8.6"}`},
+		{management.WordPressRead, "", ""}, {management.WordPressLook, "", `{}`}, {management.WordPressLook, id, `{"now":true}`}, {management.WordPressSearch, id, `{"kind":"core","query":"x"}`},
 		{"access", id, ""}, {"files", "", ""}, {"upload", "", ""}, {"check", "x", ""},
 	} {
 		x.ask(wrong[0], wrong[1], wrong[2], "invalid")
@@ -164,6 +184,7 @@ func TestFilesNowRefuses(t *testing.T) {
 	}
 	x.lookups.Add(2) // Two are on their way to GitHub.
 	x.ask(management.CommitsLookup, id, `{}`, "busy")
+	x.ask(management.WordPressSearch, id, `{"kind":"plugin","query":"mail"}`, "busy")
 	x.lookups.Add(-2)
 	h.refused = Refusal("upload_limit")
 	x.ask(management.UploadBegin, "", `{"name":"a.zip","size":3}`, "upload_limit")

@@ -12,7 +12,7 @@ Treat every static build file as public. Keep private data outside the build dir
 
 **Files before a proxied application are public too.** Caddy answers for them, so they skip the sign-in and every other check of the application. Reviews show their number and total size before you confirm. A [release folder](CLI.md#release-folders) limits what visitors receive, but it does not protect a secret inside that folder. For PHP, serve `public` or its equivalent. The project folder (`.`) can expose files such as `composer.json`.
 
-Approve only a dedicated application origin. The [proxy policy](DEPLOYMENT.md#reverse-proxy) pins a destination per site. A local port may be reused after its service stops. Retire or replace the proxy before reassigning that port. Never authorize an administrative endpoint.
+Approve only a dedicated application origin. The [proxy policy](DEPLOYMENT.md#reverse-proxy) pins a destination per site. A local port may be reused after its service stops. Retire or replace the proxy before reassigning that port. Never authorize an administrative endpoint. The [rules on addresses](#destinations-of-a-reverse-proxy) refuse the known ones.
 
 The current operator has root access. SQLite stores encrypted setting values and database credentials. Docker receives plaintext at runtime and privileged users can read container metadata. CLI output filtering covers known secret values on a best-effort basis. Keep secrets out of logs, command arguments and images.
 
@@ -26,7 +26,7 @@ Each candidate uses a dedicated bridge and one [loopback-only port mapping](http
 
 A `/26` has 61 container addresses after reserving the network, broadcast and gateway. Web and scheduler leave [59 worker addresses](CLI.md#production-processes) across all groups. Existing `/29` bridges have five container addresses and keep their original size until release replacement. Keelstead checks the actual bridge before increasing demand and counts other attached endpoints, including unfinished drains. A separate Docker client can still consume an address between inspection and startup. Keelstead reports Docker address exhaustion explicitly.
 
-The [bridge policy](INSTALLATION.md#upgrading-a-v015-test-host) drops new connections from `ks-app-*` interfaces to the host, including SSH. It blocks forwarding to `169.254.0.0/16` and `fd00:ec2::254`. Review additional provider-specific destinations separately. One-offs run with networking disabled. Legacy containers need a rolling replacement to adopt the new bridge policy. A private launch leaves routing unchanged. The explicit `--local` activation binds to loopback and uses the Caddy CA. Only use `--public` for an approved internet-facing hostname. Keelstead sets UID and GID 65532, drops all capabilities, enables no-new-privileges, uses a read-only root filesystem with 32 MiB of temporary storage at `/tmp` and rejects image-declared volumes. Defaults are 256 MiB of memory, half a CPU and 128 processes. Only the optional [uploads directory](CLI.md#persistent-uploads-and-memory) persists application file writes across releases. The restart policy is `unless-stopped`. The adapter checks ownership labels before cleanup. The remaining access and isolation controls describe the target design.
+The [bridge policy](INSTALLATION.md#upgrading-a-v015-test-host) drops new connections from `ks-app-*` interfaces to the host, including SSH. It blocks forwarding to `169.254.0.0/16` and `fd00:ec2::254`. Review additional provider-specific destinations separately. One-offs run with networking disabled. Legacy containers need a rolling replacement to adopt the new bridge policy. A private launch leaves routing unchanged. The explicit `--local` activation binds to loopback and uses the Caddy CA. Only use `--public` for an approved internet-facing hostname. Keelstead sets UID and GID 65532, drops all capabilities, enables no-new-privileges, uses a read-only root filesystem with 32 MiB of temporary storage at `/tmp` and rejects image-declared volumes, except those that are a [kept folder](#docker-images-with-data) of the site. Defaults are 256 MiB of memory, half a CPU and 128 processes. Only the optional [uploads directory](CLI.md#persistent-uploads-and-memory) and kept folders persist application file writes across releases. The restart policy is `unless-stopped`. The adapter checks ownership labels before cleanup. The remaining access and isolation controls describe the target design.
 
 ### Other network rules
 
@@ -112,7 +112,8 @@ The [original Linux checks](milestones/v0.3.4-step-a.md) and [dev.2 recovery che
 **New in v0.4.1.** The server decides which actions need the operator password or a typed domain, and lists them in each review. The screens hold no list of their own, and a request without them is refused. The [approved table](milestones/v0.4.1-plan.md#passwords-and-confirmations) has every action. In short:
 
 - **The password** is needed where data can be lost, copied or redirected: migrations on a database that already existed, changing or removing a variable, copying production data to staging, ending scheduled backups or their off-server copies, and downloading the audit. From v0.4.7 also letting a schedule delete its old backups, or keep them for a shorter time, and turning a schedule off. Only changing how often it runs is one confirmation.
-- **The password and the domain** are needed to retire a site, approve a proxy address or publish a private service.
+- **The password and the domain** are needed to retire a site, approve the address of a proxy that was only registered or publish a private service.
+- **The password alone** is needed from v0.7.1 to add a reverse proxy, to change its destination, health path or Host, and to let it follow DNS. The review names the exact address and says if it is on this server or in a private network. Turning the following off needs nothing.
 - **Neither** is needed to restart, stop, roll back, deploy an update or create a new site. Someone at an unlocked computer can do these. Sign out when you leave it.
 
 ### Two-factor login
@@ -163,6 +164,18 @@ So give each token read access to only what this server needs, choose a long pas
 - **`image_private`** means that no credential covers the image. Many registries give the same answer for an image that does not exist. **`credential_refused`** means that the registry refused the saved one. If the last check of the credential still says that it works, the token has no right to this image.
 - **Backups.** A backup of the whole server contains the credentials, encrypted. A backup of one site does not. A restore on a new server encrypts them with the new host key and uses them to download the images. If a token has expired by then, the restore stops before it changes anything and names the image. Download it with `docker login` and `docker pull`, run `docker logout`, then repeat the restore.
 
+### Docker images with data
+
+From v0.7.1 a Docker site can have kept folders with complete paths, and its own start command.
+
+- **An image can only suggest.** Its description comes from a registry and is untrusted. Keelstead reads a limited part of it, shows it, and starts nothing for it. Every path is checked again when it is saved and before a container starts.
+- **System folders are never mounted over,** and neither is a folder above one. A kept folder whose path is a link in the image is refused with `writable_image`, because Docker would follow the link and mount the folder at another place.
+- **No hidden volume.** An image that declares a data folder outside the kept folders is refused with `volume_missing`, one inside a kept folder with `volume_inside`. For both Docker would make a volume that is in no backup.
+- **One version at a time uses the data.** The version online, its workers and its cron jobs stop before the next one starts. After a failure or a crash of the agent the new container is removed before the old one starts again. Two versions at once need the password of the operator.
+- **The application can change its own tables.** On PostgreSQL its login acts as the owner of this one database from the moment it connects. On MySQL it has the rights of the owner there: tables, views, routines and triggers, but no events. It reaches no other database, and what it makes belongs to the owner, so backups and copies have it. A hole in the application can therefore also delete tables, not only rows, or leave a routine behind that runs again after an update. On PostgreSQL it can also change the password of the owner's login. **Change password** for the application sets that one again too. For a site from files or a Docker site from before, only an approved migration can do that.
+- **What a failed container printed is not repeated.** Keelstead only looks for the path of a write to a read-only system, and only accepts a complete, clean path of limited length.
+- **The limits stay the same:** user 65532, no rights, a read-only system. An image that insists on the administrator does not start.
+
 ### PHP files from GitHub and ZIP files
 
 **New in v0.4.5.** Files arrive from somebody else, so nothing trusts them before they are checked.
@@ -187,6 +200,23 @@ So give each token read access to only what this server needs, choose a long pas
 - **From v0.6.1, the packages of a Python project are installed like those of Composer:** in a container without rights, that reads the lists alone, then downloads with a network that reaches only `pypi.org` and `files.pythonhosted.org`, then installs without a network. The program is uv, one exact file of the release, compared with its SHA-256 before each use. It takes finished packages only, so no code of a package runs, and no step sees the code of the project or a secret. Two projects never share downloads. PyPI itself hides projects that were reported as harmful.
 - **A finished Go program is read, never run, by the check.** The start command follows the rules of Node.js. A variable that makes a program load code from a writable folder, such as `PYTHONPATH`, `GUNICORN_CMD_ARGS` or `LD_PRELOAD`, is refused on Python and Go sites from files.
 - **Changing the source of a site needs the password,** because it decides whose code runs. Looking for commits, sending a ZIP and checking files do not.
+
+### WordPress
+
+**New in v0.7.1.** Plugins are code of others, and they are the usual way into a WordPress. These rules limit what a harmful one reaches:
+
+- **WordPress itself is locked in both modes,** together with `wp-config.php` and Keelstead's own small plugin. Every new version of the files gets both from the Keelstead that is installed then. In Managed the plugins and themes are locked too. In Standard a plugin can change them, as on any other host.
+- **Commands of WordPress run in the container of the site,** with WP-CLI, one exact file of the release. Passwords go in through the input, never as an argument, and stand in no log and no saved plan.
+- **Files from wordpress.org are compared with its checksums** for WordPress and plugins. It has none for themes and languages, so there HTTPS is the only proof. Your own ZIP has none either.
+- **The database login of the site** reaches the tables of its own database only. It cannot make triggers, views, routines or events.
+
+**Log in to WordPress** needs an open session in the dashboard and nothing more. Whoever has one can already set a new administrator password.
+
+- The page on the site makes a random secret and keeps it in a cookie that no script can read. It shows the dashboard only a fingerprint of it.
+- The agent then makes a random pass. In the database of the site it only leaves a fingerprint of the pass, with the address, the administrator, the browser and an end after 60 seconds. No key of the site can make a pass, so somebody who finds out such a key, for example through a hole in a plugin, cannot use this way in.
+- The site accepts it once, in this browser, and removes the entry before anything else. The pass arrives in the body of a request, so it is in no access log. The history of the site shows each time that somebody asks for a login, never the pass.
+- **On a private address the pass names no browser,** because only a browser that the dashboard let in reaches that address. The pass is there for a moment in the address bar behind a `#`, which browsers never send to a server.
+- A plugin that runs its own code on the site, or that writes into its database, can log in anybody anyway, with or without this button.
 
 ### Files of a site
 
@@ -254,6 +284,22 @@ The [security review](milestones/v0.4.1-plan.md#security-review) lists what was 
 - **Answers, jobs, the audit and errors** hold only names, issuer, dates and the SHA-256 fingerprint.
 - **Removal.** Replacing a certificate, returning to automatic HTTPS and deleting the site delete the key on this server. The first two do so only after the new certificate answers. **Older backups still hold it,** encrypted. If a key may be known to others, ask its issuer to revoke the certificate.
 - **The API process** sees the key while it passes it on, as it does with passwords.
+
+### Destinations of a reverse proxy
+
+**New in v0.7.1.** The operator types an address, this server connects to it, and visitors reach it. So the address is checked before anything connects, when it is saved, and again before each use.
+
+- **Allowed:** public names over HTTPS, private networks (10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16 and 100.64.0.0/10) and 127.0.0.1. The last two need a clear approval.
+- **Never allowed, also not with an approval:** link-local addresses with the metadata service of a cloud provider, other known addresses of that kind, multicast, reserved, documentation and test ranges, the networks of Docker and Keelstead, and other addresses in 127.0.0.0/8. On this server, by whichever of its addresses, also the ports of SSH, Caddy, Docker, databases, Keelstead and other containers, a port that a system service listens on, and ports that Linux gives to programs by itself. A name of a site on this server is refused too, because its requests would go in a circle.
+- **One way to write it.** Decimal, octal, hexadecimal and shortened IPv4 addresses are refused, as are passwords, paths, queries and fragments. IPv6 inside of which an IPv4 address hides is judged by that address. A service with only IPv6 is not supported yet.
+- **Every answer of DNS counts.** One that breaks a rule refuses the name, and so do public and private answers together.
+- **Caddy never asks DNS.** It connects to the address that was checked. With HTTPS it always checks the certificate against the approved name, never the name that the visitor sent. So DNS that answers differently a second later changes nothing.
+- **Redirects are not followed,** neither by a check nor by Caddy. The visitor gets the redirect.
+- **The check in the form is not a port scanner.** It needs a session. It refuses an address by the rules alone, before a connection, so a refusal does not tell if something listens there. A service in your private network is not contacted at all before you gave your password: the form shows the address, and the deployment asks the service. A service on the same server can be asked, except Keelstead's own ports, the databases and other sites. It gives back only the status of the health path, never the content. It has 4 seconds, and 30 checks a minute for the whole server.
+- **Following DNS trusts the certificate.** Who controls DNS for the name and has a certificate for it can take over the traffic of a site that follows. Without the switch, a new address needs the operator. A public name that moves into a private network is neither asked nor taken.
+- **A restored site has no destination.** A single site from a backup comes back without its approval, because the same address can be another service on another server. Approve it again there.
+
+A service in a private network or on this server is not protected by Keelstead. Whoever can reach the site can reach it. Processes and containers with access to it reach it without the site too.
 
 ### Routing settings and access logs
 

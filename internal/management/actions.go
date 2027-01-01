@@ -13,6 +13,7 @@ import (
 	"strings"
 
 	"github.com/keelstead/keelstead/internal/site"
+	"github.com/keelstead/keelstead/internal/wordpress"
 )
 
 type RollbackGroup struct {
@@ -46,6 +47,7 @@ type RollbackPlan struct {
 	Origin          string          `json:"origin,omitempty"`
 	Address         string          `json:"address,omitempty"`
 	Publish         bool            `json:"publish,omitempty"`
+	Proxy           *ProxyReview    `json:"proxy,omitempty"`
 	Requires        []string        `json:"requires"`
 	Domain          string          `json:"domain"`
 	CurrentRevision int64           `json:"currentRevision"`
@@ -79,10 +81,16 @@ type RollbackPlan struct {
 	Changed []string `json:"changedVariables,omitempty"`
 	// EmptyFolders offers a start without the commands that create files,
 	// because one of them failed when the site last went back to this release.
-	EmptyFolders bool   `json:"emptyFolders,omitempty"`
-	Eligible     bool   `json:"eligible"`
-	Refusal      string `json:"refusal"`
-	Digest       string `json:"planDigest"`
+	EmptyFolders bool `json:"emptyFolders,omitempty"`
+	// Interrupts and StartChange are there for a Docker site, as in a
+	// DeploymentPlan. Kept are the folders of the target. Their data stays as it
+	// is now.
+	Interrupts  bool         `json:"interrupts,omitempty"`
+	StartChange *StartChange `json:"startChange,omitempty"`
+	Kept        []string     `json:"keptFolders,omitempty"`
+	Eligible    bool         `json:"eligible"`
+	Refusal     string       `json:"refusal"`
+	Digest      string       `json:"planDigest"`
 }
 type Application struct {
 	Type   string `json:"type"`
@@ -259,6 +267,8 @@ func parseAction(r *http.Request, q *Request) (refused SetupError) {
 	switch r.URL.Path {
 	case "/api/v1/images/lookup":
 		op = "image_lookup"
+	case "/api/v1/upstream/check":
+		op = UpstreamCheckAction
 	case root + "/address":
 		op = "preview_address"
 	case root + "/setup":
@@ -286,6 +296,8 @@ func parseAction(r *http.Request, q *Request) (refused SetupError) {
 			verb = strings.Replace(name, "/", "_", 1)
 		} else if name == "open" {
 			verb = "preview_open"
+		} else if name == "wordpress/login" {
+			verb = WordPressLogin
 		} else if name == "routing/draft" {
 			verb = RoutingSaveAction
 		} else if logPaths[name] != "" {
@@ -320,8 +332,8 @@ func parseAction(r *http.Request, q *Request) (refused SetupError) {
 		}
 	}
 	key := r.Header.Get("Idempotency-Key")
-	open := op == "preview_open" || op == "preview_address"
-	if open || op == "image_lookup" || op == RoutingSaveAction || op == CronStop || LogAction(op) || DirectCIAction(op) || DirectSFTPAction(op) || op == "env-set_cancel" || strings.HasSuffix(op, "_preview") {
+	open := op == "preview_open" || op == "preview_address" || op == WordPressLogin
+	if open || op == "image_lookup" || op == UpstreamCheckAction || op == RoutingSaveAction || op == CronStop || LogAction(op) || DirectCIAction(op) || DirectSFTPAction(op) || op == "env-set_cancel" || strings.HasSuffix(op, "_preview") {
 		if len(r.Header.Values("Idempotency-Key")) != 0 {
 			return
 		}
@@ -376,8 +388,32 @@ func parseAction(r *http.Request, q *Request) (refused SetupError) {
 		}
 		return
 	}
+	if op == WordPressLogin {
+		// Only at a private address no browser is named: see ManagementWordPressLogin.
+		var in struct {
+			Challenge string `json:"challenge"`
+			User      string `json:"user"`
+		}
+		got := exactObject(data, &in)
+		known := len(got)
+		for name, ok := range map[string]bool{"challenge": previewToken.MatchString(in.Challenge), "user": wordpress.LoginName(in.User)} {
+			if got[name] {
+				if known--; !ok {
+					return
+				}
+			}
+		}
+		if got != nil && known == 0 {
+			q.Action, q.Target, q.Challenge, q.User = op, id, in.Challenge, in.User
+		}
+		return
+	}
 	if op == "image_lookup" {
 		if _, ok := LookupBody(data); !ok {
+			return
+		}
+	} else if op == UpstreamCheckAction {
+		if _, ok := UpstreamBody(data); !ok {
 			return
 		}
 	} else if LogAction(op) {
@@ -464,6 +500,9 @@ func parseAction(r *http.Request, q *Request) (refused SetupError) {
 				if _, field, _ := parseAccess(op, data); field != "" {
 					refused = SetupError{Code: "invalid", Field: field}
 				}
+			}
+			if bad := passwordRefused(op, data); bad.Code != "" {
+				refused = bad
 			}
 			if op == "database-create_preview" {
 				_, err := in.NewDatabase().Complete()

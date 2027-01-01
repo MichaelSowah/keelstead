@@ -131,17 +131,9 @@ func (d *Docker) CheckNewBridges(ctx context.Context, count int) error {
 }
 
 func (d *Docker) usedSubnets(ctx context.Context) ([]netip.Prefix, error) {
-	nets, err := d.api.NetworkList(ctx, client.NetworkListOptions{})
+	used, err := d.Networks(ctx)
 	if err != nil {
 		return nil, err
-	}
-	var used []netip.Prefix
-	for _, n := range nets.Items {
-		for _, cfg := range n.IPAM.Config {
-			if cfg.Subnet.IsValid() {
-				used = append(used, cfg.Subnet)
-			}
-		}
 	}
 	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()

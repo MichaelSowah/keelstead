@@ -1,3 +1,4 @@
+import {proxyInfo} from './proxy.js'
 // In-memory operator session. This module is excluded from the installed dashboard.
 import { sampleDatabase, databaseSnapshot } from './databases.js'
 import { reactive } from 'vue'
@@ -135,6 +136,8 @@ sites[0].age = 32
 sites[0].sourceKind = 'git'
 sites[0].settings['Build preset'] = 'Laravel'
 sites[0].workers.push({ Group: 'imports', Replicas: '2', Running: 2, Command: 'Hidden', hidden:true, Timeout: '60' })
+sites[5].proxy={...proxyInfo(sites[5].settings.Upstream,'/health'),next:'192.0.2.24'}
+sites[5].releases[0].proxy={...sites[5].proxy}
 sites[2].age = null
 sites[2].sourceKind = 'git'
 sites[2].repo.Repository = sites[2].settings.Source = 'foundry/studio'

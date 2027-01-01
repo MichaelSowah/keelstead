@@ -11,6 +11,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/keelstead/keelstead/internal/engine"
 	"github.com/keelstead/keelstead/internal/inventory"
 	"github.com/keelstead/keelstead/internal/routing"
 	"github.com/keelstead/keelstead/internal/site"
@@ -203,9 +204,10 @@ func (m SiteManager) readyAgain(ctx context.Context, db *inventory.Store, d cand
 	c := &next.Candidate
 	*c = s.Active
 	c.ContainerID, c.Port = "", 0
-	if d.LocalImage(ctx, c.Image, c.ImageID) != nil {
-		if c.ImageID, err = d.Pull(withLogins(ctx, db, nil), c.Image); err != nil {
-			return err
+	known := engine.Keeping(ctx, *s, *c)
+	if d.LocalImage(known, c.Image, c.ImageID) != nil {
+		if c.ImageID, err = d.Pull(withLogins(known, db, nil), c.Image); err != nil {
+			return imageRefusal(err)
 		}
 	}
 	env, err := m.environment(db, next, *c)
@@ -215,6 +217,11 @@ func (m SiteManager) readyAgain(ctx context.Context, db *inventory.Store, d cand
 	// A start that was killed can have left its container.
 	if err = d.Remove(ctx, next); err != nil {
 		return err
+	}
+	if s.StopsFirst(*c) {
+		if _, err = d.CheckFolder(ctx, next); err != nil {
+			return folderRefusal(err)
+		}
 	}
 	if err = m.openVersion(ctx, db, &next, env); err != nil {
 		return folderRefusal(err)
@@ -247,10 +254,17 @@ func (m SiteManager) applyPower(ctx context.Context, db *inventory.Store, s site
 		return m.staticPower(ctx, db, s, p, recovering)
 	}
 	stop := p.Operation == "site.stop"
-	limit := graceTime(s.Active, 165*time.Second)
-	unready := !stop && s.Active.FromFiles() && s.Active.Tree.Contents == ""
+	limit := graceTime(s.Active, 165*time.Second+s.MoreTime())
+	if !stop && yields(s) {
+		return errors.New("the next version of this site is still there; run keelstead site reconcile")
+	}
+	unready := !stop && s.Active.HasContents() && s.Active.Tree.Contents == ""
 	if unready {
 		limit += 5*time.Minute + s.Active.Tree.CommandTime()
+	}
+	moves := !stop && !recovering && s.Recovery && s.Stopped && s.WordPress.Mode != ""
+	if moves {
+		limit += 20 * time.Minute
 	}
 	ctx, cancel := context.WithTimeout(ctx, limit)
 	defer cancel()
@@ -314,6 +328,11 @@ func (m SiteManager) applyPower(ctx context.Context, db *inventory.Store, s site
 			if !recovering && !s.Stopped {
 				return errors.Join(err, m.resumeProcesses(db, s, true))
 			}
+			return err
+		}
+	}
+	if moves {
+		if err = m.copyMoves(ctx, db, s, nil); err != nil {
 			return err
 		}
 	}

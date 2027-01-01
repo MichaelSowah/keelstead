@@ -6,6 +6,7 @@ package inventory
 import (
 	"database/sql"
 	"errors"
+	"slices"
 	"strings"
 
 	"github.com/google/uuid"
@@ -165,6 +166,13 @@ func (s *Store) FinishInterrupted(id, state, result string) error {
 		if op == "setup" || op == "setup-continue" {
 			return s.finishSetup(id, state, result)
 		}
+		if op == "wordpress-password" && state == "failed" && result == "wordpress_command_failed" {
+			if done, e := s.commandsEnded(id); e != nil {
+				return e
+			} else if done {
+				return s.finishRequest(id, state, result)
+			}
+		}
 		if op == "update" || op == "publish" || op == "runtime" || op == "stage-runtime" {
 			outcome := s.UpdateOutcome
 			switch op {
@@ -181,7 +189,7 @@ func (s *Store) FinishInterrupted(id, state, result string) error {
 				return s.finishRequest(id, state, result)
 			}
 		}
-		if op == "restart" || op == "rollback" || op == "stage-promote" {
+		if op == "restart" || op == "rollback" || op == "stage-promote" || op == "stage-launch" || op == "stage-root" {
 			st, info, e := s.RestartOutcome(id)
 			if e != nil {
 				return e
@@ -220,13 +228,16 @@ func (s *Store) FinishInterrupted(id, state, result string) error {
 			}
 		}
 		switch strings.TrimPrefix(op, "stage-") {
-		case "worker-save", "worker-scale", "worker-disable", "scheduler-disable", "worker-enable", "scheduler-enable", "env-set", "env-unset", "uploads-enable", "commands-save", "source-save", "cron-save", "cron-remove", "cron-pause", "cron-resume", "ci-allow", "ci-commands-on", "sftp-add", "sftp-key", "sftp-on", "approve-repository", "approve-origin", "memory", "discard", "launch", "root", "activate", "restart", "stop", "start":
+		case "worker-save", "worker-scale", "worker-disable", "scheduler-disable", "worker-enable", "scheduler-enable", "env-set", "env-unset", "uploads-enable", "commands-save", "folders-save", "folder-delete", "overlap-save", "source-save", "wordpress-password", "wordpress-updates", "cron-save", "cron-remove", "cron-pause", "cron-resume", "ci-allow", "ci-commands-on", "sftp-add", "sftp-key", "sftp-on", "approve-repository", "approve-origin", "memory", "discard", "launch", "root", "activate", "restart", "stop", "start":
 			jobs, e := s.RequestJobs(id)
 			if e != nil {
 				return e
 			}
 			if len(jobs) == 0 && state == "failed" && !strings.HasSuffix(op, "discard") && result == "refused before changes" {
 				return s.finishRequest(id, state, result)
+			}
+			if op == "wordpress-password" && state == "failed" && len(jobs) == 0 {
+				return s.finishRequest(id, state, result) // See WordPressPasswordOp.
 			}
 			if state == "succeeded" && result == "complete" {
 				for _, j := range jobs {
@@ -244,6 +255,11 @@ func (s *Store) FinishInterrupted(id, state, result string) error {
 					}
 				case "commands-save":
 					if j.Operation == saveCommandsOp && j.Step == "complete" && result == "complete" {
+						return s.finishRequest(id, state, result)
+					}
+				case "folders-save", "folder-delete", "overlap-save", "wordpress-password", "wordpress-updates":
+					want := map[string]string{"folders-save": SaveFoldersOp, "folder-delete": DeleteFolderOp, "overlap-save": OverlapOp, "wordpress-password": WordPressPasswordOp, "wordpress-updates": WordPressUpdatesOp}[op]
+					if j.Operation == want && j.Step == "complete" && result == "complete" {
 						return s.finishRequest(id, state, result)
 					}
 				case "source-save":
@@ -385,6 +401,13 @@ func (s *Store) RequestJobs(id string) ([]JournalEntry, error) {
 		entries = append(entries, j)
 	}
 	return entries, rows.Err()
+}
+
+// commandsEnded reports that a request did nothing but run commands, and that none
+// of them still runs.
+func (s *Store) commandsEnded(id string) (bool, error) {
+	jobs, err := s.RequestJobs(id)
+	return err == nil && !slices.ContainsFunc(jobs, func(j JournalEntry) bool { return j.Operation != "site.run" || j.Open() }), err
 }
 
 // A crash before BeginRequest has no linked steps, even on a pre-23 host.
@@ -571,7 +594,24 @@ func (s *Store) UpdateOutcome(id string) (state, result string, err error) {
 	if rev > 0 {
 		return review()
 	}
-	releases := 0
+	c, err := s.RequestChange(id)
+	if err != nil {
+		return "", "", err
+	}
+	stage := func(name string) string {
+		for _, v := range c.Stages {
+			if v.Name == name {
+				return v.State
+			}
+		}
+		return ""
+	}
+	// Plugins and themes that changed in the folders of the site have no version.
+	direct := stage("wordpress") != "" && stage("check") == ""
+	if direct && stage("wordpress") == "done" {
+		return "succeeded", "complete", nil
+	}
+	releases, quiet := 0, 0
 	result = UpdateNotSwitched
 	for _, j := range jobs {
 		if j.Open() {
@@ -585,18 +625,25 @@ func (s *Store) UpdateOutcome(id string) (state, result string, err error) {
 			} else if j.Step != "failed" && j.Step != "discarded" && !j.removing() {
 				return review()
 			}
-		case j.Operation == "site.migrate", j.Operation == "site.run", j.Operation == commandOp, j.Operation == planCommandsOp, j.Operation == filesOp, j.Operation == "site.discard" && j.Step == "discarded":
+		case j.Operation == "site.migrate", j.Operation == "site.run", j.Operation == DeleteFolderOp, j.Operation == commandOp, j.Operation == planCommandsOp, j.Operation == filesOp, j.Operation == "site.discard" && j.Step == "discarded":
 			// The planned stage below tells whether the migration finished.
+			if j.Operation == "site.run" || j.Operation == DeleteFolderOp {
+				quiet++ // These also come before a version.
+			}
 		case j.Operation != "site.activate" || j.Step != "failed":
 			return review()
 		}
 	}
-	if releases > 1 || releases == 0 && len(jobs) > 0 {
+	if releases > 1 || releases == 0 && len(jobs) > quiet && !direct {
 		return review()
 	}
-	c, err := s.RequestChange(id)
-	if err != nil {
-		return "", "", err
+	if state := stage("wordpress"); state != "" && state != "done" && !direct {
+		if result == UpdateReady {
+			return review()
+		}
+		if state != "planned" {
+			result = WordPressDatabaseFailed
+		}
 	}
 	for _, v := range c.Stages {
 		if v.Name == "migrate" && v.State != "done" {

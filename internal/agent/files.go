@@ -28,6 +28,9 @@ type filesHost interface {
 	ManagementPHPInstall(ctx context.Context, version string) (management.PHPImage, error)
 	ManagementFiles(context.Context, string) (management.SiteFiles, error)
 	ManagementAccess(context.Context) (management.AccessList, error)
+	ManagementWordPress(ctx context.Context, site string) (management.WordPressState, error)
+	ManagementWordPressLook(ctx context.Context, site string) (management.WordPressState, error)
+	ManagementPackages(ctx context.Context, site string, in management.PackageSearch) (management.WordPressPackages, error)
 }
 
 func (a *authenticator) filesHost() (filesHost, error) {
@@ -58,6 +61,10 @@ func (a *authenticator) filesRead(ctx context.Context, r management.Request) (re
 		var f management.SiteFiles
 		f, err = host.ManagementFiles(ctx, r.Target)
 		res.Files = &f
+	case management.WordPressRead:
+		var w management.WordPressState
+		w, err = host.ManagementWordPress(ctx, r.Target)
+		res.WordPress = &w
 	case "access":
 		var list management.AccessList
 		list, err = host.ManagementAccess(ctx)
@@ -163,6 +170,27 @@ func (a *authenticator) filesNow(ctx context.Context, r management.Request) (res
 		var list management.CommitList
 		list, err = host.ManagementCommits(ctx, r.Target, now)
 		res.Commits = &list
+	case management.WordPressLook:
+		if !management.EmptyBody(r.Body) {
+			return a.deny(ctx, "invalid"), nil
+		}
+		var w management.WordPressState
+		w, err = host.ManagementWordPressLook(ctx, r.Target)
+		res.WordPress = &w
+	case management.WordPressSearch:
+		in, ok := management.ParsePackageSearch(r.Body)
+		if !ok {
+			return a.deny(ctx, "invalid"), nil
+		}
+		defer a.lookups.Add(-1)
+		if a.lookups.Add(1) > 2 {
+			res = a.deny(ctx, "busy")
+			res.Retry = 1
+			return res, nil
+		}
+		var list management.WordPressPackages
+		list, err = host.ManagementPackages(ctx, r.Target, in)
+		res.Packages = &list
 	case management.PHPInstall:
 		version, ok := management.ParsePHPInstall(r.Body)
 		if !ok {

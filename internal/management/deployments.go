@@ -23,6 +23,10 @@ type Artifact struct {
 	RanWith Limits `json:"ranWith,omitzero"`
 	// PHP is there for a version from files, also if the image decides.
 	PHP *site.PHPSettings `json:"phpSettings,omitempty"`
+	// Kept are the kept folders of a version of a Docker site, and Start is its
+	// own start command. Without one the image decides.
+	Kept  []string `json:"keptFolders,omitempty"`
+	Start string   `json:"startCommand,omitempty"`
 }
 
 type ReleaseDetail struct {

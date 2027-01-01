@@ -1,26 +1,24 @@
 <script setup>
-import ApplicationTypes from '../../dashboard/ApplicationTypes.vue'
 import { typeIndex } from '../../dashboard/data.js'
 import PublishWarning from './PublishWarning.vue'
 import FolderNotes from './FolderNotes.vue'
 import PhpReview from '../../dashboard/PhpReview.vue'
 import { phpPlan } from '../../dashboard/php.js'
 import { validPhpReview } from '../phpSettings'
-import { computed, onMounted, onUnmounted, reactive, ref } from 'vue'
+import { dockerRollback, interruption } from '../../dashboard/docker.js'
+import { wordpressRollback } from '../../dashboard/wordpress.js'
+import { computed, onMounted, onUnmounted, ref } from 'vue'
 import { Failure, validID } from '../api'
-import { types, utc } from '../presentation'
+import { utc } from '../presentation'
 import { folderReview } from '../folders'
 import { fileMessages } from '../fileMessages'
-import { codeLabel, codeView, startRow, staticRows, validCode } from '../files'
+import { codeLabel, codeView, proxyRows, startRow, staticRows, validCode } from '../files'
 import { filesGone } from '../../dashboard/project.js'
 import { needs } from '../update'
 import { servingChanges, showValue } from '../../dashboard/runtime.js'
 
 const { model } = defineProps({ model: { type: Object, required: true } })
 defineEmits(['cancel'])
-const rollback = model.action === 'rollback'
-const picking = ref(!rollback)
-const form = reactive({ domain: '', type: 'php', port: 3000, healthPath: '/', spa: false })
 const plan = ref(null)
 const typed = ref('')
 const typedBlur = ref(false)
@@ -30,9 +28,8 @@ const waiting = ref(false)
 const error = ref('')
 const uncertain = ref(false)
 const controller = new AbortController()
-// Registration asks for nothing. The server says what a rollback asks for.
-const asks = computed(() => rollback && plan.value ? needs(plan.value.requires) : { domain: false, password: false })
-const spec = computed(() => plan.value?.application)
+// The server says what a rollback asks for.
+const asks = computed(() => plan.value ? needs(plan.value.requires) : { domain: false, password: false })
 const refusals = {
   reauth_denied: 'Incorrect password. Please try again.',
   reauth_required: 'Confirm your password again.',
@@ -43,28 +40,28 @@ const refusals = {
   insufficient_storage: 'The disk of the server does not have enough room for the uploads that this version accepts. Free some space, then try again.',
   no_previous: 'No earlier distinct release is available.',
   unavailable: 'Check site status and service health on the server before trying again.',
-  domain_taken: 'This domain is already in use. Choose another domain.',
   stale_plan: 'The plan changed. Close this dialog and review a fresh preview.',
   dispatch_paused: 'Dispatch is paused. Check pending jobs in the CLI before resuming.',
   dispatch_blocked: 'Dispatch is blocked. Run keelstead agent status on the server.',
   rule_health: 'A routing rule covers the health path of that release. Change the rule on Routing first.',
-  invalid: 'Check the domain, application type and HTTP settings.'
+  invalid: 'This site cannot be rolled back now. Refresh and try again.'
 }
 const texts = { ...fileMessages, ...refusals }
 const sentence = (code) => code === 'files_missing' ? filesGone(codeView(plan.value?.targetCode)) : Object.hasOwn(texts, code) && texts[code]
-const blocked = computed(() => plan.value && (rollback ? !plan.value.eligible : !plan.value.available))
-const folder = computed(() => rollback && plan.value
+const blocked = computed(() => plan.value && !plan.value.eligible)
+const folder = computed(() => plan.value
   ? folderReview(plan.value, Object.keys(typeIndex).find(key => typeIndex[key] === model.site.type) || '', 'rollback', !!model.site.staging)
   : { facts: [], warnings: [] })
-const php = computed(() => rollback ? phpPlan(plan.value?.php, model.site.ops?.php) : null)
+const php = computed(() => phpPlan(plan.value?.php, model.site.ops?.php))
 const facts = computed(() => {
   const p = plan.value
-  if (rollback) return [
+  return [
     ['Site', p.domain],
     ['Current', 'r' + p.currentRevision + ' · ' + utc(p.currentAt)],
     ['Current release', p.currentCode ? codeLabel(p.currentCode) : p.currentRelease],
     ['Restore', 'r' + p.targetRevision + ' · ' + utc(p.targetAt)],
-    ['Target release', p.targetCode ? codeLabel(p.targetCode) : p.targetRelease], ...startRow(p), ...staticRows(p),
+    ['Target release', p.targetCode ? codeLabel(p.targetCode) : p.targetRelease], ...startRow(p, model.site.type === 3), ...staticRows(p), ...proxyRows(p),
+    ...(p.keptFolders?.length ? [['Kept folders', p.keptFolders.join(', ')]] : []),
     ...folder.value.facts,
     // An older version starts with the limits that are saved now.
     ...(p.running && p.next ? servingChanges({ ...p.running, memory: p.next.memory, grace: p.next.grace }, { ...p.next, ranWith: p.ranWith }, true) : []),
@@ -73,37 +70,15 @@ const facts = computed(() => {
       .map(([k, label]) => [label, showValue(k, p.running[k]) + ' → ' + showValue(k, p.next[k])]),
     ...(Array.isArray(p.changedVariables) && p.changedVariables.length
       ? [['Variables changed since then', p.changedVariables.join(', ')]] : []),
-    // Nothing runs for a static site.
-    ...(model.site?.type === 2 ? [] : [['Workers', p.workers.map(w => w.group + ' × ' + w.replicas).join(', ') || 'None'],
+    // Nothing runs for a static site or a reverse proxy.
+    ...([2, 4].includes(model.site.type) ? [] : [['Workers', p.workers.map(w => w.group + ' × ' + w.replicas).join(', ') || 'None'],
       ['Scheduler', p.scheduler ? 'Drain and restart' : 'Disabled']])
   ]
-  const a = p.application
-  return [
-    ['Application', types[a.type]],
-    ...(a.port ? [['Container port', a.port]] : []),
-    ...(a.healthPath ? [['Health path', a.healthPath]] : [['SPA fallback', a.spa ? 'On' : 'Off']]),
-    ['First deployment', p.bridge ? p.memoryMiB + ' MiB · private bridge · loopback port' : 'No application container']
-  ]
 })
+// What a rollback leaves as it is, for this type of site.
+const stays = computed(() => model.site.type === 3 ? dockerRollback : model.site.wp ? wordpressRollback : '')
 let key
 let submitted
-function choose(index) {
-  const type = Object.keys(typeIndex).find(key => typeIndex[key] === index)
-  if (!type) return
-  form.type = type
-  picking.value = false
-}
-function edit() {
-  plan.value = null
-  error.value = ''
-  key = submitted = undefined
-}
-function application() {
-  const body = { domain: form.domain.trim(), type: form.type }
-  if (form.type === 'static') return { ...body, spa: form.spa }
-  if (form.type !== 'proxy') body.port = Number(form.port)
-  return { ...body, healthPath: form.healthPath || '/' }
-}
 async function send() {
   if (waiting.value || blocked.value) return
   const preview = !plan.value
@@ -116,7 +91,7 @@ async function send() {
     if (!preview && !key) {
       key = crypto.randomUUID()
       submitted = {
-        ...(rollback ? { expectedRevision: plan.value.currentRevision, ...(asks.value.domain && { typedDomain: typed.value }) } : spec.value),
+        expectedRevision: plan.value.currentRevision, ...(asks.value.domain && { typedDomain: typed.value }),
         ...(plan.value.publish && { publish: true }),
         planDigest: plan.value.planDigest
       }
@@ -130,16 +105,14 @@ async function send() {
       await verify
     }
     sent = !preview
-    const result = await model.send(model.action, model.site?.id || '', controller.signal,
-      preview ? (rollback ? {} : application()) : submitted, key)
+    const result = await model.send(model.action, model.site.id, controller.signal, preview ? {} : submitted, key)
     controller.signal.throwIfAborted()
     if (preview) {
-      if (!result || (rollback ? result.domain !== model.site.name || !Array.isArray(result.workers) || !needs(result.requires) || [result.currentCode, result.targetCode].some(x => x && !validCode(x)) || result.php !== undefined && !validPhpReview(result.php)
-        : !result.application || result.application.type !== form.type)) throw new Failure()
-      if ((result.eligible || result.available) && !/^[a-f0-9]{64}$/.test(result.planDigest)) throw new Failure()
+      if (!result || result.domain !== model.site.name || !Array.isArray(result.workers) || !needs(result.requires) || [result.currentCode, result.targetCode].some(x => x && !validCode(x)) || result.php !== undefined && !validPhpReview(result.php)) throw new Failure()
+      if (result.eligible && !/^[a-f0-9]{64}$/.test(result.planDigest)) throw new Failure()
       if (result.publish) model.title = 'Publish local service'
       plan.value = result
-      if (blocked.value) error.value = sentence(result.refusal || 'domain_taken') || refusals.unavailable
+      if (blocked.value) error.value = sentence(result.refusal) || refusals.unavailable
     } else {
       if (!validID(result?.jobId)) throw new Failure()
       model.accepted(result.jobId)
@@ -151,49 +124,22 @@ async function send() {
     error.value = uncertain.value
       ? 'The server may have accepted this request. Retry with the same key, or check Activity before starting again.'
       : e.code === 'action_limit' ? 'Action limit reached. Try again in ' + e.delay + ' seconds.'
-      : preview && !rollback && e.code === 'stale_plan' ? 'Registration requires inventory schema 27 or later. Upgrade in the CLI first.'
       : sentence(e.code) || (e instanceof Failure ? e.message : refusals.unavailable)
   } finally {
     waiting.value = model.sending = false
   }
 }
-onMounted(() => { if (rollback) void send() })
+onMounted(() => void send())
 onUnmounted(() => controller.abort())
 </script>
 
 <template>
-  <ApplicationTypes v-if="picking" live :selected="typeIndex[form.type]" @choose="choose" />
-  <form v-else class="applicationFlow" @submit.prevent="send" autocomplete="off">
-    <template v-if="!plan && !rollback">
-      <div class="between">
-        <strong>{{ types[form.type] }}</strong>
-        <UButton variant="link" color="neutral" type="button" class="btn" :disabled="waiting" @click="picking = true">
-          Change type
-        </UButton>
-      </div>
-      <label>Domain
-        <UInput variant="none" class="controlField" placeholder="app.example.com" v-model="form.domain" maxlength="254" required />
-      </label>
-      <small>No shell user is created. Automatic HTTPS starts at public activation.</small>
-      <label v-if="form.type === 'static'">SPA fallback
-        <USelect class="ksSelect" aria-label="SPA fallback" v-model="form.spa" :items="[{label:'Off',value:false},{label:'On',value:true}]" :ui="{ content: 'ksChoices' }" />
-      </label>
-      <div v-else class="httpFields">
-        <label v-if="form.type !== 'proxy'">Container port
-          <UInput class="controlField" variant="none" type="number" min="1" max="65535" v-model="form.port" required />
-        </label>
-        <label>Health path
-          <UInput variant="none" class="controlField" v-model="form.healthPath" maxlength="1024" :required="form.type !== 'proxy'" placeholder="/" />
-        </label>
-      </div>
-    </template>
-    <p v-else-if="!plan && waiting" role="status">Checking the previous release…</p>
+  <form class="applicationFlow" @submit.prevent="send" autocomplete="off">
+    <p v-if="!plan && waiting" role="status">Checking the previous release…</p>
     <template v-else-if="plan && !blocked">
-      <p v-if="rollback">Traffic will switch to the earlier release. The site keeps the variables it is using now. Changes saved for later stay pending. Database changes and uploads stay in place. Rolling back again can restore the failing release.{{ plan.targetCode ? ' Rollback rebuilds missing folders with the old file commands. It runs no data commands.' : model.site.container ? ' Rollback runs no commands.' : '' }}</p>
-      <template v-else>
-        <div class="registrationDomain">Check the domain<strong>{{ spec.domain }}</strong></div>
-        <p>Registration creates a site at revision 0. Nothing is deployed and no database is created. Capacity is checked at deployment.</p>
-      </template>
+      <p>Traffic will switch to the earlier release. The site keeps the variables it is using now. Changes saved for later stay pending. Database changes and uploads stay in place. Rolling back again can restore the failing release.{{ plan.targetCode ? ' Rollback rebuilds missing folders with the old file commands. It runs no data commands.' : model.site.container ? ' Rollback runs no commands.' : '' }}</p>
+      <p v-if="stays">{{ stays }}</p>
+      <p v-if="plan.interrupts" class="caution">{{ interruption }}</p>
       <dl><div v-for="[label, value] in facts" :key="label"><dt>{{ label }}</dt><dd>{{ value }}</dd></div></dl>
       <PhpReview v-if="php" :facts="php" />
       <FolderNotes :notes="folder.warnings" />
@@ -213,10 +159,9 @@ onUnmounted(() => controller.abort())
     <p v-if="error" role="alert" :class="uncertain ? 'caution' : 'red'">{{ error }}</p>
     <div class="end">
       <UButton variant="link" color="neutral" class="btn" type="button" :disabled="model.sending" @click="$emit('cancel')">{{ uncertain ? 'Close' : 'Cancel' }}</UButton>
-      <UButton v-if="plan && !rollback && !uncertain" variant="link" color="neutral" class="btn" type="button" :disabled="waiting" @click="edit">Back</UButton>
-      <UButton v-if="!blocked && (!rollback || plan)" variant="link" color="neutral" class="primary" type="submit"
+      <UButton v-if="!blocked && plan" variant="link" color="neutral" class="primary" type="submit"
         :disabled="waiting || (plan && asks.domain && typed !== plan.domain) || (plan && !uncertain && (plan.publish && !acknowledged || asks.password && !password))">
-        {{ waiting ? 'Working…' : uncertain ? 'Retry same request' : !plan ? 'Review application' : rollback ? 'Confirm rollback' : 'Register application' }}
+        {{ waiting ? 'Working…' : uncertain ? 'Retry same request' : 'Confirm rollback' }}
       </UButton>
     </div>
   </form>

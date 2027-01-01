@@ -149,6 +149,11 @@ func (s *Store) loadActive(item *site.Site) error {
 	if item.Active, item.Mode, err = s.Deployment(*item, item.Revision); err != nil || !item.Direct() || v < FolderSchemaVersion {
 		return err
 	}
+	if item.Type == "proxy" {
+		if err = s.loadForwards(item); err != nil {
+			return err
+		}
+	}
 	const published = " JOIN route_changes r ON r.candidate_id=v.job_id WHERE r.site_id=? AND r.committed=1)"
 	if err = s.db.QueryRow("SELECT EXISTS(SELECT 1 FROM release_folders v"+published, item.ID).Scan(&item.Rooted); err != nil || v < StaticFilesSchemaVersion {
 		return err
@@ -274,6 +279,9 @@ func (s *Store) commitRoute(p Change, with func(*sql.Tx, string) error) error {
 		}
 	}
 	if err = commitServing(tx, target, p.CandidateID); err != nil {
+		return err
+	}
+	if err = followWordPress(tx, target, p.CandidateID); err != nil {
 		return err
 	}
 	if err = stopPrivateKeys(tx, p, target); err != nil {

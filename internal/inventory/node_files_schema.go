@@ -43,12 +43,20 @@ func (s *Store) NodeFilesReady() (bool, error) {
 // those for Go with its first files, see TakeClients. A copy of a Python site
 // installs the same groups of packages.
 func startClients(tx *sql.Tx, version int, id, kind, parent string) error {
+	if kind == "php" && parent != "" && version >= AppsSchemaVersion {
+		_, err := tx.Exec("INSERT INTO wordpress(site_id,mode,network,updates,administrator) SELECT ?1,mode,network,updates,administrator FROM wordpress WHERE site_id=?2", id, parent)
+		return err
+	}
 	if kind == "go" && parent != "" && version >= TypesSchemaVersion {
 		_, err := tx.Exec("INSERT INTO go_clients(site_id) SELECT ?1 WHERE EXISTS(SELECT 1 FROM go_clients WHERE site_id=?2)", id, parent)
 		return err
 	}
 	if kind == "python" && parent != "" && version >= TypesSchemaVersion {
 		_, err := tx.Exec("INSERT INTO package_groups(site_id,names) SELECT ?1,names FROM package_groups WHERE site_id=?2", id, parent)
+		return err
+	}
+	if kind == "docker" && parent != "" && version >= AppsSchemaVersion {
+		_, err := tx.Exec("INSERT INTO image_sites(site_id,overlap,clients) SELECT ?1,overlap,clients FROM image_sites WHERE site_id=?2", id, parent)
 		return err
 	}
 	if version < NodeFilesSchemaVersion || kind != "node" {
@@ -60,6 +68,20 @@ func startClients(tx *sql.Tx, version int, id, kind, parent string) error {
 
 // importClients keeps what the site had where its backup was made.
 func (s *Store) importClients(item, source site.Site) error {
+	if source.WordPress.Mode != "" {
+		return s.ImportWordPress(item, source.WordPress)
+	}
+	if source.Managed {
+		if ready, err := s.AppsReady(); err != nil {
+			return err
+		} else if !ready {
+			// Its version has folders that this inventory cannot name.
+			return s.TooOld(site.ImageUpgrade)
+		}
+		_, err := s.db.Exec(`INSERT INTO image_sites(site_id,overlap,clients) VALUES(?,?,?)
+ ON CONFLICT(site_id) DO UPDATE SET overlap=excluded.overlap,clients=excluded.clients`, item.ID, source.Overlap, source.OwnImage.Clients)
+		return err
+	}
 	if source.GoClients {
 		if ready, err := s.TypesReady(); err != nil {
 			return err

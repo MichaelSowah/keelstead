@@ -32,6 +32,7 @@ import (
 	"github.com/keelstead/keelstead/internal/sitefiles"
 	"github.com/keelstead/keelstead/internal/sshkeys"
 	"github.com/keelstead/keelstead/internal/tree"
+	"github.com/keelstead/keelstead/internal/wordpress"
 )
 
 // siteTools are the parts of the server a setup changes beside Docker and
@@ -43,13 +44,22 @@ type siteTools struct {
 	// lookup asks DNS, and cloudflare answers in place of Cloudflare.
 	lookup     func(ctx context.Context, name string) ([]netip.Addr, error)
 	cloudflare http.RoundTripper
-	ssh        func() sshkeys.Service
-	address    func() string
+	// upstream asks the service of a proxy, and reaches says what this server
+	// uses itself. clock replaces the time of its changes.
+	upstream site.Prober
+	reaches  ownPorts
+	clock    func() time.Time
+	ssh      func() sshkeys.Service
+	address  func() string
 	// additions replaces phpAddition in a test.
 	additions func(site.Site, site.Candidate) (site.Addition, error)
 	// github answers in place of GitHub, and archives in place of the helper that
 	// reads them. Only tests set them, so nothing else can change an address.
-	github   http.RoundTripper
+	github http.RoundTripper
+	// wordpress answers in place of wordpress.org.
+	wordpress http.RoundTripper
+	// program reads WP-CLI.
+	program  func() ([]byte, error)
 	archives func(context.Context) (io.ReadWriteCloser, error)
 	// files works in place of the helper for the files of a site.
 	files func(...sitefiles.Place) (*sitefiles.Session, error)
@@ -103,6 +113,9 @@ func (m SiteManager) ManagementImage(ctx context.Context, image string) (out man
 		if use, e := m.ImageCredential(ctx, image); e == nil && use.ID != "" {
 			out.Credential = &use
 		}
+		if out.ImageDescription, err = describeImage(ctx, d, out); err != nil {
+			return management.ImageLookup{}, err
+		}
 		return out, nil
 	case errors.Is(err, engine.ErrCredential):
 		err = agent.Refusal("credential_refused")
@@ -136,6 +149,9 @@ func setupNames(f management.Setup) (supplied, left []string) {
 	set := map[string]site.Setting{}
 	for _, v := range f.Variables {
 		set[v.Name] = site.Setting{}
+	}
+	if f.WordPress != nil {
+		supplied = append(supplied, wordpress.KeyVariable, site.AddressVariable)
 	}
 	if f.Preset == management.Laravel {
 		for _, name := range laravelDefaults {
@@ -171,6 +187,10 @@ func setupSettings(f management.Setup, saved map[string]site.Setting) map[string
 	for _, v := range f.Variables {
 		add(v.Name, site.Setting{Value: v.Value, Secret: v.Secret, Visible: !v.Secret, Link: v.Link})
 	}
+	if f.WordPress != nil {
+		add(wordpress.KeyVariable, site.Setting{Value: newWordPressKey(), Secret: true})
+		add(site.AddressVariable, site.Setting{Value: setupAddress(f), Visible: true})
+	}
 	if f.Preset == management.Laravel {
 		key := f.Key.Value
 		if f.Key.Mode == "generate" {
@@ -181,11 +201,7 @@ func setupSettings(f management.Setup, saved map[string]site.Setting) map[string
 		}
 		add("APP_KEY", site.Setting{Value: key, Secret: true})
 		add("APP_ENV", site.Setting{Value: "production", Visible: true})
-		address := site.URL(f.Domain)
-		if f.Access == "private" {
-			address = site.PreviewURL(f.Domain)
-		}
-		add(site.AddressVariable, site.Setting{Value: address, Visible: true})
+		add(site.AddressVariable, site.Setting{Value: setupAddress(f), Visible: true})
 		add("LOG_CHANNEL", site.Setting{Value: "stderr", Visible: true})
 		views := "/tmp/views"
 		if slices.ContainsFunc(f.Writable, func(w management.WritableFolder) bool { return w.Path == "bootstrap/cache" }) {
@@ -201,8 +217,8 @@ func setupStages(f management.Setup) (stages []string) {
 		name string
 		want bool
 	}{
-		{"register", true}, {"repository", f.Type != "static"}, {"database", f.Database},
-		{"variables", f.Preset == management.Laravel || len(f.Variables) > 0}, {"check", true}, {"migrate", f.Migrate || f.Commands != nil && !f.Commands.Empty()},
+		{"register", true}, {"repository", f.Type != "static" && f.Type != "proxy"}, {"database", f.Database},
+		{"variables", f.Preset == management.Laravel || f.WordPress != nil || len(f.Variables) > 0}, {"wordpress", f.WordPress != nil}, {"check", true}, {"migrate", f.Migrate || f.Commands != nil && !f.Commands.Empty()},
 		{"online", true}, {"workers", f.Workers > 0 || f.Scheduler}, {"schedule", f.Daily != ""},
 	} {
 		if v.want {
@@ -344,6 +360,11 @@ func (m SiteManager) setupReview(ctx context.Context, db *inventory.Store, h inv
 	if err = db.KnowsType(f.Type, f.Prepared != ""); err != nil {
 		return p, b, folderRefusal(err)
 	}
+	if f.SiteWordPress().Mode != "" {
+		if err = appsReady(db); err != nil {
+			return p, b, err
+		}
+	}
 	if b.Inventory, err = db.InventoryID(); err != nil {
 		return p, b, err
 	}
@@ -381,6 +402,16 @@ func (m SiteManager) setupReview(ctx context.Context, db *inventory.Store, h inv
 			return p, b, err
 		}
 		p.TargetCode = m.codeOf(form.candidate(files.image.Image))
+	} else if f.Type == "docker" {
+		if form, err = form.ownImage(); err != nil {
+			return p, b, err
+		}
+		reviewImage(site.Site{}, form.candidate(""), form.Writable, &p)
+	}
+	if f.Type == "proxy" {
+		return p, b, m.reviewForward(ctx, db, site.Site{Spec: f.Spec(), ID: id, EnvironmentName: "production"}, form, &p, in.ReviewedPlan, func(p management.DeploymentPlan) string {
+			return planHash("setup/v1", b, p, f.WithoutValues())
+		})
 	}
 	if f.Commands != nil {
 		if ready, err = db.CommandsReady(); err != nil {
@@ -416,14 +447,14 @@ func adoptRelease(c inventory.PlannedChange, f plannedForm, s site.Site) (invent
 	if !w.Open() || s.Revision > 0 || w.SameRelease(f.candidate(c.Image)) {
 		return c, f, false, nil
 	}
-	if w.Step != "ready" || s.Type == "static" {
+	if w.Step != "ready" || s.Direct() {
 		// Nothing keeps the sent files of a waiting static version.
 		return c, f, false, agent.Refusal("candidate_pending")
 	}
 	_, digest, _ := strings.Cut(w.Image, "@")
 	f.Image, f.Digest, f.Folder = w.Image, digest, &w.Folder
 	f.Prepared, f.Writable, f.Tree, f.Start = "", nil, nil, ""
-	if w.FromFiles() {
+	if w.HasContents() {
 		folders, e := w.WritableFolders()
 		if e != nil {
 			return c, f, false, e
@@ -481,6 +512,9 @@ func (m SiteManager) continueReview(ctx context.Context, db *inventory.Store, s 
 	if c, f, _, e = adoptRelease(c, f, s); e != nil {
 		return p, e
 	}
+	if in.Setup != nil && in.Setup.Prepared == "" && (in.Setup.Writable != nil || in.Setup.Start != "") && s.Type != "docker" {
+		return p, agent.Refusal("invalid") // The files of other types come with them.
+	}
 	var files newFiles
 	var public publicFiles
 	if s.Type == "static" && in.Setup != nil && in.Setup.Prepared != "" {
@@ -489,6 +523,10 @@ func (m SiteManager) continueReview(ctx context.Context, db *inventory.Store, s 
 		}
 	} else if in.Setup != nil && in.Setup.Prepared != "" {
 		if c, f, files, e = m.otherFiles(ctx, db, s, c, f, in.Setup); e != nil {
+			return p, e
+		}
+	} else if s.Type == "docker" {
+		if c, f, _, e = m.otherImage(db, s, c, f, in.Setup); e != nil {
 			return p, e
 		}
 	} else if f.Tree != nil {
@@ -524,6 +562,7 @@ func (m SiteManager) continueReview(ctx context.Context, db *inventory.Store, s 
 	} else {
 		p.Supplied, p.LeftAlone = nil, nil
 	}
+	p.MissingAdmin = f.WordPress != nil && stageOpen(c, "wordpress")
 	if public.prepared.ID != "" {
 		m.reviewPublic(s, public, &p)
 	} else if f.Static != nil {
@@ -535,6 +574,10 @@ func (m SiteManager) continueReview(ctx context.Context, db *inventory.Store, s 
 		}
 		if e != nil {
 			return p, e
+		}
+	} else if s.Type == "docker" {
+		if s.Revision == 0 {
+			reviewImage(s, f.candidate(c.Image), f.Writable, &p)
 		}
 	} else if f.Tree != nil && s.Revision == 0 {
 		if e = files.review(&p); e != nil {
@@ -549,10 +592,11 @@ func (m SiteManager) continueReview(ctx context.Context, db *inventory.Store, s 
 		for _, v := range given.Variables {
 			names = append(names, v.Name)
 		}
-		if !slices.Equal(slices.Sorted(slices.Values(names)), slices.Sorted(slices.Values(p.Missing))) || (given.Key != nil) != p.MissingKey || p.MissingKey && given.Key.Mode != "existing" {
+		if !slices.Equal(slices.Sorted(slices.Values(names)), slices.Sorted(slices.Values(p.Missing))) || (given.Key != nil) != p.MissingKey || p.MissingKey && given.Key.Mode != "existing" ||
+			(given.WordPress != nil) != p.MissingAdmin {
 			return p, agent.Refusal("invalid")
 		}
-		p.Missing, p.MissingKey = nil, false
+		p.Missing, p.MissingKey, p.MissingAdmin = nil, false, false
 	}
 	own := true
 	if s.Database.ID == "" {
@@ -607,6 +651,11 @@ func (m SiteManager) continueReview(ctx context.Context, db *inventory.Store, s 
 		p.NoUndo = p.Migrate && s.Database.MySQL()
 	}
 	b.Action = ""
+	if s.Type == "proxy" {
+		return p, m.reviewForward(ctx, db, s, f, &p, in.ReviewedPlan, func(p management.DeploymentPlan) string {
+			return planHash("setup-continue/v1", b, p, c, s.Candidate)
+		})
+	}
 	p.Plan = planHash("setup-continue/v1", b, p, c, s.Repository, s.Active, s.Candidate, s.Database)
 	return p, nil
 }
@@ -633,7 +682,7 @@ type setupRun struct {
 	request  string
 }
 
-func (m SiteManager) setupRequest(ctx context.Context, db *inventory.Store, r agent.Request) agent.Result {
+func (m SiteManager) setupRequest(ctx context.Context, db *inventory.Store, r agent.Request, approved site.Origin) agent.Result {
 	guard := ctx.Value(captureKey{}).(*captureOwner).guard
 	h, err := db.Server()
 	if err != nil {
@@ -646,7 +695,7 @@ func (m SiteManager) setupRequest(ctx context.Context, db *inventory.Store, r ag
 		image, _ := site.ParseImage(f.Image)
 		form := plannedForm{Setup: f.WithoutValues()}
 		form.Commands = nil // They are saved as the first set of the site.
-		c := inventory.PlannedChange{SiteID: id, Commands: f.Commands, Kind: "setup", Image: image.Repository + "@" + f.Digest, Digest: r.PlanDigest}
+		c := inventory.PlannedChange{SiteID: id, Commands: f.Commands, Kind: "setup", Image: image.Repository + "@" + f.Digest, Digest: r.PlanDigest, WordPress: f.SiteWordPress()}
 		if f.Type == "static" {
 			public, from, e := m.checkedPublic(db, f)
 			if e == nil {
@@ -657,6 +706,8 @@ func (m SiteManager) setupRequest(ctx context.Context, db *inventory.Store, r ag
 			}
 			form = form.publish(public)
 			c.Image, c.Source, c.Access = "", from, public.prepared.Access
+		} else if f.Type == "proxy" {
+			form.Origin, c.Image = &approved, ""
 		} else if f.Prepared != "" {
 			// The plan is the reviewed one, so these are the files it showed. From
 			// this record on, the site names them itself.
@@ -670,6 +721,12 @@ func (m SiteManager) setupRequest(ctx context.Context, db *inventory.Store, r ag
 			form = form.use(files)
 			c.Image, c.Source, c.Access, c.Folders = files.image.Image, from, files.prepared.Access, siteFolders(files.Folders)
 			c.Files, c.Groups = true, files.groups
+		} else if f.Type == "docker" {
+			own, e := form.ownImage()
+			if e != nil {
+				return deploymentRefusal(e)
+			}
+			form, c.Folders = own, siteFolders(own.Writable)
 		}
 		options, e := json.Marshal(form)
 		if e != nil {
@@ -704,6 +761,10 @@ func (m SiteManager) setupRequest(ctx context.Context, db *inventory.Store, r ag
 			return interrupted
 		}
 		next, form, replaced, e := adoptRelease(c, f, s)
+		if e == nil && s.Type == "proxy" {
+			form.Origin, replaced = &approved, true
+			next, e = replan(next, form, "")
+		}
 		if given := r.Selection.Setup; e == nil && given != nil && given.Prepared != "" && s.Type == "static" {
 			var files publicFiles
 			if next, _, files, e = m.otherPublic(ctx, db, s, next, form, given); e == nil {
@@ -718,7 +779,11 @@ func (m SiteManager) setupRequest(ctx context.Context, db *inventory.Store, r ag
 			replaced = true
 		} else if e == nil {
 			changed := false
-			next, _, _, changed, e = m.savedAgain(db, s, next, form)
+			if s.Type == "docker" {
+				next, _, changed, e = m.otherImage(db, s, next, form, given)
+			} else {
+				next, _, _, changed, e = m.savedAgain(db, s, next, form)
+			}
 			replaced = replaced || changed
 		}
 		if e == nil && replaced {
@@ -755,6 +820,11 @@ func (m SiteManager) setupRequest(ctx context.Context, db *inventory.Store, r ag
 			run.form.Variables = append(sameKinds(given.Variables, run.form.Variables), links...)
 			if given.Key != nil {
 				run.form.Key = given.Key
+			}
+			if given.WordPress != nil && run.form.WordPress != nil {
+				w := *run.form.WordPress
+				w.Password = given.WordPress.Password
+				run.form.WordPress = &w
 			}
 		}
 		if first {
@@ -863,6 +933,8 @@ func stageCode(stage string, err error) string {
 	switch stage {
 	case "database":
 		return "database_incomplete"
+	case "wordpress":
+		return "wordpress_install_failed"
 	case "check":
 		return "start_failed"
 	case "migrate":
@@ -907,8 +979,14 @@ func (x setupRun) stage(ctx context.Context, name, change string, s site.Site) e
 			return nil
 		}
 		return x.db.SaveSetupVariables(s, key, batch, change)
+	case "wordpress":
+		return x.wordpress(ctx, s)
 	case "check":
-		_, e := x.release(ctx, s)
+		c, e := x.release(ctx, s)
+		if e == nil && s.Type == "proxy" && s.Revision == 0 {
+			s.Candidate = c
+			e = folderRefusal(x.db.Follow(s, x.form.Follow))
+		}
 		return e
 	case "migrate":
 		return x.migrate(ctx, s)
@@ -1002,6 +1080,9 @@ func (x setupRun) release(ctx context.Context, s site.Site) (site.Candidate, err
 	if s.Type == "static" {
 		out, err := x.m.PrepareRelease(ctx, s.Domain, x.form.planned().release(0))
 		return out.Candidate, err
+	}
+	if s.Type == "proxy" {
+		return x.forward(ctx, s)
 	}
 	image, _ := site.ParseImage(x.form.Image)
 	next := x.form.candidate(x.image)

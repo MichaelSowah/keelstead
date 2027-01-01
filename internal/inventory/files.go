@@ -16,6 +16,8 @@ import (
 // treeChoice refuses a version that mixes files and finished images on one site.
 func treeChoice(item site.Site, c site.Candidate) error {
 	switch {
+	case c.Listed():
+		return imageChoice(item, c)
 	case !c.FromFiles() && c.Tree != (site.Tree{}):
 		return errors.New("invalid version from files")
 	case !c.FromFiles() && item.Active.FromFiles():
@@ -50,12 +52,21 @@ func validTree(item site.Site, c site.Candidate) error {
 	if _, err := c.PHP(); err != nil {
 		return err
 	}
+	if err := item.CheckWordPress(c.Tree); err != nil {
+		return err
+	}
 	_, err := c.WritableFolders()
 	return err
 }
 
 // Save the files in the transaction that creates their candidate.
 func saveTree(tx *sql.Tx, item site.Site, c site.Candidate, r site.Release) error {
+	if c.Listed() {
+		if err := treeChoice(item, c); err != nil {
+			return err
+		}
+		return saveImage(tx, item, c, r)
+	}
 	if err := treeChoice(item, c); err != nil || !c.FromFiles() {
 		return err
 	}
@@ -83,6 +94,9 @@ func saveTree(tx *sql.Tx, item site.Site, c site.Candidate, r site.Release) erro
 		c.ID, c.Tree.Files, c.Tree.Folders, c.Tree.Commands, c.Tree.Origin, c.Tree.Revision, c.Tree.Name); err != nil {
 		return err
 	}
+	if err := wordpressRow(tx, v, c); err != nil {
+		return err
+	}
 	if c.Tree.Start != "" {
 		return change(tx, "INSERT INTO release_start(job_id,command) VALUES(?,?)", c.ID, c.Tree.Start)
 	}
@@ -103,7 +117,12 @@ func (s *Store) loadTree(item site.Site, c *site.Candidate) error {
 	if err != nil || v < FilesSchemaVersion {
 		return err
 	}
-	t := &c.Tree
+	if item.Type == "docker" && v >= AppsSchemaVersion {
+		if err = s.loadImage(item, c); err != nil {
+			return err
+		}
+	}
+	t := &c.Tree // Without a row it stays as it is.
 	err = s.db.QueryRow("SELECT files,folders,commands,origin,revision,name,key,contents FROM release_files WHERE job_id=?", c.ID).
 		Scan(&t.Files, &t.Folders, &t.Commands, &t.Origin, &t.Revision, &t.Name, &t.Key, &t.Contents)
 	if errors.Is(err, sql.ErrNoRows) {
@@ -114,6 +133,9 @@ func (s *Store) loadTree(item site.Site, c *site.Candidate) error {
 	}
 	if err == nil && v >= NodeFilesSchemaVersion {
 		err = s.db.QueryRow("SELECT COALESCE((SELECT command FROM release_start WHERE job_id=?),'')", c.ID).Scan(&t.Start)
+	}
+	if err == nil && v >= AppsSchemaVersion {
+		t.WordPress, err = s.wordpressOf(c.ID)
 	}
 	if err == nil && validTree(item, *c) != nil {
 		return errors.New("invalid record of a version from files")
@@ -134,8 +156,14 @@ func (s *Store) SaveContents(c *site.Candidate, key, contents string) error {
 		return err
 	}
 	defer tx.Rollback()
-	if err = change(tx, `UPDATE release_files SET key=?,contents=? WHERE job_id=? AND files=? AND contents=''
- AND EXISTS(SELECT 1 FROM jobs WHERE id=release_files.job_id AND step='creating')`, key, contents, c.ID, c.Tree.Files); err != nil {
+	table, args := "release_files", []any{key, contents, c.ID}
+	query := "UPDATE %[1]s SET key=?,contents=? WHERE job_id=? AND contents='' AND EXISTS(SELECT 1 FROM jobs WHERE id=%[1]s.job_id AND step='creating')"
+	if c.Listed() {
+		table = "release_image"
+	} else {
+		query, args = query+" AND files=?", append(args, c.Tree.Files)
+	}
+	if err = change(tx, fmt.Sprintf(query, table), args...); err != nil {
 		return err
 	}
 	if err = tx.Commit(); err == nil {
@@ -215,8 +243,8 @@ func (s *Store) HasSite(id string) (has bool, err error) {
 // Visitors get the answer of a stopped site. The container in its record is one
 // of the old server, as in every earlier version, and does not exist here.
 func (s *Store) RestoreStopped(item site.Site) error {
-	if !item.Recovery || !item.Active.FromFiles() {
-		return errors.New("expected a restored site from files")
+	if !item.Recovery || !item.Active.HasContents() {
+		return errors.New("expected a restored site with folders or files")
 	}
 	_, err := s.db.Exec("UPDATE site_policies SET stopped=1 WHERE site_id=?", item.ID)
 	return err
@@ -272,7 +300,7 @@ func (s *Store) RecordKeptFolder(siteID, path string) error {
 // OwnFolders says so for every kept folder of the version in Candidate, before a
 // command of it starts.
 func (s *Store) OwnFolders(item site.Site) error {
-	if !item.Candidate.FromFiles() {
+	if !item.Candidate.HasContents() {
 		return nil
 	}
 	tx, err := s.db.Begin()
@@ -288,7 +316,7 @@ func (s *Store) OwnFolders(item site.Site) error {
 
 // ownFolders does so for a version that is about to go online.
 func ownFolders(tx *sql.Tx, siteID string, c site.Candidate) error {
-	if !c.FromFiles() {
+	if !c.HasContents() {
 		return nil
 	}
 	list, err := c.WritableFolders()

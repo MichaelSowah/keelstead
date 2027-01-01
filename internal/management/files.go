@@ -18,6 +18,7 @@ import (
 	"github.com/keelstead/keelstead/internal/backup"
 	"github.com/keelstead/keelstead/internal/github"
 	"github.com/keelstead/keelstead/internal/site"
+	"github.com/keelstead/keelstead/internal/wordpress"
 )
 
 // Direct requests about files. None of them is in the job queue, and nothing
@@ -45,13 +46,13 @@ const (
 
 // FilesAction reports a direct request about files.
 func FilesAction(action string) bool {
-	return slices.Contains([]string{UploadBegin, UploadPiece, UploadFinish, UploadCancel, CheckBegin, CheckStop, CommitsLookup, PHPInstall}, action)
+	return slices.Contains([]string{UploadBegin, UploadPiece, UploadFinish, UploadCancel, CheckBegin, CheckStop, CommitsLookup, PHPInstall, WordPressLook, WordPressSearch}, action)
 }
 
 // FilesRead reports a read of an upload, a check, the files of a site or the
 // access secrets.
 func FilesRead(action string) bool {
-	return action == "upload" || action == "check" || action == "files" || action == "access"
+	return action == WordPressRead || action == "upload" || action == "check" || action == "files" || action == "access"
 }
 
 // Upload is a ZIP on its way. State is "sending" or "done". After a lost
@@ -77,7 +78,7 @@ type UploadInput struct {
 // CheckInput asks for a check. A site that exists has its source saved, so only
 // the form for a new site names one here.
 type CheckInput struct {
-	// Source is git, files, online or SourceWorking.
+	// Source is git, files, online, SourceWorking or SourceWordPress.
 	Source     string           `json:"source"`
 	Repository string           `json:"repository"`
 	Branch     string           `json:"branch"`
@@ -96,7 +97,18 @@ type CheckInput struct {
 	// of its project that are installed too.
 	Python string   `json:"pythonVersion"`
 	Groups []string `json:"packageGroups"`
+	// Preset and Language are for a new WordPress. The preset woocommerce brings
+	// that plugin too. No language means English.
+	Preset   string `json:"preset"`
+	Language string `json:"language"`
+	// Changes or Mode are for the WordPress of a site that exists.
+	Changes []WordPressChange `json:"changes"`
+	Mode    string            `json:"mode"`
 }
+
+// SourceWordPress is for a new site with the newest WordPress of wordpress.org,
+// and for changes of it later.
+const SourceWordPress = "wordpress"
 
 // Commit is one commit at GitHub.
 type Commit struct {
@@ -280,6 +292,10 @@ type FileCheck struct {
 	Notices    []CheckNotice    `json:"notices"`
 	Writable   []WritableFolder `json:"writableFolders"`
 	Detected   *Detected        `json:"detected,omitempty"`
+	// Config is wp-config.php of a project.
+	Config *ConfigReview `json:"wpConfig,omitempty"`
+	// WordPress has the changes of a site whose files come from Keelstead.
+	WordPress *WordPressReview `json:"wordPress,omitempty"`
 	// Start is only there for a new site, whose form has the folder to serve.
 	Start *StartFolders `json:"startFolders,omitempty"`
 	// Folders are those that a new site can write in: all but vendor.
@@ -294,6 +310,13 @@ type FileCheck struct {
 	Public  []PublicFolder `json:"publicFolders,omitempty"`
 	Refusal *CheckRefusal  `json:"refusal,omitempty"`
 	Changed string         `json:"changed,omitempty"`
+}
+
+// ConfigReview has the variables that wp-config.php reads, and whether a password
+// is written in it. It never has a value.
+type ConfigReview struct {
+	Reads       []string `json:"reads"`
+	HasPassword bool     `json:"hasPassword"`
 }
 
 // PublicFolder is one of them. SPA is a suggestion, and Digest names the files
@@ -460,6 +483,29 @@ func ParseCheck(raw []byte, saved bool) (in CheckInput, field string, ok bool) {
 			return in, "", false // A repository has no finished build.
 		}
 	}
+	if in.Source == SourceWordPress && saved {
+		take("source")
+		changes, mode := take("changes"), take("mode")
+		if changes == mode || len(f) != 0 || mode && in.Mode != wordpress.Standard && in.Mode != wordpress.Managed {
+			return in, "", false
+		}
+		if changes {
+			in.Changes, ok = parseWordPressChanges(raw)
+			return in, "", ok
+		}
+		return in, "", true
+	}
+	if in.Source == SourceWordPress {
+		take("source")
+		version, preset, language := take("phpVersion"), take("preset"), take("language")
+		if cmp.Or(in.Type, "php") != "php" || !preset || in.Preset != WordPress && in.Preset != WooCommerce || len(f) != 0 {
+			return in, "", false
+		}
+		if version && !phpVersion.MatchString(in.PHP) {
+			return in, "phpVersion", false
+		}
+		return in, "language", !language || wordpress.ValidLanguage(in.Language)
+	}
 	if !take("source") || in.Source != "git" && in.Source != "files" && in.Source != "online" && in.Source != SourceWorking {
 		return in, "", false
 	}
@@ -608,6 +654,10 @@ func parseFiles(r *http.Request, q *Request) (mine bool, refused SetupError) {
 			action, id = CheckBegin, target
 		case "files/commits":
 			action, id = CommitsLookup, target
+		case "wordpress/check":
+			action, id = WordPressLook, target
+		case "wordpress/search":
+			action, id = WordPressSearch, target
 		}
 		mine = action != ""
 	}
@@ -630,8 +680,10 @@ func parseFiles(r *http.Request, q *Request) (mine bool, refused SetupError) {
 	switch action {
 	case UploadBegin, UploadFinish:
 		_, ok = ParseUpload(action, data)
-	case UploadCancel, CheckStop:
+	case UploadCancel, CheckStop, WordPressLook:
 		ok = EmptyBody(data)
+	case WordPressSearch:
+		_, ok = ParsePackageSearch(data)
 	case CommitsLookup:
 		_, ok = ParseCommits(data)
 	case PHPInstall:

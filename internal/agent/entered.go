@@ -11,7 +11,7 @@ import (
 )
 
 // entered is a secret that somebody typed for one job: a certificate with its
-// private key, or a token of GitHub or a Composer host.
+// private key, a token of GitHub or a Composer host, or a password for WordPress.
 type entered struct {
 	certificate *certificate.Input
 	secret      []byte
@@ -73,7 +73,7 @@ func (q *Queue) dropKeys() {
 
 // attachKey completes a loaded request in memory.
 func (q *Queue) attachKey(r *Request) {
-	if (r.Operation == management.InstallCertificate || management.EntersToken(r.Operation)) && r.Selection != nil {
+	if management.Holds(r.Operation) && r.Selection != nil {
 		r.Selection.Certificate, r.Selection.Secret = q.keys[r.ID].certificate, q.keys[r.ID].secret
 	}
 }

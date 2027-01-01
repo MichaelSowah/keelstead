@@ -50,6 +50,8 @@ type Selection struct {
 	StageDomain string        `json:"stageDomain,omitempty"`
 	Baseline    string        `json:"baselineId,omitempty"`
 	Policy      string        `json:"policyId,omitempty"`
+	// Full copies a WordPress site with all its data, instead of Policy.
+	Full bool `json:"full,omitempty"`
 
 	// Schedule has every setting of scheduled backups and is there instead of
 	// Daily.
@@ -121,6 +123,10 @@ type Selection struct {
 	// queue that there is one, and only the agent sets it.
 	Secret    []byte `json:"-"`
 	WithToken bool   `json:"withToken,omitempty"`
+	// AdminPassword is a new one for WordPress. It becomes Secret when it is read,
+	// and Updates turns its security releases on or off.
+	AdminPassword *string `json:"adminPassword,omitempty"`
+	Updates       *bool   `json:"updates,omitempty"`
 	// Where the files of the site come from. An empty one means ZIP files.
 	Source *site.Source `json:"source,omitempty"`
 	// Where a version answers, and how long a container may finish its
@@ -134,6 +140,14 @@ type Selection struct {
 	// Static has all choices for the files that are online, and comes alone.
 	SPA    *bool          `json:"spa,omitempty"`
 	Static *StaticAnswers `json:"static,omitempty"`
+	// Proxy has the changed settings of a reverse proxy.
+	Proxy *ProxyChange `json:"proxy,omitempty"`
+	// The start command of a Docker site. It restarts the site and comes alone,
+	// and an empty one is that of the image.
+	Start *string `json:"startCommand,omitempty"`
+	// Overlap lets the version online of a Docker site run until the next one is
+	// online.
+	Overlap *bool `json:"overlap,omitempty"`
 	// The rules on visitors to save. Passwords are only in the body of a review,
 	// and Logins, their hashes, only in the review and sealed in the queue payload.
 	Protection *Protection       `json:"protection,omitempty"`
@@ -216,6 +230,10 @@ type DeploymentPlan struct {
 	Runtime              string       `json:"runtime,omitempty"`
 	CheckedAt            string       `json:"checkedAt,omitempty"`
 	InternalConfirmation string       `json:"-"`
+	// Proxy is there for a change of a reverse proxy. Exposes says that a service
+	// of this server or of a private network goes on the internet.
+	Proxy   *ProxyReview `json:"proxy,omitempty"`
+	Exposes bool         `json:"exposes,omitempty"`
 
 	StageDomain string `json:"stageDomain,omitempty"`
 	Baseline    string `json:"baselineId,omitempty"`
@@ -225,6 +243,9 @@ type DeploymentPlan struct {
 	DatabaseOwner string `json:"databaseOwner,omitempty"`
 	DatabaseUser  string `json:"databaseUser,omitempty"`
 	Permission    string `json:"permission,omitempty"`
+
+	// WordPressMode is the mode that the site gets, if it is another one.
+	WordPressMode string `json:"wordPressMode,omitempty"`
 
 	Action     string `json:"action"`
 	Domain     string `json:"domain"`
@@ -277,6 +298,8 @@ type DeploymentPlan struct {
 	// Values that were never saved, so Continue needs them again.
 	Missing    []string `json:"missing,omitempty"`
 	MissingKey bool     `json:"missingKey,omitempty"`
+	// MissingAdmin says the same about the password of the WordPress administrator.
+	MissingAdmin bool `json:"missingAdminPassword,omitempty"`
 
 	// The saved login this plan is about or needs, and the sites that use it.
 	Credential *CredentialUse `json:"credential,omitempty"`
@@ -312,6 +335,11 @@ type DeploymentPlan struct {
 	Earlier []string `json:"savedEarlier,omitempty"`
 	// The site restarts for this change of its runtime or of its main name.
 	Restarts bool `json:"restarts,omitempty"`
+	// Interrupts says that the version online stops before the next one starts,
+	// because both would write in the same kept folders.
+	Interrupts bool `json:"interrupts,omitempty"`
+	// Overlap is the new answer of a Docker site to whether both may run at once.
+	Overlap *bool `json:"overlap,omitempty"`
 	// MemorySum is what the site and its workers and scheduler may use
 	// together afterwards. FreeMemory is what the server has now.
 	MemorySum  int64  `json:"memorySumMiB,omitempty"`
@@ -341,6 +369,8 @@ type DeploymentPlan struct {
 	// StartChange is there if the version starts with another command than the
 	// one that runs now. It needs the password then.
 	StartChange *StartChange `json:"startChange,omitempty"`
+	// Start is the own start command of a new version of a Docker site.
+	Start string `json:"startCommand,omitempty"`
 	// Loosens says how the draft lets in visitors who are kept out now. It
 	// needs the password then.
 	Loosens      []string `json:"loosens,omitempty"`
@@ -472,11 +502,14 @@ func Requires(p DeploymentPlan) []string {
 	case "activate", "rollback":
 		domain, password = p.Publish, p.Publish || p.Migrate
 	case "update", "setup-continue", "stage-activate":
-		domain, password = false, p.Migrate || p.StartChange != nil
+		domain, password = false, p.Migrate || p.StartChange != nil || p.WordPressMode != "" || p.Action == "setup-continue" && p.Type == "proxy"
 	case "stage-launch", "stage-root":
 		// Production can take over this version later without another password.
-		domain, password = false, p.StartChange != nil
-	case SaveCommands, SaveCron, SaveSource, DeleteFolder, AllowCI, CICommandsOn, AddSFTP, ChangeSFTP, StartSFTP:
+		// On a site that stops first the same request puts it online.
+		domain, password = false, p.StartChange != nil || p.Migrate
+	case SaveOverlap:
+		domain, password = false, p.Overlap != nil && *p.Overlap
+	case SaveCommands, SaveCron, SaveSource, DeleteFolder, AllowCI, CICommandsOn, AddSFTP, ChangeSFTP, StartSFTP, WordPressPassword, WordPressUpdates:
 		domain = false
 	case RoutingApply, SaveProtection:
 		domain, password = false, len(p.Loosens) > 0
@@ -494,12 +527,18 @@ func Requires(p DeploymentPlan) []string {
 		domain, password = false, false
 	case "setup":
 		// Saving commands always needs it.
-		domain, password = false, len(p.Commands) > 0
-	case "publish", "start", "stop", "restart", "memory", "runtime", "launch", "discard",
+		domain, password = false, len(p.Commands) > 0 || p.Type == "proxy"
+	case "runtime", "stage-runtime":
+		// The destination of a proxy decides where visitors' passwords go.
+		domain, password = false, p.Type == "proxy" && !p.Proxy.unfollows() || p.StartChange != nil
+	case "publish":
+		// Visitors from the internet reach a service that is not on it.
+		domain, password = false, p.Exposes
+	case "start", "stop", "restart", "memory", "launch", "discard",
 		"approve-repository", "database-create", "database-user-remove", ApplicationPassword, "uploads-enable",
 		"worker-enable", "worker-disable", "worker-scale", "scheduler-enable", "scheduler-disable",
 		"host-backup", "site-backup-offsite", "site-push", "host-push", "site-verify", "host-verify",
-		"stage-prepare", "stage-create", "stage-discard", "stage-memory", "stage-runtime",
+		"stage-prepare", "stage-create", "stage-discard", "stage-memory",
 		"stage-approve-repository", "stage-retire",
 		"stage-expire-7", "stage-expire-14", "stage-expire-30", "stage-expire-off":
 		domain, password = false, false
@@ -526,7 +565,7 @@ func CodeWhileOn(op string) bool {
 }
 
 func DeploymentAction(op string) bool {
-	if SecretAction(op) || ExpiryAction(op) || ScheduleAction(op) || BackupAction(op) || DatabaseAction(op) || ConfigAction(op) || ProcessAction(op) || NameAction(op) || CronAction(op) || FolderAction(op) || CIAction(op) || SFTPAction(op) {
+	if SecretAction(op) || ExpiryAction(op) || ScheduleAction(op) || BackupAction(op) || DatabaseAction(op) || ConfigAction(op) || ProcessAction(op) || NameAction(op) || CronAction(op) || FolderAction(op) || CIAction(op) || SFTPAction(op) || WordPressAction(op) {
 		return true
 	}
 	if StageVerb(op) != op {
@@ -820,6 +859,10 @@ func ParseDeployment(action string, raw []byte) (in Confirmation, ok bool) {
 		if ok = take("folders"); ok {
 			in.Folders, ok = parseFolders(raw, "folders")
 		}
+	case WordPressPassword, WordPressUpdates:
+		_, ok = parseWordPressAction(op, preview, &in, take)
+	case SaveOverlap:
+		ok = take("overlap")
 	case DeleteFolder:
 		ok = take("path") && site.ValidWritable(in.Path)
 	case SaveCron:
@@ -885,7 +928,11 @@ func ParseDeployment(action string, raw []byte) (in Confirmation, ok bool) {
 			ok = ok && take("baselineId") && backup.ValidID(in.Baseline)
 		}
 		if op == "stage-seed" {
-			ok = ok && take("policyId") && backup.ValidID(in.Policy)
+			if take("full") {
+				ok = ok && in.Full
+			} else {
+				ok = ok && take("policyId") && backup.ValidID(in.Policy)
+			}
 		}
 	case "stop", "start", "restart":
 		ok = true
@@ -901,6 +948,15 @@ func ParseDeployment(action string, raw []byte) (in Confirmation, ok bool) {
 		}
 		if take("static") {
 			ok = selectedStatic(raw, &in.Selection)
+			break
+		}
+		if take("proxy") {
+			ok = selectedProxy(raw, &in.Selection)
+			break
+		}
+		if take("startCommand") {
+			// The review says what is wrong with the command.
+			ok = take("restart") && in.Restart
 			break
 		}
 		ok = answers()
@@ -974,7 +1030,7 @@ type Verification struct {
 // Valid accepts only actions that can ask for the password. The review held
 // by the agent decides whether this one does.
 func (v Verification) Valid() bool {
-	may := slices.Contains(Requires(DeploymentPlan{Action: v.Operation, Publish: true, EndsOffsite: true, Migrate: true, Loosens: []string{""}, AddedNetworks: []string{""}, StartChange: &StartChange{}, Definition: OwnWorker, CommandReview: CommandReview{Commands: make([]PlannedCommand, 1)}}), "password")
+	may := slices.Contains(Requires(DeploymentPlan{Action: v.Operation, Type: "proxy", Exposes: true, Publish: true, EndsOffsite: true, Migrate: true, Loosens: []string{""}, AddedNetworks: []string{""}, StartChange: &StartChange{}, Overlap: new(true), Definition: OwnWorker, CommandReview: CommandReview{Commands: make([]PlannedCommand, 1)}}), "password")
 	return may && (v.Operation == "audit-export" || v.Operation == "rollback" || DeploymentAction(v.Operation)) &&
 		backup.ValidID(v.Environment) && PlanHash.MatchString(v.Plan)
 }

@@ -1,3 +1,6 @@
+// Why WordPress cannot have its database, from what the server said about MySQL.
+export const engineMissing = (mysql: { reason: string; command?: string }) =>
+  'WordPress needs MySQL, which is ' + mysql.reason.toLowerCase() + ' on this server. ' + (mysql.command ? 'An administrator can install it once with ' + mysql.command + '.' : 'Start it in Services first.')
 // Shared by the action review, the terminal job result and the design review.
 export const dataMessages = {
   name_taken: 'This database or user name is already used on this server. Choose another name.',

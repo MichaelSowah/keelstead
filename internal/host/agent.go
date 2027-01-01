@@ -35,7 +35,7 @@ var errInventory = errors.New("inventory unavailable")
 
 type writerKey struct{}
 
-func (m SiteManager) binding(db *inventory.Store, h inventory.Server, r agent.Request) (agent.Binding, error) {
+func (m SiteManager) binding(ctx context.Context, db *inventory.Store, h inventory.Server, r agent.Request) (agent.Binding, error) {
 	identity, err := db.InventoryID()
 	if err != nil {
 		return agent.Binding{}, fmt.Errorf("%w: %w", errInventory, err)
@@ -84,7 +84,7 @@ func (m SiteManager) binding(db *inventory.Store, h inventory.Server, r agent.Re
 		}
 	}
 	if r.Operation == "rollback" && r.PlanDigest != "" {
-		plan, e := m.rollbackPlan(db, s, b)
+		plan, e := m.rollbackPlan(ctx, db, s, b)
 		if e != nil || !plan.Eligible || plan.Digest != r.PlanDigest || plan.Publish != r.Publish {
 			return b, errStaleBinding
 		}
@@ -149,8 +149,8 @@ var errStaleBinding = errors.New("stale target or inventory")
 
 // Apply the same revision and restore identity checks before signalling a
 // backup and again under the writer. Host failures must still hold dispatch.
-func (m SiteManager) checkBinding(db *inventory.Store, h inventory.Server, r agent.Request, expected *agent.Binding) (agent.Binding, error) {
-	b, err := m.binding(db, h, r)
+func (m SiteManager) checkBinding(ctx context.Context, db *inventory.Store, h inventory.Server, r agent.Request, expected *agent.Binding) (agent.Binding, error) {
+	b, err := m.binding(ctx, db, h, r)
 	if expected == nil || errors.Is(err, errInventory) {
 		return b, err
 	}
@@ -210,7 +210,7 @@ func (m SiteManager) bind(r agent.Request, expected *agent.Binding, settled func
 func (m SiteManager) bindContext(ctx context.Context, r agent.Request, expected *agent.Binding, settled func(*inventory.Store) error) (b agent.Binding, err error) {
 	err = m.inventoryContext(ctx, false, func(db *inventory.Store, h inventory.Server) error {
 		var e error
-		b, e = m.checkBinding(db, h, r, expected)
+		b, e = m.checkBinding(ctx, db, h, r, expected)
 		if e != nil || r.Operation != "rollback" {
 			return e
 		}
@@ -225,7 +225,7 @@ func (m SiteManager) bindContext(ctx context.Context, r agent.Request, expected 
 		if e != nil {
 			return e
 		}
-		prior, e := rollbackTarget(db, s)
+		prior, e := m.rollbackTarget(ctx, db, s)
 		if e != nil {
 			return e
 		}
@@ -247,11 +247,11 @@ func (m SiteManager) bindContext(ctx context.Context, r agent.Request, expected 
 		ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
 		defer cancel()
 		if r.PlanDigest != "" {
-			if e = m.checkLocalOrigin(ctx, db, prior.Origin); e != nil {
+			if e = m.checkUse(ctx, db, prior); e != nil {
 				return e
 			}
 		}
-		return m.checkArtifact(ctx, db, s, prior)
+		return m.checkTarget(ctx, db, s, prior)
 	})
 	return
 }
@@ -298,7 +298,7 @@ func (m SiteManager) execute(ctx context.Context, j agent.Job, r agent.Request, 
 	} else if r.Operation == "promote" || r.Operation == "stage-promote" {
 		ctx = withPromotionOwner(ctx)
 	} else if r.Operation == "rollback" {
-		ctx = m.rollbackWait(ctx, r, &j.Binding)
+		ctx = m.rollbackWait(rememberTarget(ctx), r, &j.Binding)
 	}
 
 	if r.Operation == "setup" && r.Selection.Setup.Prepared != "" {
@@ -312,7 +312,7 @@ func (m SiteManager) execute(ctx context.Context, j agent.Job, r agent.Request, 
 		defer free()
 	}
 	err := m.inventoryContext(ctx, true, func(db *inventory.Store, h inventory.Server) error {
-		b, err := m.checkBinding(db, h, r, &j.Binding)
+		b, err := m.checkBinding(ctx, db, h, r, &j.Binding)
 		if err != nil {
 			return err
 		}
@@ -344,7 +344,10 @@ func (m SiteManager) execute(ctx context.Context, j agent.Job, r agent.Request, 
 				return nil
 			}
 		} else if r.Operation == "setup" {
-			p, _, e := m.setupReview(ctx, db, h, b.Environment, *r.Selection)
+			selection := *r.Selection
+			selection.ReviewedPlan = r.PlanDigest
+			p, _, e := m.setupReview(ctx, db, h, b.Environment, selection)
+			approved = site.Origin{URL: p.Origin, Address: p.Address}
 			if e != nil || p.Plan != r.PlanDigest {
 				result = deploymentRefusal(e)
 				return nil
@@ -362,6 +365,9 @@ func (m SiteManager) execute(ctx context.Context, j agent.Job, r agent.Request, 
 			selection := *r.Selection
 			selection.ReviewedPlan = r.PlanDigest
 			p, e := m.deploymentPlan(ctx, db, s, b, r.Operation, selection)
+			if e == nil && j.Actor == agent.OwnActor {
+				e = m.ownUpdate(ctx, db, s, r)
+			}
 			approved = site.Origin{URL: p.Origin, Address: p.Address}
 			if r.Operation == "stage-promote" {
 				r.Stage, r.StageRevision, r.Baseline = p.StageDomain, p.StageRevision, p.Baseline
@@ -370,7 +376,7 @@ func (m SiteManager) execute(ctx context.Context, j agent.Job, r agent.Request, 
 					r.Schema = "unchanged"
 				}
 			}
-			if e != nil || p.Plan != r.PlanDigest || p.Publish != r.Publish || len(p.Missing) > 0 || p.MissingKey {
+			if e != nil || p.Plan != r.PlanDigest || p.Publish != r.Publish || len(p.Missing) > 0 || p.MissingKey || p.MissingAdmin {
 				result = deploymentRefusal(e)
 				return nil
 			}
@@ -407,9 +413,9 @@ func (m SiteManager) execute(ctx context.Context, j agent.Job, r agent.Request, 
 				return e
 			}
 			if r.PlanDigest != "" && r.Operation == "rollback" && s.Type == "proxy" {
-				previous, e := rollbackTarget(db, s)
+				previous, e := m.rollbackTarget(ctx, db, s)
 				if e == nil {
-					e = m.checkLocalOrigin(ctx, db, previous.Origin)
+					e = m.checkUse(ctx, db, previous)
 				}
 				if e != nil {
 					result = deploymentRefusal(e)
@@ -545,7 +551,7 @@ func deploymentRefusal(err error) agent.Result {
 	}
 	var code agent.Refusal
 	if errors.As(err, &code) {
-		if site.FolderCode(string(code)) {
+		if site.FolderCode(string(code)) || strings.HasPrefix(string(code), "wordpress_") || management.ImageResult(string(code)) {
 			return agent.Result{State: agent.Failed, Info: string(code)}
 		}
 		switch code {
@@ -581,6 +587,8 @@ func (m SiteManager) dispatch(ctx context.Context, db *inventory.Store, r agent.
 		err = m.saveCommands(ctx, r)
 	case management.SaveFolders:
 		err = m.saveFolders(ctx, r)
+	case management.SaveOverlap:
+		err = m.saveOverlap(ctx, r)
 	case management.SaveSource:
 		err = m.saveSource(ctx, r)
 	case management.SaveCron, management.RemoveCron, management.PauseCron, management.ResumeCron:
@@ -591,6 +599,8 @@ func (m SiteManager) dispatch(ctx context.Context, db *inventory.Store, r agent.
 		err = m.changeSFTP(ctx, r)
 	case management.ApplicationPassword:
 		return m.applicationRequest(ctx, db, r)
+	case management.WordPressPassword, management.WordPressUpdates:
+		return m.wordpressRequest(ctx, r)
 	case management.RoutingApply:
 		return m.routingRequest(ctx, db, r)
 	case management.SaveProtection:
@@ -657,6 +667,14 @@ func (m SiteManager) dispatch(ctx context.Context, db *inventory.Store, r agent.
 			err = m.ChangePHP(ctx, r.Domain, *v, r.ExpectedRevision)
 			break
 		}
+		if v := r.Selection.Proxy; v != nil {
+			err = m.ChangeProxy(ctx, r.Domain, *v, approved, r.ExpectedRevision)
+			break
+		}
+		if v := r.Selection.Start; v != nil {
+			err = m.ChangeStart(ctx, r.Domain, *v, r.ExpectedRevision)
+			break
+		}
 		err = m.ChangeRuntime(ctx, r.Domain, r.Selection.Serving(), r.Selection.Restart, r.ExpectedRevision)
 	case "memory":
 		err = m.updateSite(ctx, r.Domain, false, func(db *inventory.Store, s site.Site) error { return db.SetMemory(s, r.Selection.Memory) })
@@ -687,6 +705,10 @@ func (m SiteManager) dispatch(ctx context.Context, db *inventory.Store, r agent.
 				} else {
 					c, err = m.LaunchStaging(ctx, prod.Domain, s.Domain, s.BaselineID)
 				}
+			} else if r.Operation == "stage-launch" {
+				c, err = m.launchOnline(ctx, db, r, func(ctx context.Context) (site.Candidate, error) {
+					return m.LaunchServing(ctx, r.Domain, s.Repository+"@"+r.Selection.Digest, r.Selection.Folder, r.Selection.Answers(), r.ExpectedRevision)
+				})
 			} else {
 				c, err = m.LaunchServing(ctx, r.Domain, s.Repository+"@"+r.Selection.Digest, r.Selection.Folder, r.Selection.Answers(), r.ExpectedRevision)
 			}
@@ -695,12 +717,15 @@ func (m SiteManager) dispatch(ctx context.Context, db *inventory.Store, r agent.
 			}
 		}
 	case "root":
-		var c Prepared
-		if c, err = m.ChangeFolder(ctx, r.Domain, *r.Selection.Folder, r.ExpectedRevision); err == nil {
+		var c site.Candidate
+		if c, err = m.launchOnline(ctx, db, r, func(ctx context.Context) (site.Candidate, error) {
+			out, err := m.ChangeFolder(ctx, r.Domain, *r.Selection.Folder, r.ExpectedRevision)
+			return out.Candidate, err
+		}); err == nil {
 			info = c.ID
 		}
 	case "setup", "setup-continue":
-		return m.setupRequest(context.WithoutCancel(ctx), db, r)
+		return m.setupRequest(context.WithoutCancel(ctx), db, r, approved)
 	case "update":
 		// Only admission was bounded. A started update runs to its end.
 		err = m.updateStages(context.WithoutCancel(ctx), db, r)
@@ -712,11 +737,15 @@ func (m SiteManager) dispatch(ctx context.Context, db *inventory.Store, r agent.
 			id = r.Selection.Candidate
 		}
 		err = m.discard(ctx, r.Domain, id)
+	case agent.FollowAddress:
+		err = m.followAddress(ctx, r.Domain, r.Upstream, r.ExpectedRevision)
 	case "deploy":
 		var c site.Candidate
-		c, err = m.Launch(ctx, r.Domain, r.Image, r.ExpectedRevision)
+		c, err = m.Launch(inOneGo(ctx), r.Domain, r.Image, r.ExpectedRevision)
 		if err == nil {
-			err = m.Activate(ctx, r.Domain, c.ID, r.Mode, r.ExpectedRevision)
+			if err = m.Activate(ctx, r.Domain, c.ID, r.Mode, r.ExpectedRevision); err != nil {
+				err = m.dropWaiting(db, r.Domain, c.ID, err)
+			}
 		}
 	case "rollback":
 		if r.EmptyFolders {
@@ -742,6 +771,9 @@ func (m SiteManager) dispatch(ctx context.Context, db *inventory.Store, r agent.
 
 		if errors.Is(err, errPromotionCancelled) {
 			return agent.Result{State: agent.Cancelled, Info: errPromotionCancelled.Error()}
+		}
+		if r.Operation == "update" && errors.Is(err, errPartsOpen) || errors.Is(err, errAddressOpen) {
+			return interrupted
 		}
 		if r.Operation == "update" && errors.Is(err, database.ErrDumpCleanup) {
 			return agent.Result{State: agent.Review, Info: "check database dump cleanup and backup history"}
@@ -780,8 +812,12 @@ func (m SiteManager) dispatch(ctx context.Context, db *inventory.Store, r agent.
 			var code agent.Refusal
 			var memory *engine.MemoryError
 			switch {
+			case errors.Is(err, errNotBack):
+				result.Info = string(errNotBack) // The site is off, whatever the first reason was.
 			case pullRefusal(err) != "":
 				result.Info = pullRefusal(err)
+			case errors.Is(err, engine.ErrImagePull) && errors.As(err, &code):
+				result.Info = string(code) // It was downloaded, and cannot run on this site.
 			case runtime && errors.As(err, &memory):
 				result.Info = management.CapacityResult(memory.Needed, memory.Free)
 			case runtime && errors.As(err, &code) && code == "readiness_failed":
@@ -859,7 +895,7 @@ func (m SiteManager) changeError(db *inventory.Store, r agent.Request) agent.Res
 	if rev > 0 {
 		return switched(rev)
 	}
-	if runtime := management.StageVerb(r.Operation) == "runtime"; runtime || r.Operation == "update" || r.Operation == "publish" {
+	if runtime := management.StageVerb(r.Operation) == "runtime" || r.Operation == agent.FollowAddress; runtime || r.Operation == "update" || r.Operation == "publish" {
 		outcome := db.UpdateOutcome
 		switch {
 		case runtime:
@@ -1050,6 +1086,10 @@ func interruptedOutcome(db *inventory.Store, id string) (agent.Result, error) {
 	if e != nil {
 		return interrupted, e
 	}
+	if jobs, e := db.RequestJobs(id); op == management.WordPressPassword && e == nil && !slices.ContainsFunc(jobs, func(j inventory.JournalEntry) bool { return j.Operation != "site.run" }) {
+		// Nobody can tell which password counts now. Another one settles it.
+		return agent.Result{State: agent.Failed, Info: string(wordpressCommand)}, nil
+	}
 	if op == "update" {
 		state, info, e := db.UpdateOutcome(id)
 		return agent.Result{State: state, Info: info}, e
@@ -1111,9 +1151,13 @@ func interruptedOutcome(db *inventory.Store, id string) (agent.Result, error) {
 		if len(entries) == 1 {
 			entry := entries[0]
 			switch {
-			case (op == "memory" && entry.Operation == "site.memory" || op == management.SaveCommands && entry.Operation == "site.commands" || op == management.SaveSource && entry.Operation == inventory.SaveSourceOp || management.CronAction(op) && entry.Operation == inventory.CronOperation || management.CIAction(op) && entry.Operation == inventory.CIOperation || management.SFTPAction(op) && entry.Operation == inventory.SFTPOperation || op == management.SaveFolders && entry.Operation == inventory.SaveFoldersOp || op == management.DeleteFolder && entry.Operation == inventory.DeleteFolderOp || (op == "approve-origin" || op == "approve-repository") && entry.Operation == "site.authorize") && entry.Step == "complete",
+			case (op == "memory" && entry.Operation == "site.memory" || op == management.SaveCommands && entry.Operation == "site.commands" || op == management.SaveSource && entry.Operation == inventory.SaveSourceOp || management.CronAction(op) && entry.Operation == inventory.CronOperation || management.CIAction(op) && entry.Operation == inventory.CIOperation || management.SFTPAction(op) && entry.Operation == inventory.SFTPOperation || op == management.SaveFolders && entry.Operation == inventory.SaveFoldersOp || op == management.WordPressUpdates && entry.Operation == inventory.WordPressUpdatesOp || op == management.WordPressPassword && entry.Operation == inventory.WordPressPasswordOp || op == management.SaveOverlap && entry.Operation == inventory.OverlapOp || op == management.DeleteFolder && entry.Operation == inventory.DeleteFolderOp || (op == "approve-origin" || op == "approve-repository") && entry.Operation == "site.authorize") && entry.Step == "complete",
 				op == "discard" && entry.Operation == "site.discard" && entry.Step == "discarded":
 				return agent.Result{State: agent.Success, Info: "complete"}, nil
+			case (op == "launch" || op == "root") && entry.Step == "failed":
+				// It was to go online at once, and the version before is back.
+				state, info, e := db.RestartOutcome(id)
+				return agent.Result{State: state, Info: info}, e
 			case (op == "launch" || op == "root") && entry.Operation == "site.private" && entry.Step == "ready":
 				return agent.Result{State: agent.Success, Info: entry.ID}, nil
 			}
@@ -1151,14 +1195,14 @@ func (m SiteManager) Recover(j agent.Job) agent.Result {
 	if j.Operation == copyAction && m.recoverUpload(j) != nil {
 		return interrupted
 	}
-	if inStages(j.Operation) || j.Operation == "rollback" || j.Operation == "restart" || j.Operation == "stage-promote" || j.Operation == "publish" || management.StageVerb(j.Operation) == "runtime" || management.NameAction(j.Operation) || j.Operation == management.ApplicationPassword || j.Operation == management.RoutingApply || j.Operation == management.SaveProtection || j.Operation == management.SaveCache || management.VariableAction(j.Operation) && m.restarting(j.ID) {
+	if inStages(j.Operation) || j.Operation == "rollback" || j.Operation == "restart" || j.Operation == "stage-promote" || j.Operation == "publish" || management.StageVerb(j.Operation) == "runtime" || j.Operation == agent.FollowAddress || management.NameAction(j.Operation) || j.Operation == management.ApplicationPassword || j.Operation == management.WordPressPassword || j.Operation == management.RoutingApply || j.Operation == management.SaveProtection || j.Operation == management.SaveCache || management.VariableAction(j.Operation) && m.restarting(j.ID) {
 		out := m.recoverUpdate(j, 30*time.Second)
 		if j.Operation == "update" {
 			m.endPush(j.ID, out, "", true)
 		}
 		return out
 	}
-	if m.stoppedInCommands(j.ID) {
+	if m.stoppedInCommands(j.ID) || m.stoppedFirst(j.Environment) {
 		return m.recoverUpdate(j, 30*time.Second)
 	}
 	if management.DatabaseUserAction(j.Operation) {
@@ -1265,6 +1309,15 @@ func (m SiteManager) ServeAgent(ctx context.Context) error {
 		m.keepRemoving(removing, tick.C)
 	}()
 	defer func() { stopRemoving(); <-removed }()
+	returning, stopReturning := context.WithCancel(ctx)
+	returned := make(chan struct{})
+	go func() {
+		defer close(returned)
+		tick := time.NewTicker(time.Minute)
+		defer tick.Stop()
+		m.keepVersions(returning, tick.C)
+	}()
+	defer func() { stopReturning(); <-returned }()
 	keeping, stopKeeping := context.WithCancel(ctx)
 	kept := make(chan struct{})
 	go func() {
@@ -1352,6 +1405,26 @@ func (m SiteManager) ServeAgent(ctx context.Context) error {
 			m.keepUploadsShort(sweeping, tick.C)
 		}()
 		defer func() { stopSweeping(); <-swept }()
+		// Newer versions at wordpress.org, and the security releases of WordPress.
+		watching, stopWatching := context.WithCancel(ctx)
+		watched := make(chan struct{})
+		go func() {
+			defer close(watched)
+			tick := time.NewTicker(10 * time.Minute)
+			defer tick.Stop()
+			m.watchWordPress(watching, tick.C, q)
+		}()
+		defer func() { stopWatching(); <-watched }()
+		// The addresses of the services behind the proxies.
+		following, stopFollowing := context.WithCancel(ctx)
+		followed := make(chan struct{})
+		go func() {
+			defer close(followed)
+			tick := time.NewTicker(proxyPeriod)
+			defer tick.Stop()
+			m.watchProxies(following, tick.C, q)
+		}()
+		defer func() { stopFollowing(); <-followed }()
 		// Cron jobs of the sites.
 		starting, stopStarting := context.WithCancel(ctx)
 		started := make(chan struct{})

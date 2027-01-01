@@ -4,12 +4,13 @@
 import { reactive, toRaw, watch, nextTick, provide } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { useConsole } from '../console'
-import { Failure, historyRanges, request, validSummary } from '../api'
+import { Failure, historyRanges, request, validFound, validSummary } from '../api'
 import { environment } from '../useBackup'
 import { readSources, readRelease } from '../deployments'
 import { finished } from '../backups'
 import { keptFolders, keptLines } from '../keptFiles'
-import { openSite } from '../preview'
+import { openLogin, openSite } from '../preview'
+import { wordpressPage } from './wordpress.js'
 import { actionNames, auditAction, human, jobLabel, jobName, jobResult, jobTarget, releaseTitle, schedulerDrainAdvice, sourceName, statusLabel, utc, waitReasons } from '../presentation'
 import { filesText, folderControl, folderName, folderPlace, folderProblem, releaseFolder } from '../folders'
 import { engines as engineLabels } from '../../dashboard/database.js'
@@ -74,7 +75,7 @@ function releaseFrom(r, domain, type) {
       ['Revision', 'r' + r.revision],
       ...(r.label ? [['Label', r.label]] : []),
       ['Published by', actionNames[r.action]],
-      ['Source', r.source === 'ci' ? 'CI' : 'Operator'],
+      ['Source', { ci: 'CI', keelstead: 'Keelstead' }[r.source] || 'Operator'],
       ['Visibility', r.visibility === 'public' ? 'Public' : 'Private'],
       ...(r.code ? [['Files', codeLabel(r.code)]] : []),
       // A proxy's record does not say whether it had files.
@@ -389,6 +390,7 @@ function siteFrom(x) {
     expiryAlert: x.expiryAlert,
     cronFailing: x.cronFailing || [],
     certificateExpiresAt: certificateEnd(x.certificateExpiresAt),
+    newAddress: validFound(x.newAddress) ? x.newAddress : undefined,
     ciSkipped: x.ci_skipped_commands === true,
     backupFailed: x.backupFailed === true,
     scheduler: false,
@@ -414,6 +416,7 @@ const s = reactive({
   now: Date.now(),
   loading: false,
   siteProblem: '',
+  wordpressPage: '',
   canCreateAdmin: false,
   adminCreated: true,
   sites: [],
@@ -510,6 +513,7 @@ function liveActions({ s, curr, cli, active, tabs, serverNav, serverTabs, open, 
   const updates = siteUpdates({ s, c, curr, note, go: (...args) => go(...args), openDialog: (site, action, candidate) => review(site, action, candidate),
     confirm, checkDomain: domain => domainError(domain, validDomain, exists) })
   siteProjects({ s, c, go: (...args) => go(...args) })
+  s.projects.wordpressPage = (site, hash, tab) => tab ? go('Settings', site, tab) : router.push({ name: 'site', params: { id: site.id }, hash: '#' + hash })
   siteSetup({ s, c, go: (...args) => go(...args) })
   const data = siteData({ s, c, curr, act: updates.act })
   siteRuntime({ s, c, curr })
@@ -1202,6 +1206,10 @@ function liveActions({ s, curr, cli, active, tabs, serverNav, serverTabs, open, 
     } else if (s.area === 'site' && /^deploy-update(\/|$)/.test(hash)) {
       s.area = 'update'
       s.page = 'Deploy update'
+    } else if (s.area === 'site' && wordpressPage(hash)) {
+      s.area = 'wordpress'
+      s.page = { Plugins: 'Add a plugin', Themes: 'Add a theme' }[wordpressPage(hash)] || 'Deploy update'
+      s.wordpressPage = wordpressPage(hash)
     } else if (s.area === 'site') ({ page: s.page, part: s.part } = pageOf(hash, curr.value))
     else if (s.area === 'server') {
       const [page, tab] = route.name === 'server' ? hash.split('/') : ['activity', hash]
@@ -1256,7 +1264,7 @@ function liveActions({ s, curr, cli, active, tabs, serverNav, serverTabs, open, 
       const data = await environment(summary.id, flight.signal)
       if (s.login || path !== route.fullPath || data.domain !== summary.name || flight.signal.aborted) return
       const site = siteFrom(data)
-      if (verb === 'launch' && oneClick(site) && !data.recovery?.private) return updates.open(site, undefined, release ? { release } : undefined)
+      if (verb === 'launch' && (oneClick(site) || site.type === 4 && !site.staging && site.rev > 0) && !data.recovery?.private) return updates.open(site, undefined, release ? { release } : undefined)
       if (site.staging || data.recovery?.private || (power && !site.container && site.type !== 2) || (!power && site.type === 2 && !site.rev) || (verb === 'restart' && site.stopped))
         return go('Deployments', site)
       deployment(site, verb === 'power' ? (site.stopped ? 'start' : 'stop') : verb)
@@ -1289,7 +1297,7 @@ function liveActions({ s, curr, cli, active, tabs, serverNav, serverTabs, open, 
   }
   function application(action, site) {
     open({
-      kind: 'application', title: site ? 'Roll back release' : 'Add Application',
+      kind: 'application', title: 'Roll back release',
       site, action, send: c.applicationRequest,
       accepted: trackAction
     })
@@ -1316,7 +1324,6 @@ function liveActions({ s, curr, cli, active, tabs, serverNav, serverTabs, open, 
     // The Runtime panel edits through s.runtime. These are its other facts.
     runtimeSettings: (site, spec) => spec,
     create: () => router.push('/environments#add-site'),
-    registerOnly: () => application('register'),
     rollback: site => application('rollback', site),
     go,
     login,
@@ -1467,6 +1474,14 @@ function liveActions({ s, curr, cli, active, tabs, serverNav, serverTabs, open, 
     fileActions: disk.fileActions,
     openSite: async (a) => {
       const problem = await openSite(c.applicationRequest, a)
+      if (problem && !s.login) note(problem)
+    },
+    openAdmin: async (a) => {
+      const problem = await openSite(c.applicationRequest, a, window, true)
+      if (problem && !s.login) note(problem)
+    },
+    openLogin: async (a, administrator) => {
+      const problem = await openLogin(c.applicationRequest, a, administrator)
       if (problem && !s.login) note(problem)
     },
     uuid: (id) => id

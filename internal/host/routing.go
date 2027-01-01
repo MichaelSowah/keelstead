@@ -211,6 +211,12 @@ func (m SiteManager) ManagementRouting(ctx context.Context, id string) (out mana
 		out = management.RoutingState{Document: r.active, Names: []management.RoutingName{}, History: []management.RoutingVersion{},
 			Draft:   management.RoutingDraft{Changes: []string{}},
 			Managed: management.RoutingFacts{Domain: s.Domain, Type: s.Type, Port: s.Port, Health: s.Health, Online: s.Revision > 0 && !s.Private}}
+		if ready, err := db.AppsReady(); err != nil {
+			return err
+		} else if ready && s.Type == "proxy" && s.Revision > 0 {
+			keeps := s.Active.Host == site.SendsVisitor
+			out.Managed.KeepHost = &keeps
+		}
 		if s.Route != nil {
 			for _, n := range s.Route.Names {
 				out.Names = append(out.Names, management.RoutingName{Name: n.Name, Serves: n.Serves})

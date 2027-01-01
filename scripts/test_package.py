@@ -8,7 +8,7 @@ import unittest
 from unittest import mock
 
 import package_release
-from package_release import COMMON, COMPOSER, LEGACY, UV, composer, digest, metadata, uv
+from package_release import COMMON, COMPOSER, LEGACY, UV, WP_CLI, composer, digest, metadata, uv, wp_cli
 
 
 class PackageMetadata(unittest.TestCase):
@@ -35,6 +35,18 @@ class PackageMetadata(unittest.TestCase):
                 composer(file)
             with mock.patch.dict(package_release.COMPOSER, sha256=digest(b"changed")):
                 self.assertEqual(composer(file), b"changed")
+
+    def test_wp_cli(self):
+        self.assertRegex(WP_CLI["sha256"], "^[0-9a-f]{64}$")
+        self.assertTrue(WP_CLI["address"].startswith("https://github.com/wp-cli/wp-cli/releases/download/v" + WP_CLI["version"] + "/"))
+        self.assertLessEqual({"wp-cli.phar", "wp-cli.LICENSE"}, COMMON)
+        with tempfile.TemporaryDirectory() as tmp:
+            file = Path(tmp) / "wp-cli.phar"
+            file.write_bytes(b"changed")
+            with self.assertRaises(ValueError):
+                wp_cli(file)
+            with mock.patch.dict(package_release.WP_CLI, sha256=digest(b"changed")):
+                self.assertEqual(wp_cli(file), b"changed")
 
     def test_uv(self):
         self.assertLessEqual({"uv", "uv.LICENSE"}, COMMON)

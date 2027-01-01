@@ -8,7 +8,6 @@ import (
 	"errors"
 	"fmt"
 	"path/filepath"
-	"strings"
 	"time"
 
 	"github.com/keelstead/keelstead/internal/agent"
@@ -20,13 +19,25 @@ import (
 var (
 	errContainerOnly = errors.New("operation requires a PHP, Go or Docker Image site")
 	errOriginChanged = errors.New("approved address changed; deploy the upstream again")
+	// The terminal has no page that shows what it is, so it asks for one more word.
+	errPrivateUpstream = errors.New("this service is on this server or in a private network; add --allow-private to approve it")
 )
 
 func (l layout) publicRoot() string {
 	return filepath.Join(filepath.Dir(filepath.Dir(l.sites)), filepath.Base(static.Root))
 }
 
-func (m SiteManager) AuthorizeOrigin(ctx context.Context, domain, url string, test bool) (o site.Origin, err error) {
+// AuthorizeOrigin approves a destination on the internet, or a loopback port as
+// before v0.7.1. AuthorizePrivate also approves any other private one.
+func (m SiteManager) AuthorizeOrigin(ctx context.Context, domain, url string, test bool) (site.Origin, error) {
+	return m.authorizeOrigin(ctx, domain, url, test, false)
+}
+
+func (m SiteManager) AuthorizePrivate(ctx context.Context, domain, url string, test bool) (site.Origin, error) {
+	return m.authorizeOrigin(ctx, domain, url, test, true)
+}
+
+func (m SiteManager) authorizeOrigin(ctx context.Context, domain, url string, test, private bool) (o site.Origin, err error) {
 	err = m.updateSite(ctx, domain, false, func(db *inventory.Store, s site.Site) error {
 		if s.Type != "proxy" {
 			return errors.New("upstream approval requires a proxy site")
@@ -37,11 +48,13 @@ func (m SiteManager) AuthorizeOrigin(ctx context.Context, domain, url string, te
 		if test != (s.EnvironmentName == "staging") {
 			return errors.New("use --test-upstream for staging and --upstream for production")
 		}
-		resolved, e := site.ResolveOrigin(ctx, s.Domain, url)
+		list, e := m.newUpstreams(ctx, db, s, url)
 		if e != nil {
 			return e
 		}
-		o = resolved
+		if o = list[0]; !private && (o.Local() || o.Private()) && !o.Plain() {
+			return errPrivateUpstream
+		}
 		return db.ApproveOrigin(s, o)
 	})
 	return
@@ -58,7 +71,9 @@ type DirectRelease struct {
 	Kind, Input   string
 	Folder, Files *string
 	// Health is another readiness path of an upstream. Empty keeps the site's.
-	Health   string
+	Health string
+	// KeepHost of a proxy sends the visitor's domain. Nil keeps the site's.
+	KeepHost *bool
 	Expected int64
 	Dry      bool
 	// Sent replaces Input for a static site, see SentFiles.
@@ -105,7 +120,7 @@ func (m SiteManager) PrepareRelease(ctx context.Context, domain string, r Direct
 				}
 			}
 		} else {
-			o, e := db.Approved(s, r.Input)
+			o, e := db.Approved(s, site.CleanOrigin(r.Input))
 			if e != nil {
 				return e
 			}
@@ -113,15 +128,21 @@ func (m SiteManager) PrepareRelease(ctx context.Context, domain string, r Direct
 			if e = checkServingChoice(db, s, c.Serving); e != nil {
 				return e
 			}
-			c.Origin, c.Digest = o, o.Digest(s.As(*c).Health)
-			if s.Recovery && !strings.HasPrefix(o.URL, "http://127.0.0.1:") {
-				return errors.New("private restore requires an approved loopback test origin")
+			if c.Host, e = forwardHost(db, s, o); e != nil {
+				return e
+			}
+			if r.KeepHost != nil {
+				c.Host = sends(*r.KeepHost)
+			}
+			*c = c.Forwards(o, s.As(*c).Health)
+			if e = recoveryOrigin(db, s, o); e != nil {
+				return e
 			}
 			probe := func() error {
 				if r.Dry {
 					return nil
 				}
-				return probeOrigin(ctx, s.As(*c), o)
+				return m.probeOrigin(ctx, db, s.As(*c), *c)
 			}
 			if e = m.proxyFiles(ctx, db, s, r, preview, &out, probe); e != nil {
 				return folderRefusal(e)
@@ -227,9 +248,18 @@ func (m SiteManager) proxyFiles(ctx context.Context, db *inventory.Store, s site
 	return err
 }
 
-// probeOrigin gives a dashboard job the reason for a failed probe.
-func probeOrigin(ctx context.Context, s site.Site, o site.Origin) error {
-	err := o.Probe(ctx, s)
+var errRecoveryOrigin = errors.New("private restore requires an approved loopback test origin")
+
+// probeOrigin asks the service of one version. It gives a dashboard job the
+// reason for a failed probe.
+func (m SiteManager) probeOrigin(ctx context.Context, db *inventory.Store, s site.Site, c site.Candidate) error {
+	if c.Host != "" {
+		if err := m.checkUse(ctx, db, c); err != nil {
+			return err
+		}
+		return folderRefusal(m.tools.upstream.Ask(ctx, c, s))
+	}
+	err := m.tools.upstream.Ask(ctx, c, s)
 	if _, ok := ctx.Value(writerKey{}).(queuedWriter); ok && err != nil {
 		return errors.Join(agent.Refusal("readiness_failed"), err)
 	}
@@ -271,39 +301,49 @@ func (m SiteManager) checkArtifact(ctx context.Context, db *inventory.Store, s s
 }
 
 func (m SiteManager) checkOrigin(ctx context.Context, db *inventory.Store, s site.Site, c site.Candidate) error {
-	if s.Recovery && !strings.HasPrefix(c.Origin.URL, "http://127.0.0.1:") {
-		return errors.New("private restore requires an approved loopback test origin")
-	}
-	o, err := db.Approved(s, c.Origin.URL)
-	if err != nil {
+	if err := recoveryOrigin(db, s, c.Origin); err != nil {
 		return err
 	}
-	if o != c.Origin {
-		return errOriginChanged
+	if db.Approves(s, c) != nil {
+		if o, err := db.Approved(s, c.Origin.URL); err != nil {
+			return err
+		} else if o != c.Origin {
+			return errOriginChanged
+		}
 	}
-	return o.Probe(ctx, s.As(c))
+	return m.probeOrigin(ctx, db, s.As(c), c)
 }
 
 func (m SiteManager) switchDirect(ctx context.Context, db *inventory.Store, s site.Site, mode, op string) error {
 	ctx, cancel := context.WithTimeout(ctx, 5*time.Minute)
 	defer cancel()
 	if op == "site.rollback" {
-		prior, err := rollbackTarget(db, s)
+		prior, err := m.rollbackTarget(ctx, db, s)
 		if err != nil {
 			return err
 		}
 		if _, ok := ctx.Value(publicationKey{}).(agent.Request); ok {
-			if err = m.checkLocalOrigin(ctx, db, prior.Origin); err != nil {
+			if err = m.checkUse(ctx, db, prior); err != nil {
+				return err
+			}
+		}
+		undo := func(cause error) error { return cause }
+		if s.HasForwards() {
+			if undo, err = approveFor(db, s, prior.Origin); err != nil {
 				return err
 			}
 		}
 		if err = m.checkArtifact(ctx, db, s, prior); err != nil {
-			return err
+			return undo(err)
 		}
 		s.Candidate, err = db.StageArtifact(s, prior)
 		if err != nil {
-			return err
+			return undo(err)
 		}
+		if err = m.publish(ctx, db, s, mode, op, nil); err != nil {
+			return undo(err)
+		}
+		return nil
 	} else if err := m.checkArtifact(ctx, db, s, s.Candidate); err != nil {
 		return err
 	}

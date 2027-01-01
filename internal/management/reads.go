@@ -41,6 +41,8 @@ type SiteItem struct {
 	// When the first of the site's own certificates in use ends. Automatic
 	// ones renew themselves and do not count.
 	CertificateExpiresAt string `json:"certificateExpiresAt,omitempty"`
+	// NewAddress is what DNS gives now for the service of a proxy.
+	NewAddress *FoundAddress `json:"newAddress,omitempty"`
 }
 type Page struct {
 	Items      []SiteItem `json:"items"`
@@ -536,6 +538,9 @@ var AuditEvents = map[string]bool{
 	"stage-copy-uploads.accepted": true, "stage-copy-uploads.transition": true,
 	"folders-save.accepted": true, "folders-save.transition": true,
 	"folder-delete.accepted": true, "folder-delete.transition": true,
+	"wordpress-password.accepted": true, "wordpress-password.transition": true,
+	"wordpress-updates.accepted": true, "wordpress-updates.transition": true,
+	"overlap-save.accepted": true, "overlap-save.transition": true,
 	"stage-expire-7.accepted": true, "stage-expire-7.transition": true,
 	"stage-expire-14.accepted": true, "stage-expire-14.transition": true,
 	"stage-expire-30.accepted": true, "stage-expire-30.transition": true,
@@ -558,7 +563,7 @@ var AuditEvents = map[string]bool{
 	"setup.accepted": true, "setup.transition": true,
 	"setup-continue.accepted": true, "setup-continue.transition": true,
 	"register.accepted": true, "register.transition": true, "rollback.accepted": true, "rollback.transition": true,
-	"session.login": true, "session.logout": true, "preview.open": true, "backup.accepted": true, "backup.transition": true,
+	"session.login": true, "session.logout": true, "preview.open": true, "wordpress.login": true, "backup.accepted": true, "backup.transition": true,
 	"two_factor.on": true, "two_factor.off": true, "two_factor.remove": true,
 	"operator.create": true, "operator.reset": true, "operator.revoke": true, "sessions.revoke": true,
 	"api.enable": true, "api.disable": true, "denial": true,
@@ -924,7 +929,7 @@ func parseRead(r *http.Request, req *Request) {
 			}
 			return
 		}
-		for suffix, action := range map[string]string{"/routing": "routing", "/protection": ProtectionRead, "/cache": CacheRead, "/commands": "commands", "/folders": "folders", "/cron": "cron", "/sources": "sources", "/activity": "activity", "/candidate": "candidate", "/ci": "ci", "/ci/access": CIAccessRead, "/sftp": SFTPRead, "/rollback/preview": "rollback_preview", "/releases": "releases", "/domains": "domains", "/databases": "databases", "/files": "files", "/backups": "backups", "/processes": "processes", "/settings": "settings", "/staging": "staging"} {
+		for suffix, action := range map[string]string{"/routing": "routing", "/protection": ProtectionRead, "/cache": CacheRead, "/commands": "commands", "/folders": "folders", "/wordpress": WordPressRead, "/cron": "cron", "/sources": "sources", "/activity": "activity", "/candidate": "candidate", "/ci": "ci", "/ci/access": CIAccessRead, "/sftp": SFTPRead, "/rollback/preview": "rollback_preview", "/releases": "releases", "/domains": "domains", "/databases": "databases", "/files": "files", "/backups": "backups", "/processes": "processes", "/settings": "settings", "/staging": "staging"} {
 			if id, ok := strings.CutSuffix(rest, suffix); ok && len(id) == 36 && !strings.Contains(id, "/") {
 				req.Action, req.Target = action, id
 				return

@@ -949,3 +949,14 @@ func saveAccess(op string) Result {
 	}
 	return Result{State: Success}
 }
+
+// No site of this lab is WordPress.
+func (demoHost) ManagementWordPress(context.Context, string) (management.WordPressState, error) {
+	return management.WordPressState{}, Refusal("not_found")
+}
+func (demoHost) ManagementWordPressLook(context.Context, string) (management.WordPressState, error) {
+	return management.WordPressState{}, Refusal("not_found")
+}
+func (demoHost) ManagementPackages(context.Context, string, management.PackageSearch) (management.WordPressPackages, error) {
+	return management.WordPressPackages{}, Refusal("not_found")
+}

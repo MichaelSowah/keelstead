@@ -4,6 +4,7 @@ import LiveJobs from './LiveJobs.vue'
 import AddSite from './AddSite.vue'
 import UpdateSite from './UpdateSite.vue'
 import SiteBar from './SiteBar.vue'
+import WordPressPages from './WordPressPages.vue'
 import SiteData from './SiteData.vue'
 import PrivateBanner from './PrivateBanner.vue'
 import LiveActivity from './LiveActivity.vue'
@@ -18,6 +19,7 @@ const source = import.meta.env.VITE_SOURCE
       <SiteData />
       <AddSite v-if="area === 'add-site'" />
       <UpdateSite v-else-if="area === 'update'" />
+      <WordPressPages v-else-if="area === 'wordpress'" />
     </template>
     <template #siteActions><SiteBar /></template>
     <template #overview><PrivateBanner /></template>

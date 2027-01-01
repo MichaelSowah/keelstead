@@ -57,7 +57,7 @@ func (m SiteManager) checkView(ctx context.Context, db *inventory.Store, c check
 	}
 	if r.View.State == "ready" && r.View.Site != "" {
 		var online site.Candidate
-		if r.Again != "" || r.Working {
+		if r.Again != "" || r.Working || r.Base != "" {
 			s, err := db.ActiveEnvironment(ctx, r.View.Site)
 			if err != nil {
 				return r.View, err

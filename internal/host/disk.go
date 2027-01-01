@@ -122,7 +122,7 @@ func (m SiteManager) diskPlaces(s site.Site) (out []diskPlace, err error) {
 		}
 		return append(out, diskPlace{kind: placeRelease, dir: filepath.Join(m.host.publicRoot(), s.ID, digest, "public")}), err
 	}
-	if !s.Active.FromFiles() {
+	if !s.Active.HasContents() {
 		return out, nil
 	}
 	folders, err := s.Active.WritableFolders()
@@ -135,6 +135,9 @@ func (m SiteManager) diskPlaces(s site.Site) (out []diskPlace, err error) {
 		} else {
 			out = append(out, diskPlace{kind: placeVersion, path: f.Path, parts: []string{madeFolders, s.Active.Tree.Key, f.Name()}})
 		}
+	}
+	if !s.Active.FromFiles() {
+		return out, nil // The files of an image are in Docker.
 	}
 	app, err := tree.Dir(m.host.treeRoot(), s.Active.Tree.Files)
 	return append(out, diskPlace{kind: placeRelease, dir: app}), err

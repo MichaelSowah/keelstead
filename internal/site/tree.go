@@ -29,7 +29,8 @@ const (
 // a finished image. Only text, so that two Candidates can still be compared.
 type Tree struct {
 	// Files is the digest of the prepared files in the private store. It is not
-	// Candidate.Files: those are public, and Caddy itself serves them.
+	// Candidate.Files: those are public, and Caddy itself serves them. It is
+	// empty for a finished image with kept folders, see Candidate.Listed.
 	Files string
 	// Folders are the writable folders and Commands those that create files,
 	// both as they were saved with the version.
@@ -41,6 +42,8 @@ type Tree struct {
 	// Start is the command of a version whose image does not know what to run,
 	// as EncodeStart writes it.
 	Start string `json:",omitzero"`
+	// WordPress is what the version has of it, as wordpress.Contents writes it.
+	WordPress string `json:",omitzero"`
 	// Origin and Revision say where the files came from, such as a commit. Name
 	// is the ZIP, or the repository of the commit. They do not make another
 	// version.
@@ -60,7 +63,7 @@ func (t Tree) Choice() Tree {
 }
 
 func (t Tree) same(o Tree) bool {
-	return t.Files == o.Files && t.Folders == o.Folders && t.Commands == o.Commands && t.PHP == o.PHP && t.Start == o.Start
+	return t.Files == o.Files && t.Folders == o.Folders && t.Commands == o.Commands && t.PHP == o.PHP && t.Start == o.Start && t.WordPress == o.WordPress
 }
 
 // EncodeCommands returns the one text for the commands that create files.
@@ -158,7 +161,12 @@ func (f Folder) Name() string {
 }
 
 // Target is where the containers see it.
-func (f Folder) Target() string { return path.Join(ProjectFolder, f.Path) }
+func (f Folder) Target() string {
+	if path.IsAbs(f.Path) {
+		return f.Path // Of a finished image, which has no project.
+	}
+	return path.Join(ProjectFolder, f.Path)
+}
 
 // FoldersError says which rule a list of writable folders breaks.
 type FoldersError string
@@ -177,6 +185,8 @@ const (
 	FoldersFile    FoldersError = "writable_file"
 	FoldersUsed    FoldersError = "writable_used"
 	FoldersUnsafe  FoldersError = "writable_unsafe"
+	// FoldersImage is for a path that a finished image has as a link or a file.
+	FoldersImage FoldersError = "writable_image"
 	// FoldersConflict is for a version of another site, such as staging.
 	FoldersConflict FoldersError = "writable_conflict"
 	// FoldersWaiting is the same for a new list while such a version waits.
@@ -224,6 +234,8 @@ func (e FoldersError) Error() string {
 		return "visitors would reach a writable folder at a web address that Keelstead cannot protect; change or remove that link"
 	case FoldersFile:
 		return "the project has a file or a link at this path, not a folder"
+	case FoldersImage:
+		return "the image has a link or a file at this path or on the way to it; choose the real folder"
 	case FoldersUsed:
 		return "a version that can still start, a container or the list of writable folders needs this folder"
 	case FoldersUnsafe:
@@ -258,6 +270,8 @@ func (e FoldersError) Error() string {
 		return "the copy took longer than two hours"
 	case FoldersChanged:
 		return "this folder changed during the copy"
+	case VolumeUnknown:
+		return "this image keeps data in a folder that belongs to the system, so Keelstead cannot run it"
 	case FoldersMissing:
 		return "a writable folder is not in the prepared files; prepare them again with the present list"
 	}
@@ -282,7 +296,7 @@ func ValidFolders(list []Folder, root string) error {
 func FoldersFit(list []Folder, root string) error { return validFolders(list, root, validBuildFolder) }
 
 // ValidWritable checks the name of one such folder, for work on its data.
-func ValidWritable(name string) bool { return validBuildFolder(name) }
+func ValidWritable(name string) bool { return validBuildFolder(name) || validKeptPath(name) }
 
 // Served is the root folder that visitors see. Those of a version with a start
 // command see only what its program answers.
@@ -350,6 +364,9 @@ func (c Candidate) WritableFolders() ([]Folder, error) {
 
 // TakesFolders checks a list of writable folders against the code of a version.
 func (c Candidate) TakesFolders(list []Folder) error {
+	if c.Listed() {
+		return ValidKept(list)
+	}
 	if c.Tree.Start == "" {
 		return ValidFolders(list, c.Folder)
 	}
@@ -395,21 +412,49 @@ type Addition struct {
 	// Temporary is where they see a writable folder on the disk, such as
 	// /keelstead/tmp. It is empty when the version starts, and belongs to it.
 	Temporary string
+	// Files are more read-only files, each one in a folder of its own.
+	Files []AddedFile
+}
+
+// AddedFile is one more file of an Addition. A program can be started by its name
+// if Values has its folder in PATH.
+type AddedFile struct {
+	Name, Folder string
+	Text         []byte
+	Program      bool
+}
+
+// All lists every file of an addition.
+func (a Addition) All() []AddedFile {
+	if a.Name == "" {
+		return a.Files
+	}
+	return append([]AddedFile{{Name: a.Name, Folder: a.Folder, Text: a.Text}}, a.Files...)
 }
 
 // Validate refuses what would hide another folder of the container.
 func (a Addition) Validate() error {
 	bad := errors.New("invalid addition to the containers of a version")
-	if (a.Name == "") != (a.Folder == "") || a.Name == "" && len(a.Text) > 0 || path.Base(a.Name) != a.Name && a.Name != "" || strings.HasPrefix(a.Name, ".") || strings.HasPrefix(a.Name, "/") {
+	if (a.Name == "") != (a.Folder == "") || a.Name == "" && len(a.Text) > 0 {
 		return bad
 	}
-	for _, p := range []string{a.Folder, a.Temporary} {
-		if p != "" && (path.Clean(p) != p || !strings.HasPrefix(p, "/keelstead/")) {
+	var places []string
+	if a.Temporary != "" {
+		places = append(places, a.Temporary)
+	}
+	for _, f := range a.All() {
+		if f.Name == "" || path.Base(f.Name) != f.Name || strings.HasPrefix(f.Name, ".") || strings.HasPrefix(f.Name, "/") {
 			return bad
 		}
+		places = append(places, f.Folder)
 	}
-	if a.Folder != "" && a.Temporary != "" && (inside(a.Folder, a.Temporary) || inside(a.Temporary, a.Folder)) {
-		return bad
+	for i, p := range places {
+		if path.Clean(p) != p || !strings.HasPrefix(p, "/keelstead/") {
+			return bad
+		}
+		if slices.ContainsFunc(places[:i], func(o string) bool { return inside(p, o) || inside(o, p) }) {
+			return bad
+		}
 	}
 	for _, v := range a.Values {
 		if name, _, ok := strings.Cut(v, "="); !ok || name == "" || name == VisitorVariable || name == FolderVariable {
@@ -441,7 +486,7 @@ func (c Candidate) SavedContents() (list Contents, err error) {
 		}
 		seen[m.Target] = true
 	}
-	if !slices.ContainsFunc(list.Mounts, func(m Mount) bool { return m.Target == ProjectFolder && !m.Writable }) {
+	if c.FromFiles() && !slices.ContainsFunc(list.Mounts, func(m Mount) bool { return m.Target == ProjectFolder && !m.Writable }) {
 		return list, errors.New("the saved list of this version has no files")
 	}
 	return list, nil
@@ -453,7 +498,7 @@ type FilesError string
 // Upgrade reports a code that goes away with a newer inventory.
 func (e FilesError) Upgrade() bool {
 	switch e {
-	case FilesUpgrade, NodeUpgrade, FilesError(StaticUpgrade), PythonUpgrade, GoUpgrade:
+	case FilesUpgrade, NodeUpgrade, FilesError(StaticUpgrade), PythonUpgrade, GoUpgrade, AppsUpgrade, ImageUpgrade:
 		return true
 	}
 	return false
@@ -479,6 +524,10 @@ const (
 	ProgramSetting FilesError = "program_setting"
 	// GoUpgrade is for a Go site from files.
 	GoUpgrade FilesError = "go_upgrade"
+	// AppsUpgrade is for WordPress.
+	AppsUpgrade FilesError = "apps_upgrade"
+	// ImageUpgrade is for a Docker site with the choices of OwnImage.
+	ImageUpgrade FilesError = "docker_upgrade"
 )
 
 func (e FilesError) Error() string {
@@ -505,6 +554,10 @@ func (e FilesError) Error() string {
 		return "this variable makes the program load code from a folder that the site can write; choose another place or remove it"
 	case GoUpgrade:
 		return "a Go site from files needs inventory schema 38"
+	case AppsUpgrade:
+		return "WordPress needs inventory schema 39"
+	case ImageUpgrade:
+		return "a Docker site with kept folders needs inventory schema 39"
 	case NodeUnclear:
 		return "write options for Node.js as --name=value, and files that it loads as plain paths, for example --import=./instrument.mjs"
 	case PHPImage:

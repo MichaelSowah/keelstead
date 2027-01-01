@@ -217,17 +217,32 @@ func TestPreviewPaths(t *testing.T) {
 		{"environments/" + id + "/open", "", `{"challenge":"` + previewValue + `","x":1}`, "invalid_post", ""},
 		{"environments/" + id + "/open", "", challenge + "{}", "invalid_post", ""},
 		{"environments/address", "", challenge, "invalid_post", ""},
+		{"environments/" + id + "/wordpress/login", "", challenge, WordPressLogin, id},
+		{"environments/" + id + "/wordpress/login", "", `{}`, WordPressLogin, id},
+		{"environments/" + id + "/wordpress/login", setupKey, challenge, "invalid_post", ""},
+		{"environments/" + id + "/wordpress/login", "", `{"challenge":""}`, "invalid_post", ""},
+		{"environments/" + id + "/wordpress/login", "", `{"challenge":"` + previewValue + `","user":"ama"}`, WordPressLogin, id},
+		{"environments/" + id + "/wordpress/login", "", `{"user":"kofi@a.test"}`, WordPressLogin, id},
+		{"environments/" + id + "/wordpress/login", "", `{"user":""}`, "invalid_post", ""},
+		{"environments/" + id + "/wordpress/login", "", `{"user":"a\nb"}`, "invalid_post", ""},
+		{"environments/" + id + "/wordpress/login", "", `{"name":"ama"}`, "invalid_post", ""},
+		{"environments/" + id + "/wordpress/login/preview", "", challenge, "invalid_post", ""},
+		{"environments/wordpress/login", "", challenge, "invalid_post", ""},
 		{"environments/" + id + "/open", "", ``, "invalid_post", ""},
 		{"environments/" + id + "/open/preview", "", challenge, "invalid_post", ""},
 		{"environments/open", "", challenge, "invalid_post", ""},
 	} {
 		w := setupPost(tc.path, tc.key, []byte(tc.body), func(q *Request) Response {
-			if q.Action != tc.action || q.Target != tc.target || len(q.Body) != 0 || q.Proof != "bound" || (q.Challenge == previewValue) != (tc.action == "preview_open") {
+			if q.Action != tc.action || q.Target != tc.target || len(q.Body) != 0 || q.Proof != "bound" || (q.Challenge == previewValue) != (tc.action != "invalid_post" && strings.Contains(tc.body, previewValue)) || (q.User != "") != (tc.action == WordPressLogin && strings.Contains(tc.body, "user")) {
 				t.Errorf("%s: %+v", tc.path, q)
 			}
-			return Response{Code: tc.action, Address: "site-3f9a1c20.localhost"}
+			return Response{Code: tc.action, Address: "site-3f9a1c20.localhost", Pass: "one.pass"}
 		})
-		if ok := tc.action != "invalid_post"; ok != (w.Code == 200 && w.Body.String() == `{"address":"site-3f9a1c20.localhost"}`+"\n") {
+		want := `{"address":"site-3f9a1c20.localhost"}`
+		if tc.action == WordPressLogin {
+			want = `{"pass":"one.pass"}`
+		}
+		if ok := tc.action != "invalid_post"; ok != (w.Code == 200 && w.Body.String() == want+"\n") {
 			t.Error(tc.path, w.Code, w.Body.String())
 		}
 	}

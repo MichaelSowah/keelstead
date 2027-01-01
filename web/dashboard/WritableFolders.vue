@@ -4,7 +4,7 @@ import LockNotice from './LockNotice.vue'
 import TaskDialog from './TaskDialog.vue'
 import OperatorFields from './OperatorFields.vue'
 import { submitted } from './access.js'
-import { fileSize, folderErrors, folderProblem, folderRefusal } from './project.js'
+import { publicNote, fileSize, folderErrors, folderProblem, folderRefusal } from './project.js'
 const props = defineProps({
   modelValue: Array,
   root: String,
@@ -149,7 +149,7 @@ watch(
                       >Leave out of backups · {{ r.leaveOut.join(', ') }}</small
                     >
                     <p v-if="showPhpExamples && (r.public || root === '.' || r.path.startsWith(root + '/'))" class="banner">
-                      Visitors can see these files. PHP files in it never run.
+                      {{ publicNote(r.path) }}
                     </p> </template
                   ><small v-else
                     >Starts fresh with each version and each change of variables. Not in backups.<template v-if="showPhpExamples"> Example: bootstrap/cache</template><template v-else-if="type===6"> Example: staticfiles</template></small

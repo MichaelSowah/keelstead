@@ -9,10 +9,12 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"net"
 	"net/netip"
 	"regexp"
 	"runtime"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -151,18 +153,23 @@ func (d *Docker) inspectPulled(ctx context.Context, image, ref string) (client.I
 	if err != nil {
 		return result, fmt.Errorf("%w: cannot inspect pulled image", ErrImagePull)
 	}
-	if err = verifyImage(image, result); err != nil {
+	if err = verifyImage(image, result, keptIn(ctx)); err != nil {
 		return result, fmt.Errorf("%w: %w", ErrImagePull, err)
 	}
 	return result, nil
 }
 
-func verifyImage(image string, result client.ImageInspectResult) error {
+func verifyImage(image string, result client.ImageInspectResult, kept *keeps) error {
 	if result.Os != target.OS || result.Architecture != target.Architecture {
 		return errors.New("image platform does not match this host")
 	}
-	if !imageID.MatchString(result.ID) || result.Config == nil || len(result.Config.Volumes) > 0 {
+	if !imageID.MatchString(result.ID) || result.Config == nil || kept == nil && len(result.Config.Volumes) > 0 {
 		return errors.New("missing image metadata or unsupported image volumes")
+	}
+	if kept != nil {
+		if err := site.TakesVolumes(slices.Collect(maps.Keys(result.Config.Volumes)), kept.folders, kept.uploads); err != nil {
+			return err
+		}
 	}
 	_, digest, _ := strings.Cut(image, "@")
 	if result.Descriptor != nil && result.Descriptor.Digest.String() != digest {
@@ -282,6 +289,9 @@ func (d *Docker) Create(ctx context.Context, s site.Site, env site.Environment) 
 	if err = applyContents(s, &opts); err != nil {
 		return "", err
 	}
+	if err = d.applyHome(ctx, s, &opts); err != nil {
+		return "", err
+	}
 	res, err := d.api.ContainerCreate(ctx, opts)
 	if err != nil || res.ID == "" {
 		return "", containerError(err, "cannot create candidate container")
@@ -289,7 +299,7 @@ func (d *Docker) Create(ctx context.Context, s site.Site, env site.Environment) 
 	if len(res.Warnings) != 0 {
 		return res.ID, errors.New("Docker reported warnings for candidate settings")
 	}
-	if dir != "" {
+	if dir != "" || s.Candidate.Listed() {
 		r, err := d.api.ContainerInspect(ctx, res.ID, client.ContainerInspectOptions{})
 		if err != nil {
 			return res.ID, errors.New("cannot inspect candidate before start")
@@ -454,7 +464,7 @@ func (d *Docker) Remove(ctx context.Context, s site.Site) error {
 				return errors.New("old container did not stop cleanly")
 			}
 		}
-		_, err = d.api.ContainerRemove(ctx, c.ID, client.ContainerRemoveOptions{Force: s.Candidate.Step != "draining" && s.Candidate.Step != "command"})
+		_, err = d.api.ContainerRemove(ctx, c.ID, client.ContainerRemoveOptions{Force: s.Candidate.Step != "draining" && s.Candidate.Step != "command", RemoveVolumes: s.Candidate.Listed()})
 	}
 	if err != nil && !errdefs.IsNotFound(err) {
 		return errors.New("cannot remove candidate container")

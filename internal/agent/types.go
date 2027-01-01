@@ -11,6 +11,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"net/netip"
 	"strings"
 
 	"github.com/keelstead/keelstead/internal/backup"
@@ -22,7 +23,7 @@ import (
 // an exact match to a fixed code, never the result text.
 const BackupStorageFailure = "backup storage unavailable, check disk space and backup history"
 
-const Version = "v0.6.1"
+const Version = "v0.7.1"
 const Protocol = 1
 const Socket = "/run/keelstead/agent.sock"
 const MaxInput = 1 << 20
@@ -46,7 +47,7 @@ type Request struct {
 	Baseline         string
 	Confirm          string
 	Schema           string
-	Upstream         string
+	Upstream         string // For FollowAddress it is the new address.
 	Commands         [][]string
 	CandidateID      string `json:",omitempty"`
 	EmptyFolders     bool   `json:",omitempty"`
@@ -81,7 +82,8 @@ func (r Request) Validate() error {
 	}
 	if r.Operation != "rollback" && r.EmptyFolders || r.Operation != "discard" && r.CandidateID != "" || r.Operation != "deploy" && r.Mode != "" || r.Operation != "migrate" && (r.MigrationID != "" || r.BackupConfirmed) ||
 		r.Operation != "deploy" && r.Operation != "migrate" && r.Image != "" ||
-		r.Operation != "promote" && (r.Stage != "" || r.StageRevision != 0 || r.Baseline != "" || r.Confirm != "" || r.Schema != "" || r.Upstream != "") ||
+		r.Operation != FollowAddress && r.Operation != "promote" && r.Upstream != "" ||
+		r.Operation != "promote" && (r.Stage != "" || r.StageRevision != 0 || r.Baseline != "" || r.Confirm != "" || r.Schema != "") ||
 		r.Operation != "promote" && r.Operation != "migrate" && r.Commands != nil {
 		return bad
 	}
@@ -111,6 +113,10 @@ func (r Request) Validate() error {
 		}
 	case "migrate":
 		if len(r.Commands) != 1 || !r.BackupConfirmed || r.MigrationID == "" || r.Image != "" && site.Image(r.Image) != nil {
+			return bad
+		}
+	case FollowAddress:
+		if _, err := netip.ParseAddrPort(r.Upstream); err != nil || r.ExpectedRevision < 1 {
 			return bad
 		}
 	case "promote":

@@ -755,3 +755,34 @@ func TestShown(t *testing.T) {
 		t.Fatal("no archive belongs in the repository")
 	}
 }
+
+func TestPackage(t *testing.T) {
+	x := newLab(t)
+	whole := []item{{name: "shop/"}, {name: "shop/shop.php", text: "a"}, {name: "shop/.env", text: "b"}, {name: "shop/node_modules/x.js", text: "c"},
+		{name: "shop/.DS_Store", text: "d"}, {name: "shop/test.pem", text: "-----BEGIN PRIVATE KEY-----\n"}}
+	_, _, err := x.unpack(t.Context(), zipOf(t, whole...), Options{Format: ZIP, Package: "shop"})
+	check(t, err)
+	res, _, err := x.unpack(t.Context(), zipOf(t, whole...), Options{Format: ZIP, Package: "shop"})
+	check(t, err)
+	if len(res.Files) != 5 || len(res.LeftOut) != 0 || !res.Has(".env") || !res.Has("node_modules/x.js") {
+		t.Fatal(res.Files, res.LeftOut)
+	}
+	if res, _, err = x.unpack(t.Context(), zipOf(t, item{name: "de_DE.mo", text: "x"}), Options{Format: ZIP, Package: "."}); err != nil || !res.Has("de_DE.mo") {
+		t.Fatal(err)
+	}
+	// The folder of a developer, without what a Mac adds.
+	named := append(slices.Clone(whole), item{name: "__MACOSX/shop/._shop.php", text: "m"})
+	if res, _, err = x.unpack(t.Context(), zipOf(t, named...), Options{Format: ZIP, Package: AnyPackage}); err != nil || res.Package != "shop" || !res.Has("shop.php") || res.Has(".DS_Store") {
+		t.Fatal(res.Package, err)
+	}
+	for name, items := range map[string][]item{"loose files": {{name: "shop.php", text: "a"}}, "two folders": {{name: "a/a.php", text: "a"}, {name: "b/b.php", text: "a"}}, "nothing": {{name: "__MACOSX/x", text: "m"}}} {
+		if _, _, err = x.unpack(t.Context(), zipOf(t, items...), Options{Format: ZIP, Package: AnyPackage}); err == nil {
+			t.Error("accepted", name)
+		}
+	}
+	for _, beside := range []string{"other/x.php", "shop"} {
+		if _, _, err = x.unpack(t.Context(), zipOf(t, item{name: "shop/shop.php", text: "a"}, item{name: beside, text: "b"}), Options{Format: ZIP, Package: "shop"}); err == nil {
+			t.Error("accepted", beside)
+		}
+	}
+}

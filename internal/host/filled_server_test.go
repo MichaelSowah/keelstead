@@ -75,7 +75,7 @@ func siteRows(t *testing.T, path, id string) map[string][]string {
 // What a site can have since v0.4.4, in the inventory and beside it. Schedules
 // and trash stay behind when a server is restored.
 var (
-	typeRows       = []string{"node_clients", "go_clients", "package_groups"}
+	typeRows       = []string{"node_clients", "go_clients", "package_groups", "image_sites", "proxy_sites", "site_news"}
 	protectionRows = []string{"backup_schedules", "sftp_accounts", "trash", "visitor_names"}
 
 	addedRows    = []string{"certificate_names", "certificates", "command_sets", "command_steps", "cron_jobs", "cron_pauses", "release_commands", "route_edits", "routing_versions", "shown_commands", "site_names", "site_routing"}
@@ -153,6 +153,13 @@ func fill(t *testing.T, m SiteManager, lab *routeLab, s site.Site) site.Site {
 	labSQL(t, m, "INSERT INTO go_clients(site_id) VALUES('"+s.ID+"')")
 	labSQL(t, m, "INSERT INTO package_groups(site_id,names) VALUES('"+s.ID+"','[\"web\"]')")
 	labSQL(t, m, `INSERT INTO release_start(job_id,command) VALUES('`+c.ID+`','["node","server.js"]')`)
+	// No real site has all of these. Each of them has to come and go with it.
+	labSQL(t, m, `INSERT INTO release_wordpress(job_id,version,mode,parts) VALUES('`+c.ID+`','7.2','managed','[{"name":"shop"}]')`)
+	labSQL(t, m, "INSERT INTO image_sites(site_id,overlap,clients) VALUES('"+s.ID+"',0,1)")
+	labSQL(t, m, `INSERT INTO release_image(job_id,folders) VALUES('`+c.ID+`','["/data"]')`)
+	labSQL(t, m, "INSERT INTO proxy_sites(site_id) VALUES('"+s.ID+"')")
+	labSQL(t, m, "INSERT INTO release_proxy(job_id,keep_host) VALUES('"+c.ID+"',1)")
+	labSQL(t, m, `INSERT INTO site_news(site_id,found) VALUES('`+s.ID+`','{}')`)
 	s, err = m.recorded(s.Domain)
 	must(t, err)
 	return s
@@ -273,6 +280,7 @@ func (m SiteManager) filledCopy(t *testing.T, from SiteManager, receipt, path st
 // everything that v0.4.4 adds, a backup of it opens on another server. A site
 // that is removed for good leaves nothing behind, and its neighbor stays as it is.
 func TestFilledServer(t *testing.T) {
+	ownFolders(t)
 	h := setupHostLab(t, 30)
 	cronLabOn(t, h, site.Site{})
 	m, key := h.SiteManager, h.key
@@ -296,7 +304,7 @@ func TestFilledServer(t *testing.T) {
 	a, stop := labAgent(t, m)
 	a.call("pause", "", nil)
 	stop()
-	for _, schema := range []int{31, 32, 33, 34, 35, 36, 37, 38} {
+	for _, schema := range []int{31, 32, 33, 34, 35, 36, 37, 38, 39} {
 		r, _, _ := openBackup(t, m, key, "")
 		must(t, upgradeInventory(t, t.Context(), m, schema, r.ID))
 		for id, before := range old {
@@ -312,6 +320,15 @@ func TestFilledServer(t *testing.T) {
 
 	shop, near = fill(t, m, lab, shop), fill(t, m, lab, near)
 	inv, _ := m.filled(t, shop.ID)
+	// Only a PHP site can be WordPress.
+	blog, err := m.Create(site.Spec{Domain: "blog.test", Type: "php", Health: "/", Port: 8080})
+	must(t, err)
+	labSQL(t, m, "INSERT INTO wordpress(site_id,mode,network,updates,administrator) VALUES('"+blog.ID+"','managed',0,1,'owner')")
+	blog, err = m.recorded(blog.Domain)
+	must(t, err)
+	if blog.WordPress != (site.WordPress{Mode: "managed", Updates: true, Administrator: "owner"}) {
+		t.Fatalf("%+v", blog.WordPress)
+	}
 	accepted := []netip.Prefix{netip.MustParsePrefix("103.21.244.0/22"), netip.MustParsePrefix("2400:cb00::/32")}
 	acceptNetworks(t, m, accepted)
 	r, _, data := openBackup(t, m, key, "")
@@ -331,6 +348,9 @@ func TestFilledServer(t *testing.T) {
 		if len(restored[name]) != 1 {
 			t.Error("a restored server lost", name)
 		}
+	}
+	if len(siteRows(t, target.host.database(), blog.ID)["wordpress"]) != 1 {
+		t.Error("a restored server lost its WordPress")
 	}
 	if len(restored["visitor_names"]) != 1 || len(restored["sftp_accounts"]) != 1 || len(restored["backup_schedules"])+len(restored["trash"]) != 0 || openVisitor(t, target, shop) != visitorHash {
 		t.Error("restored protection:", restored)
@@ -354,18 +374,19 @@ func TestFilledServer(t *testing.T) {
 	one, _, data := openBackup(t, m, key, shop.Domain)
 	path := filepath.Join(t.TempDir(), "site.tar")
 	must(t, os.WriteFile(path, data, 0600))
-	empty, _, _ := deploymentLabKey(t, 38)
+	empty, _, _ := deploymentLabKey(t, 39)
 	empty.connect = m.connect
 	for account, server := range map[string]SiteManager{"shop": target, "": empty} {
 		server.filledCopy(t, m, one.ID, path, shop, account)
 	}
 	older, _, _ := deploymentLabKey(t, 34)
 	older.connect = m.connect
-	if _, err = older.RestoreSite(t.Context(), one.ID, path, "copy.test", "", bytes.NewReader(read(t, m.host.key()))); !errors.Is(err, site.GoUpgrade) || !strings.Contains(err.Error(), "--to=35 first") {
+	if _, err = older.RestoreSite(t.Context(), one.ID, path, "copy.test", "", bytes.NewReader(read(t, m.host.key()))); !errors.Is(err, site.ImageUpgrade) || !strings.Contains(err.Error(), "--to=35 first") {
 		t.Fatal(err)
 	}
 
 	must(t, m.Delete(t.Context(), shop.Domain, Confirmation(shop)))
+	must(t, m.Delete(t.Context(), blog.Domain, Confirmation(blog)))
 	x := crashPurger(m)
 	r, _, _ = openBackup(t, m, key, "")
 	nearInv, nearAct := m.filled(t, near.ID)
@@ -374,6 +395,13 @@ func TestFilledServer(t *testing.T) {
 	state, err := x.confirm(t.Context(), shop.ID, check.Token, approvePurge)
 	must(t, err)
 	if state.Finished == "" {
+		t.Fatal(state)
+	}
+	check, err = x.check(t.Context(), blog.ID, r.ID)
+	must(t, err)
+	state, err = x.confirm(t.Context(), blog.ID, check.Token, approvePurge)
+	must(t, err)
+	if state.Finished == "" || len(siteRows(t, m.host.database(), blog.ID)["wordpress"]) != 0 {
 		t.Fatal(state)
 	}
 	left := siteRows(t, m.host.database(), shop.ID)

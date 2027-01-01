@@ -69,7 +69,7 @@ func Doctor() []Check {
 		checks = append(checks, Sites().sftpHealth()...)
 	}
 	checks = append(checks, Services()...)
-	return append(checks, Check{"Connections during route changes", reloadReady(reloadPath, reloadLive)}, composerHealth(), uvHealth(pythonProgramPath),
+	return append(checks, Check{"Connections during route changes", reloadReady(reloadPath, reloadLive)}, composerHealth(), uvHealth(pythonProgramPath), wordpressHealth(wordpressProgramPath),
 		Check{"Time synchronisation", clockHealth(kernelClockError)})
 }
 

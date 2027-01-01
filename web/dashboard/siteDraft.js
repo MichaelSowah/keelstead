@@ -1,6 +1,7 @@
 import { programFor, reserved, packageGroups } from './programs.js'
 import { list } from './commands.js'
-import { writableRows } from './project.js'
+import {english} from './wordpress.js'
+import { writableRows, wordpressFolders } from './project.js'
 // Pure form state and validation, shared by the console and the design review.
 import { types } from './data.js'
 import { nameProblem } from './database.js'
@@ -15,7 +16,7 @@ export const choices = [
   ['Reverse proxy', 4, 'Forward to an existing service'],
   ['Python', 6, 'ASGI or WSGI application']
 ]
-const readiness = { 1: 'go', 2: 'static', 5: 'node', 6: 'python' }
+const readiness = { 1: 'go', 2: 'static', 3: 'docker', 4: 'proxy', 5: 'node', 6: 'python' }
 export function unavailableNote(flow, type) {
   const key = readiness[type]
   return key && !flow[key + 'Ready'] ? flow[key + 'Note'] || 'Not connected yet' : ''
@@ -29,7 +30,7 @@ export function typeIntroduction(flow) {
     : new Intl.ListFormat('en-GB', { type: 'disjunction' }).format(names)
   return 'Choose ' + ready + '. Unconnected site types are marked below.'
 }
-export const sources = { git: 'Repository', files: 'Upload files', image: 'Docker image', proxy: 'Upstream' }
+export const sources = { wordpress: 'New WordPress', git: 'Repository', files: 'Upload files', image: 'Docker image', proxy: 'Upstream' }
 export const databaseNames = [
   'DATABASE_URL',
   'DB_URL',
@@ -47,7 +48,7 @@ export const isWordPress = (f) => f.type === 0 && ['WordPress', 'WooCommerce'].i
 export const previewAddress = () => 'site-' + crypto.randomUUID().slice(0, 8) + '.localhost:9443'
 
 // The engine and name belong to sites whose database Keelstead creates.
-export const namedDatabase = f => [0,5,6].includes(f.type) || (f.type===1 && f.source==='files')
+export const namedDatabase = f => [0,3,5,6].includes(f.type) || (f.type===1 && f.source==='files')
 const choosesDatabase = (f) => namedDatabase(f) && f.database && !isWordPress(f)
 export function databaseNameProblem(f) {
   const name = choosesDatabase(f) ? f.databaseName.trim() : ''
@@ -59,13 +60,14 @@ export function databaseNameProblem(f) {
 export const programNames = ['NODE_ENV', 'PORT', 'HOST', 'HOSTNAME']
 // Sample the names expected from the setup review. Never put values in the summary.
 export function suppliedNames(f) {
-  if (f.type === 2) return []
+  if ([2, 4].includes(f.type)) return []
   const names = new Set(f.vars.map((v) => v.name))
   const result = isLaravel(f)
     ? laravelNames.filter((name) => name !== 'APP_KEY' || f.keyMode === 'generate')
     : []
   if (f.type === 5 && f.source === 'files') result.push(...programNames)
   if (f.type === 1 && fromFiles(f)) result.push('PORT','HOST','GOMEMLIMIT')
+  if (f.source === 'wordpress') result.push('WORDPRESS_KEY', 'APP_URL')
   if (f.type === 6 && fromFiles(f)) result.push(...programFor(f.type).managed, 'PYTHONUNBUFFERED', 'PYTHONDONTWRITEBYTECODE')
   const keys = namedDatabase(f) && (isWordPress(f) || f.databaseEngine==='mysql') ? [...databaseNames,'DB_SOCKET'] : databaseNames
   if (f.database && !keys.some((name) => names.has(name)))
@@ -92,32 +94,50 @@ export function valueError(name, value) {
 // A site whose files Keelstead checks and runs on its own image.
 export const fromFiles = (f) => ([0, 2, 6].includes(f.type) && ['git', 'files'].includes(f.source)) || ([1,5].includes(f.type) && f.source === 'files')
 
+// Keep the draft intact when switching back to a project. New WordPress
+// doesn't run the project's commands or accept its variable values.
+export function submissionDraft(form) {
+  return form.source==='wordpress' ? {...form,vars:[],commandSet:undefined} : form
+}
+
 // The creation request. The server accepts exactly these fields. Given is the
 // digest of the image, or the check of the files.
 export function setupRequest(f, given) {
+  f=submissionDraft(f)
   if(f.type===2) return {
     type:'static', preparedId:given, folder:f.root, spa:f.spa,
     ...(f.private?{access:'private',address:f.previewAddress.split(':')[0]}:{access:'public',domain:f.domain}),
     dailyBackup:f.daily?'02:00':''
   }
+  const open = f.private ? { access: 'private', address: f.previewAddress.split(':')[0] } : { access: 'public', domain: f.domain }
+  if (f.type === 4) return {
+    type: 'proxy', ...open, upstream: f.upstream.trim(), ...(given && { upstreamAddress: given }), healthPath: f.health, follow: !!f.follow,
+    ...(f.customPreserve && { keepHost: !!f.preserve }), dailyBackup: f.daily ? '02:00' : ''
+  }
   const laravel = isLaravel(f)
+  const newWordPress = f.source === 'wordpress'
   const plain = ({ text, limit }) => ({ text, limit })
   const saved = f.commandSet && list(f.commandSet)
   return {
     type: f.type === 5 ? 'node' : types[f.type][0].toLowerCase(),
-    ...(programFor(f.type) ? (fromFiles(f) ? { startCommand:f.startCommand.trim() } : {}) : {preset: f.preset.toLowerCase()}),
+    ...(programFor(f.type) && fromFiles(f) && { startCommand: f.startCommand.trim() }),
+    ...(f.type === 0 && { preset: f.preset.toLowerCase() }),
+    // Without a command the image starts with its own.
+    ...(f.type === 3 && { writableFolders: f.kept.map((path) => ({ path, kind: 'kept', leaveOut: [] })), ...(f.customStart && f.startCommand.trim() && { startCommand: f.startCommand.trim() }) }),
     ...(f.type === 6 && fromFiles(f) && { packageGroups: packageGroups(f.packageGroups), pythonVersion: f.version }),
-    ...(f.private
-      ? { access: 'private', address: f.previewAddress.split(':')[0] }
-      : { access: 'public', domain: f.domain }),
-    ...(fromFiles(f)
+    ...open,
+    ...(newWordPress ? { preparedId: given, wordpress: {
+      title: f.wpTitle.trim(), administrator: f.wpAdmin.trim(), email: f.wpEmail.trim(), password: '',
+      language: f.wpLanguage === english.value ? '' : f.wpLanguage, mode: f.wpMode.toLowerCase(), network: f.multi
+    } } : fromFiles(f)
       ? { preparedId: given, writableFolders: writableRows(f.folders) }
       : { [f.source]: sourceName(f), digest: given }),
     port: Number(f.port),
     healthPath: f.health,
-    folder: f.root,
+    folder: newWordPress ? '.' : f.root,
     memoryMiB: Number(f.memory),
     database: f.database,
+    ...(isWordPress(f) && f.database && { databaseEngine: 'mysql' }),
     ...(choosesDatabase(f) && {
       ...(f.databaseEngine === 'mysql' && { databaseEngine: 'mysql' }),
       ...(f.databaseName.trim() && { databaseName: f.databaseName.trim() })
@@ -172,6 +192,8 @@ export function siteDraft(previewAddress) {
     scheduler: false,
     vars: [],
     spa: false,
+    wpMode: 'Standard',
+    wpLanguage: english.value,
     wpTitle: 'My site',
     wpAdmin: 'editor',
     wpEmail: '',
@@ -199,7 +221,7 @@ export function fillAgain(f, saved) {
 }
 
 export function sourceName(f) {
-  return { git: f.repository??f.repo, files: f.file, image: f.image, proxy: f.upstream }[f.source]?.trim()
+  return { wordpress: sources.wordpress, git: f.repository??f.repo, files: f.file, image: f.image, proxy: f.upstream }[f.source]?.trim()
 }
 
 export function selectPreset(f, preset) {
@@ -208,7 +230,8 @@ export function selectPreset(f, preset) {
     f.keyMode = 'generate'
     f.keyValue = ''
   }
-  if (!f.customHealth) f.health = preset === 'Laravel' ? '/up' : '/health'
+  if (!f.customHealth) f.health = isWordPress(f) ? '/wp-login.php' : preset === 'Laravel' ? '/up' : '/health'
+  if (isWordPress(f) && fromFiles(f) && !f.customFolders) f.folders = wordpressFolders()
 }
 
 export function selectType(f, name, version) {
@@ -217,6 +240,7 @@ export function selectType(f, name, version) {
   if (f.choice !== name) {
     Object.assign(f, {
       choice: name,
+      multi: false,
       type,
       version: version || (type === 1 ? '' : types[type][3]),
       source: [1,5].includes(type) ? 'files' : type === 4 ? 'proxy' : type === 3 ? 'image' : 'git',
@@ -228,10 +252,13 @@ export function selectType(f, name, version) {
     Object.assign(f,{customPreset:false,customRoot:false,customHealth:false,customCommands:false,customVersion:false,customFolders:false})
     delete f.commandSet
     delete f.savedFileCommands
+    if(type===4)Object.assign(f,{preserve:false,customPreserve:false,follow:false})
+    if(type===3) Object.assign(f,{kept:[],customKept:false,customPort:false,startCommand:'',customStart:false})
     if(type===2) Object.assign(f,{private:false,spa:false,customSpa:false,root:''})
     if(programFor(type)) Object.assign(f,{startCommand:'',customStart:false,packageGroups:''})
     if (!f.customPort) f.port = type === 5 ? 3000 : 8080
     selectPreset(f, 'Generic PHP')
+    if(type===4)f.health='/'
   }
   return true
 }
@@ -249,8 +276,13 @@ export function validateDraft(f, checkDomain) {
     const error = checkDomain(f.domain)
     if (error) return error
   }
+  f = submissionDraft(f)
   if (!sourceName(f)) return 'Choose a source for your site.'
   if (f.source === 'proxy') return upstreamError(f.upstream)
+  if (f.source === 'wordpress') {
+    if (!f.wpTitle.trim()) return 'Enter a site title.'
+    if (!/^(?=.*[A-Za-z])[A-Za-z0-9_][A-Za-z0-9 _.@-]{0,59}$/.test(f.wpAdmin.trim())) return 'Use a name with a letter in it, from letters, digits, spaces and _ . @ - for the administrator, up to 60 characters.'
+  }
   if (f.source === 'files' && !/\.zip$/i.test(f.file)) return 'Choose a ZIP archive.'
   if (f.source === 'git' && !/^(https:\/\/[^/@\s]+\/)?[\w.-]+\/[\w./-]+$/.test(sourceName(f)))
     return 'Enter a repository URL or owner/repository without credentials.'

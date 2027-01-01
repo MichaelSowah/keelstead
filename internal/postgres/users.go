@@ -194,7 +194,7 @@ func AddUser(ctx context.Context, d site.Database, u site.DatabaseUser, verifier
 		// it they have no rights, and what they make belongs to that role.
 		as := owner
 		if u.Role == site.UserSecond {
-			as = quoted(d.Role(false))
+			as = quoted(d.Role(d.Owns))
 			// It serves the site for a moment, so it has the same room.
 			fmt.Fprintf(&q, "ALTER ROLE %s CONNECTION LIMIT -1;\n", name)
 		}
@@ -217,7 +217,7 @@ func CheckUser(ctx context.Context, d site.Database, u site.DatabaseUser, passwo
 	case site.UserMigration:
 		want = d.Role(true)
 	case site.UserSecond:
-		want = d.Role(false)
+		want = d.Role(d.Owns)
 	}
 	for range 5 {
 		out, err := sql(ctx, d.Physical(), u.Name, password, "SELECT pg_catalog.concat(session_user,' ',current_user);")
@@ -373,8 +373,15 @@ func SetUserPassword(ctx context.Context, d site.Database, u site.DatabaseUser, 
 }
 
 // SetOwnerPassword changes the password of the login that runs migrations.
+// Its own settings go as well: whoever knew the old password could make some.
 func SetOwnerPassword(ctx context.Context, d site.Database, password string) error {
-	return ownPassword(ctx, d, true, password)
+	if err := ownPassword(ctx, d, true, password); err != nil {
+		return err
+	}
+	if _, err := sql(ctx, "postgres", "postgres", "", fmt.Sprintf("BEGIN;\nALTER ROLE %[1]s RESET ALL;\nALTER ROLE %[1]s IN DATABASE %[2]s RESET ALL;\nCOMMIT;", quoted(d.Role(true)), quoted(d.Physical()))); err != nil {
+		return errors.Join(errors.New("cannot reset the owner's settings"), err)
+	}
+	return nil
 }
 
 // SetApplicationPassword changes the application's password. The site must

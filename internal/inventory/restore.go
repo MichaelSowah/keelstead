@@ -205,6 +205,9 @@ func suspendFiles(tx *sql.Tx, version int) error {
 		return nil
 	}
 	_, err := tx.Exec("UPDATE file_command_sets SET approved=0; DELETE FROM prepared_files; DELETE FROM file_command_runs; UPDATE release_files SET key='',contents=''")
+	if err == nil && version >= AppsSchemaVersion {
+		_, err = tx.Exec("UPDATE release_image SET key='',contents=''")
+	}
 	return err
 }
 
@@ -303,11 +306,15 @@ func (s *Store) RestoreBinding(item site.Site, c site.Candidate) error {
 	if err = change(tx, "UPDATE local_images SET image_id=? WHERE job_id=?", c.ImageID, c.ID); err != nil {
 		return err
 	}
-	if c.FromFiles() {
+	if c.HasContents() {
 		if _, err = c.SavedContents(); err != nil {
 			return err
 		}
-		if err = change(tx, "UPDATE release_files SET key=?,contents=? WHERE job_id=?", c.Tree.Key, c.Tree.Contents, c.ID); err != nil {
+		table := "release_files"
+		if c.Listed() {
+			table = "release_image"
+		}
+		if err = change(tx, "UPDATE "+table+" SET key=?,contents=? WHERE job_id=?", c.Tree.Key, c.Tree.Contents, c.ID); err != nil {
 			return err
 		}
 	}

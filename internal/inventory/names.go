@@ -145,7 +145,7 @@ func (s *Store) StartingAddress(item site.Site, candidate, saved string) (string
 
 // OwnOrigin reports whether the site itself is a proxy to this name.
 func (s *Store) OwnOrigin(item site.Site, name string) (own bool, err error) {
-	err = s.db.QueryRow("SELECT EXISTS(SELECT 1 FROM origins WHERE site_id=? AND url='https://'||?)", item.ID, name).Scan(&own)
+	err = s.db.QueryRow("SELECT EXISTS(SELECT 1 FROM origins WHERE site_id=?1 AND (url='https://'||?2 OR url LIKE 'https://'||?2||':%'))", item.ID, name).Scan(&own)
 	return own, err
 }
 

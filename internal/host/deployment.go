@@ -142,9 +142,19 @@ func (m SiteManager) deploymentPlan(ctx context.Context, db *inventory.Store, s 
 	var p management.DeploymentPlan
 	const invalid = agent.Refusal("invalid")
 	const stale = agent.Refusal("stale_plan")
-	pushed := op == "update" && in.Pushed && isCopy(s)
+	// Beside CI only changes of WordPress go online in a copy with one request.
+	pushed := false
+	if op == "update" && isCopy(s) {
+		own, e := m.changesWordPress(ctx, db, s, in.Prepared)
+		if e != nil {
+			return p, e
+		}
+		if pushed = in.Pushed || own; own && in.Backup {
+			return p, invalid // Nobody makes a backup of a copy.
+		}
+	}
 	stage := management.ExpiryAction(op) || op == copyAction || op == "stage-retire" || management.StageVerb(op) != op
-	if s.Recovery && op != "publish" || (!stage && !pushed && s.EnvironmentName != "production" && !((management.ConfigAction(op) || op == management.RoutingApply || op == management.SaveProtection || op == management.SaveCache || op == management.SaveCommands || management.CronAction(op) || management.FolderAction(op) || management.CIAction(op) || management.SFTPAction(op)) && s.EnvironmentName == "staging")) || !management.DeploymentAction(op) {
+	if s.Recovery && op != "publish" || (!stage && !pushed && s.EnvironmentName != "production" && !((management.ConfigAction(op) || op == management.RoutingApply || op == management.SaveProtection || op == management.SaveCache || op == management.SaveCommands || management.CronAction(op) || management.FolderAction(op) || management.CIAction(op) || management.SFTPAction(op) || op == management.WordPressPassword) && s.EnvironmentName == "staging")) || !management.DeploymentAction(op) {
 		return p, invalid
 	}
 	if v, e := db.BackupSchema(); e != nil || v < inventory.PurgeSchemaVersion {
@@ -154,6 +164,7 @@ func (m SiteManager) deploymentPlan(ctx context.Context, db *inventory.Store, s 
 		return m.continueReview(ctx, db, s, b, in)
 	}
 	p = management.DeploymentPlan{Action: op, Domain: s.Domain, Type: s.Type, Revision: s.Revision, Health: s.Health, Config: s.Config, Repository: s.Repository, Visibility: s.Mode, Release: releaseDigest(s.Active)}
+	p.Interrupts = restarts(op, in) && interrupts(s, s.Active)
 	if management.ExpiryAction(op) {
 		prod, pair, e := stagePair(ctx, db, s, "stage-retire")
 		if e != nil {
@@ -203,6 +214,12 @@ func (m SiteManager) deploymentPlan(ctx context.Context, db *inventory.Store, s 
 	}
 	if op == management.SaveFolders {
 		return m.foldersPlan(ctx, db, s, b, p, in)
+	}
+	if management.WordPressAction(op) {
+		return m.wordpressPlan(db, s, b, p, op, in)
+	}
+	if op == management.SaveOverlap {
+		return overlapPlan(s, b, p, in)
 	}
 	if op == management.DeleteFolder {
 		return m.deleteFolderPlan(ctx, db, s, b, p, in)
@@ -273,6 +290,7 @@ func (m SiteManager) deploymentPlan(ctx context.Context, db *inventory.Store, s 
 		return planHash("deployment/v1", b, candidate, in, s.Spec, s.Repository, s.Active, s.Candidate, s.Stopped, s.Mode, s.Uploads, procs, source, s.MemoryLimit())
 	}
 	var o site.Origin
+	host := s.Active.Host
 	switch op {
 	case "memory":
 		if s.ValidateMemory(in.Memory) != nil {
@@ -286,6 +304,9 @@ func (m SiteManager) deploymentPlan(ctx context.Context, db *inventory.Store, s 
 			return p, e
 		}
 	case "runtime":
+		if in.Proxy != nil {
+			return m.proxyReview(ctx, db, s, p, in, digest)
+		}
 		var e error
 		if o, e = m.runtimeReview(ctx, db, s, &p, in); e != nil {
 			return p, e
@@ -310,13 +331,16 @@ func (m SiteManager) deploymentPlan(ctx context.Context, db *inventory.Store, s 
 		if p.CommandsChanged, e = commandsChanged(db, s); e != nil {
 			return p, e
 		}
+		if s.Type == "proxy" {
+			o, p.Exposes = s.Active.Origin, exposes(setupMode(in.Address), s.Active.Origin)
+		}
 	case "approve-origin":
 		if s.Type != "proxy" || s.Candidate.Open() {
 			return p, invalid
 		}
-		origins, e := site.ResolveOrigins(ctx, s.Domain, in.Origin)
+		origins, e := m.newUpstreams(ctx, db, s, in.Origin)
 		if e != nil {
-			return p, invalid
+			return p, folderRefusal(e)
 		}
 		p.Previous, e = db.PreviousOriginAddress(s, in.Origin)
 		if e != nil {
@@ -330,7 +354,10 @@ func (m SiteManager) deploymentPlan(ctx context.Context, db *inventory.Store, s 
 		if db.ReviewOrigin(s, o) != nil {
 			return p, stale
 		}
-		return p, m.checkLocalOrigin(ctx, db, o)
+		if o.Plain() {
+			return p, m.checkLocalOrigin(ctx, db, o)
+		}
+		return p, nil
 	case "approve-repository":
 		if !s.Container() || site.Repository(in.Repository) != nil {
 			return p, invalid
@@ -396,6 +423,17 @@ func (m SiteManager) deploymentPlan(ctx context.Context, db *inventory.Store, s 
 			p.StartChange = startChange(owner.Active, next)
 			p.CurrentCode, p.TargetCode = m.codeOf(s.Active), m.codeOf(next)
 			_, in.Digest, _ = strings.Cut(next.Image, "@")
+		} else if s.Container() {
+			next.Image = s.Repository + "@" + in.Digest
+			if e := m.nextImage(db, s, owner, &next, &p); e != nil {
+				return p, e
+			}
+			if e := canWait(ctx, s, next); e != nil && !stage {
+				return p, e
+			}
+			if e := reviewOneGo(db, s, next, &p); e != nil {
+				return p, e
+			}
 		}
 		if e := checkFolderChoice(db, s, next); e != nil {
 			return p, e
@@ -413,7 +451,10 @@ func (m SiteManager) deploymentPlan(ctx context.Context, db *inventory.Store, s 
 				return p, stale
 			}
 			next.Serving = site.Serving{Health: in.Health}
-			p.Release = o.Digest(s.As(next).Health)
+			if next.Host, e = forwardHost(db, s, o); e != nil {
+				return p, folderRefusal(e)
+			}
+			host, p.Release = next.Host, next.Forwards(o, s.As(next).Health).Digest
 		} else {
 			if !s.Container() || in.Digest == "" || s.Allows(s.Repository+"@"+in.Digest) != nil {
 				return p, invalid
@@ -436,6 +477,14 @@ func (m SiteManager) deploymentPlan(ctx context.Context, db *inventory.Store, s 
 		if in.Folder != nil || in.SPA != nil {
 			return p, invalid
 		}
+		if r, _, direct, e := m.preparedParts(ctx, db, s, in.Prepared); e != nil {
+			return p, e
+		} else if direct {
+			if e = m.reviewParts(db, s, in, r, &p); e != nil {
+				return p, e
+			}
+			break
+		}
 		if in.Prepared == "" && s.Active.FromFiles() {
 			return p, folderRefusal(site.FilesOnly)
 		}
@@ -453,12 +502,27 @@ func (m SiteManager) deploymentPlan(ctx context.Context, db *inventory.Store, s 
 			if e != nil {
 				return p, e
 			}
+			if f.record.Mode != "" {
+				// Each of these can change the database as well.
+				if !in.Backup && !isCopy(s) {
+					return p, invalid
+				}
+				if f.record.Mode != s.WordPress.Mode {
+					p.WordPressMode = f.record.Mode
+				}
+			}
 			next.Image, next.Tree, image = f.image.Image, f.tree, f.image.Image
 			p.StartChange = startChange(s.Active, next)
 			p.CurrentCode, p.TargetCode = m.codeOf(s.Active), m.codeOf(next)
 		}
 		if e := updateReview(s, image); e != nil {
 			return p, e
+		}
+		if in.Prepared == "" {
+			next.Image = image
+			if e := m.nextImage(db, s, s, &next, &p); e != nil {
+				return p, e
+			}
 		}
 		if in.Backup || in.Migrate {
 			if e := wholeDatabases(s); e != nil {
@@ -544,8 +608,7 @@ func (m SiteManager) deploymentPlan(ctx context.Context, db *inventory.Store, s 
 			return p, e
 		}
 		if s.Type == "proxy" {
-			o, e = db.Approved(s, next.Origin.URL)
-			if e != nil || o != next.Origin {
+			if o = next.Origin; db.Approves(s, next.Candidate) != nil {
 				return p, stale
 			}
 		}
@@ -553,6 +616,9 @@ func (m SiteManager) deploymentPlan(ctx context.Context, db *inventory.Store, s 
 			return p, e
 		}
 		p.StartChange = startChange(s.Active, next.Candidate)
+		if e := reviewOneGo(db, s, next.Candidate, &p); e != nil {
+			return p, e
+		}
 	case "discard", "activate":
 		c := s.Candidate
 		if !c.Open() || c.ID != in.Candidate || c.ID == s.Active.ID {
@@ -588,21 +654,20 @@ func (m SiteManager) deploymentPlan(ctx context.Context, db *inventory.Store, s 
 				return p, e
 			}
 			if s.Type == "proxy" {
-				var e error
-				o, e = db.Approved(s, c.Origin.URL)
-				if e != nil || o != c.Origin {
+				o, host = c.Origin, c.Host
+				if db.Approves(s, c) != nil {
 					return p, stale
 				}
-				if p.Visibility == "public" && strings.HasPrefix(o.URL, "http://") {
-					p.Publish = true
-				}
+				p.Publish = p.Publish || exposes(p.Visibility, o)
 			}
 		}
 	default:
 		return p, invalid
 	}
-	if e := m.checkLocalOrigin(ctx, db, o); e != nil {
-		return p, e
+	if o != (site.Origin{}) {
+		if e := m.checkUse(ctx, db, site.Candidate{Origin: o, Host: host}); e != nil {
+			return p, e
+		}
 	}
 	p.Origin, p.Address = o.URL, o.Address
 	p.Plan = digest(p)

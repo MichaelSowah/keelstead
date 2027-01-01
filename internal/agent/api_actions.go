@@ -92,6 +92,14 @@ func validSealed(r Request, actor string) bool {
 				sel.Token = &token
 			}
 		}
+		if r.Operation == management.WordPressPassword {
+			// Nor is the password.
+			if !backup.ValidID(sel.Draft) || !sel.WithToken || sel.AdminPassword != nil {
+				return false
+			}
+			any := "xxxxxxxxxxxx"
+			sel.Draft, sel.WithToken, sel.AdminPassword = "", false, &any
+		}
 		if r.Operation == management.SaveProtection {
 			if !backup.ValidID(sel.Draft) || !management.ValidLogins(sel.Logins) {
 				return false

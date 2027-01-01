@@ -139,6 +139,12 @@ func (c Caddy) verifyPrivate(ctx context.Context, s site.Site) error {
 			return errors.New("unexpected response from the private site")
 		}
 	}
+	if !s.Stopped && s.Type == "proxy" {
+		// Caddy would ask the service the same way, behind the guard.
+		if err := s.Active.ProbeForward(ctx, s); err != nil {
+			return err
+		}
+	}
 	m, err := readManagement(c.policy)
 	if err != nil || !m.Enabled() {
 		return err

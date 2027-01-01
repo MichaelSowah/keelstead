@@ -126,6 +126,26 @@ Build the selected PHP version into the image. Configure the app to read [Postgr
 
 Tested with Laravel 10.50.5, 12.77.0 and 13.49.0 on PHP 8.4.
 
+### WordPress
+
+**New in v0.7.1, needs inventory schema 39 and MySQL.** WordPress is a preset of PHP. The dashboard asks for the domain, the title and the administrator. Keelstead fetches WordPress from wordpress.org, compares its files with the checksums there and installs it. `wp-config.php` holds no secret: it reads the database, keys and address from the variables of the site.
+
+**A site has one of two modes.** WordPress itself is locked in both, and so is the editor for PHP files. Keelstead installs security releases of WordPress by itself, unless you switch that off.
+
+| | Standard, the default | Managed |
+| --- | --- | --- |
+| Install plugins and themes in wp-admin | Yes | No |
+| Install them in **Settings → WordPress** | Yes | Yes |
+| Going back after a change | Restore the backup made before it | **Roll back** returns the code, not the database |
+
+- **A change of the mode** needs your password and takes a backup first. If a step fails, the site stays as it was.
+- **In Managed a plugin cannot write into its own folder.** If one tries, wp-admin names the folder. Change to Standard if it must.
+- **A staging copy** can have a full copy of the database, with your password. It sends no mail, runs no cron and reaches no other server. Changes in staging never replace orders or customers of the live site.
+- **A new address** is replaced in the whole database, after a backup.
+- **A project with its own WordPress** from GitHub, CI or a ZIP has no modes and changes only in the project.
+
+**Log in to WordPress** on the Overview page opens wp-admin without the password of WordPress. With several administrators it asks once which one, and your browser remembers it. [How it is protected](SECURITY.md#wordpress).
+
 ## Saved commands
 
 **New in v0.4.4.** A PHP, Go, Node.js or Docker site can save one migration and up to ten deploy commands. Keelstead runs them with every new version, so nobody has to remember them. They need [inventory schema 32](CLI.md#inventory-schema-32).
@@ -343,6 +363,8 @@ keelstead site status service.example.com
 CANDIDATE=$(keelstead site status service.example.com | awk '/^Candidate:/ {print $2}')
 keelstead site activate service.example.com --candidate="$CANDIDATE" --public --expected-revision=0
 ```
+
+**Its database.** A Docker site from **Add site** has all rights inside its own database, because many finished applications make their tables when they start. It reaches no other database. A site registered in the terminal keeps the usual login, which can change data but no tables.
 
 ### Reverse Proxy
 

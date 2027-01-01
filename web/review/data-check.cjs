@@ -79,9 +79,12 @@ async function exercise(browser, width) {
     await open(id + '/overview')
     await click('Deploy')
     const submit = button('Deploy update')
+    // A Docker site first reads the image.
+    const image = p.getByLabel('Release image')
+    if (await image.count()) await image.fill('example/demo:1')
     assert(await submit.isDisabled())
     // A migration always needs a backup, so its box is free only without one.
-    const backup = p.getByRole('checkbox', { name: 'Back up first' })
+    const backup = p.getByRole('checkbox', { name: /^Back up (first|the site before updating)$/ })
     for (const m of await p.getByRole('checkbox', { name: /^Migration · / }).all()) if (await m.isChecked()) await m.click()
     assert(await submit.isDisabled())
     await backup.click()

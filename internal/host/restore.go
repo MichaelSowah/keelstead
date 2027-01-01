@@ -19,6 +19,7 @@ import (
 	"github.com/keelstead/keelstead/internal/agent"
 	"github.com/keelstead/keelstead/internal/backup"
 	"github.com/keelstead/keelstead/internal/database"
+	"github.com/keelstead/keelstead/internal/engine"
 	"github.com/keelstead/keelstead/internal/inventory"
 	"github.com/keelstead/keelstead/internal/routing"
 	"github.com/keelstead/keelstead/internal/site"
@@ -324,10 +325,10 @@ func (m SiteManager) checkPayload(ctx context.Context, db *inventory.Store, tmp 
 			if err != nil {
 				return err
 			}
-			if o != s.Active.Origin || !strings.HasPrefix(o.URL, "http://127.0.0.1:") {
+			if o != s.Active.Origin || !o.Local() {
 				return errors.New("private restore requires the approved loopback test origin")
 			}
-			return o.Probe(ctx, s)
+			return m.probeRecovered(ctx, db, s)
 		}
 		return nil
 	}
@@ -436,7 +437,7 @@ func (m SiteManager) installRestore(ctx context.Context, db *inventory.Store, sn
 			if images[image] != "" {
 				continue
 			}
-			id, err := d.Pull(withLogins(ctx, db, key), image)
+			id, err := d.Pull(withLogins(engine.Keeping(ctx, s, rev.Release), db, key), image)
 			if err != nil {
 				// The login in an old backup may have expired. An image that
 				// someone put on this server by hand is as good.
@@ -531,6 +532,11 @@ func (m SiteManager) installRestore(ctx context.Context, db *inventory.Store, sn
 		}
 		if e = m.requireServices(); e != nil {
 			return stopped, e
+		}
+		if s.StopsFirst(s.Candidate) {
+			if _, e = d.CheckFolder(ctx, s); e != nil {
+				return stopped, e
+			}
 		}
 		off, e := m.openRestored(ctx, db, &s, env)
 		if e != nil {

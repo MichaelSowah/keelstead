@@ -31,13 +31,20 @@ func (m SiteManager) SeedStage(ctx context.Context, source, target, baseline, ma
 	if err != nil {
 		return
 	}
-	return m.seed(ctx, source, target, baseline, raw, confirm, false)
+	return m.seed(ctx, source, target, baseline, raw, confirm, false, false)
 }
 
-func (m SiteManager) seed(ctx context.Context, source, target, baseline string, raw []byte, confirm string, queued bool) (token string, err error) {
-	rules, err := database.ParseMask(raw)
-	if err != nil {
-		return
+// seed makes a staging copy with the data of production. A full copy takes no
+// rules, and only a queued request for a WordPress site can ask for one.
+func (m SiteManager) seed(ctx context.Context, source, target, baseline string, raw []byte, confirm string, queued, full bool) (token string, err error) {
+	if full && (!queued || raw != nil) {
+		return "", errors.New("a full copy has no rules")
+	}
+	var rules database.Mask
+	if !full {
+		if rules, err = database.ParseMask(raw); err != nil {
+			return
+		}
 	}
 	l := m.host
 	err = m.inventoryContext(asCaller(ctx, exclusive), true, func(live *inventory.Store, h inventory.Server) error {
@@ -50,6 +57,9 @@ func (m SiteManager) seed(ctx context.Context, source, target, baseline string, 
 		}
 		if prod.ServerID != h.ID || prod.Isolated() || prod.Database.State != "complete" || prod.Provisioning() || prod.Candidate.Open() {
 			return errors.New("expected a settled production site with a managed database")
+		}
+		if full && prod.WordPress.Mode == "" {
+			return errors.New("only a WordPress site has full copies")
 		}
 		if _, e = live.Site(target); !errors.Is(e, site.ErrMissing) {
 			return errors.New("choose a new staging hostname")
@@ -103,12 +113,14 @@ func (m SiteManager) seed(ctx context.Context, source, target, baseline string, 
 			if e != nil {
 				return e
 			}
-			mask, e := rules.For(d.Name, names)
-			if e != nil {
-				return e
-			}
-			if e = serverOf(d).CheckMask(ctx, mask, d, sourceDDL); e != nil {
-				return e
+			if !full {
+				mask, e := rules.For(d.Name, names)
+				if e != nil {
+					return e
+				}
+				if e = serverOf(d).CheckMask(ctx, mask, d, sourceDDL); e != nil {
+					return e
+				}
 			}
 			if e = planImportDB(db, &stage, d, key); e != nil {
 				return e
@@ -140,6 +152,12 @@ func (m SiteManager) seed(ctx context.Context, source, target, baseline string, 
 				return e
 			}
 		}
+		var folders []fullFolder
+		if full {
+			if folders, e = m.copyFolders(ctx, live, prod, tmp); e != nil {
+				return e
+			}
+		}
 		token = plan
 		if !queued && confirm == "" {
 			return nil
@@ -152,13 +170,19 @@ func (m SiteManager) seed(ctx context.Context, source, target, baseline string, 
 				}
 			}
 			begun = append(begun, d)
-			mask, e := rules.For(d.Name, names)
-			if e == nil {
+			if full {
+				e = errors.Join(restoreDB(ctx, db, stage, d, dumps[i], key, copyOf(prod.Databases()[i], d)), os.Remove(dumps[i]))
+			} else if mask, err := rules.For(d.Name, names); err != nil {
+				e = err
+			} else {
 				e = seedDatabase(ctx, db, prod.Databases()[i], stage, d, dumps[i], key, mask)
 			}
 			if e != nil {
 				return closeDatabases(e, begun)
 			}
+		}
+		if e = errors.Join(m.copySettings(db, prod, &stage, key), m.placeCopies(db, stage, folders)); e != nil {
+			return closeDatabases(e, begun)
 		}
 		if prod.Uploads {
 			if e = m.ensureUploads(db, &stage, 65532); e != nil {

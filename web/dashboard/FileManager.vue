@@ -45,7 +45,12 @@ export default {
 </script>
 <template>
   <template v-if="s.page === 'Files & SSH'">
-    <div v-if="!fm" class="card pad bottom">
+    <div v-if="curr.type===3" class="card pad bottom">
+      <h2>Kept folders</h2>
+      <p v-if="!curr.ops?.docker">Not connected yet</p>
+      <p v-else>{{curr.ops.docker.paths.join(', ') || '—'}}</p>
+    </div>
+    <div v-if="!fm"  class="card pad bottom">
       <UButton disabled class="btn" variant="link">Upload</UButton> Not connected yet
     </div>
     <div

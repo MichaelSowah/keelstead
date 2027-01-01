@@ -101,7 +101,14 @@ func (p *PromotionPlan) selectRelease(db *inventory.Store, upstream string) erro
 		if origin.URL == st.Active.Origin.URL || origin.Address == st.Active.Origin.Address {
 			return errors.New("cannot promote a test upstream")
 		}
-		p.Target = site.Candidate{Origin: origin, Digest: origin.Digest(st.Health)}
+		// Production sends the name that staging tested.
+		next := site.Candidate{Host: st.Active.Host}
+		if next.Host == "" {
+			if next.Host, err = forwardHost(db, prod, origin); err != nil {
+				return err
+			}
+		}
+		p.Target = next.Forwards(origin, st.Health)
 	case "static":
 		p.Target = site.Candidate{Digest: st.Active.Digest, IndexHash: st.Active.IndexHash, Static: st.Active.Static}
 	default:
@@ -112,7 +119,21 @@ func (p *PromotionPlan) selectRelease(db *inventory.Store, upstream string) erro
 	}
 	// Production receives the folder and files that staging tested.
 	p.Target.Folder, p.Target.Files, p.Target.Tree = st.Active.Folder, st.Active.Files, st.Active.Tree.Choice()
-	if p.Target.FromFiles() {
+	if start := p.Target.Tree.Start; prod.Managed || p.Target.Listed() {
+		next, err := db.NextRelease(prod, site.Release{Image: p.Target.Image})
+		if err != nil {
+			return err
+		}
+		if !prod.Managed {
+			next.Tree.Folders = site.EncodeFolders(nil)
+		}
+		// Production keeps its own folders, as below.
+		p.Target.Tree = next.Tree
+		p.Target.Tree.Start = start
+		if len(p.Migrations.Pending) > 0 && prod.StopsFirst(p.Target) {
+			return errors.Join(errStopsFirst, errors.New("a migration cannot run beside the version online of a site with kept folders; save it as a command of the site instead"))
+		}
+	} else if p.Target.FromFiles() {
 		// The folders and commands are those that production saved.
 		var err error
 		if p.Files, err = nextFiles(db, prod); err != nil {
@@ -174,6 +195,9 @@ func (m SiteManager) checkPair(ctx context.Context, db *inventory.Store, p Promo
 		if s.Direct() {
 			err = m.checkArtifact(ctx, db, s, s.Active)
 		} else {
+			if yields(s) {
+				continue // It stopped for the version that is checked below.
+			}
 			s.Candidate = s.Active
 			err = checkReady(ctx, d, s)
 		}
@@ -226,9 +250,12 @@ func (m SiteManager) applyPromotion(ctx context.Context, db *inventory.Store, p 
 			return errors.New("migration history incomplete")
 		}
 	}
-	commands, err := m.promoteMigration(ctx, db, p, d)
-	if err != nil {
-		return err
+	first := prod.StopsFirst(p.Target)
+	var commands *versionRun
+	if !first {
+		if commands, err = m.promoteMigration(ctx, db, p, d); err != nil {
+			return err
+		}
 	}
 	if commands != nil {
 		// Whatever stops the promotion from here on, no other command of this
@@ -240,7 +267,7 @@ func (m SiteManager) applyPromotion(ctx context.Context, db *inventory.Store, p 
 		}()
 	}
 	unlimited := ctx // Saved commands have their own limits.
-	ctx, cancel := context.WithTimeout(ctx, 7*time.Minute+p.Target.Tree.CommandTime())
+	ctx, cancel := context.WithTimeout(ctx, 7*time.Minute+p.Target.Tree.CommandTime()+prod.MoreTime())
 	defer cancel()
 	if stage.Bundle(stage.Active) != "" {
 		if err = m.copySnapshot(ctx, stage, prod); err != nil {
@@ -257,10 +284,15 @@ func (m SiteManager) applyPromotion(ctx context.Context, db *inventory.Store, p 
 		if err != nil {
 			return err
 		}
+		// Whatever ends the promotion from here on brings the version online back.
+		defer func() {
+			err = m.settleFirst(db, d, prod, err)
+		}()
 		if prod.Candidate.ReleaseID != stage.Active.ReleaseID || !prod.Candidate.SameCode(stage.Active) || prod.Candidate.Runtime != stage.Active.Runtime {
 			return errors.Join(errors.New("production runtime differs from the staged release"), m.removeCandidate(db, d, prod, "failed"))
 		}
 	}
+	p.Production.Candidate = prod.Candidate
 	if err = m.checkPair(ctx, db, p, d); err == nil {
 		if prod.Direct() {
 			err = m.checkArtifact(ctx, db, prod, prod.Candidate)
@@ -276,7 +308,19 @@ func (m SiteManager) applyPromotion(ctx context.Context, db *inventory.Store, p 
 		if err = commands.promoted(unlimited, d, prod); err != nil {
 			return err
 		}
-		ctx, cancel = context.WithTimeout(unlimited, 7*time.Minute)
+		ctx, cancel = context.WithTimeout(unlimited, 7*time.Minute+prod.MoreTime())
+		defer cancel()
+	}
+	if err == nil && first && p.Commands.Set > 0 {
+		// All of them run now: the version online has stopped by itself.
+		set, e := db.Commands(prod.ID)
+		if e != nil {
+			return e
+		}
+		if err = m.deployCommands(unlimited, db, prod, set, nil, nil); err != nil {
+			return err
+		}
+		ctx, cancel = context.WithTimeout(unlimited, 7*time.Minute+prod.MoreTime())
 		defer cancel()
 	}
 	if err == nil {

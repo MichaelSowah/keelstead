@@ -1,3 +1,8 @@
+import {proxyModel,changeProxy} from './proxy.js'
+import {describeImage,setPaths} from './docker.js'
+import {wordpress, applyChanges, wordpressCode} from './wordpress.js'
+import {dockerRollback} from '../dashboard/docker.js'
+import {wordpressRollback,wordpressPromotion,fullCopy} from '../dashboard/wordpress.js'
 import { programFor } from '../dashboard/programs.js'
 // Simulated actions for the design review. The installed console never imports this file.
 import {explorer} from './files.js'
@@ -81,6 +86,8 @@ export function reviewActions(ctx) {
     const a = area === 'site' ? active.value.find((a) => String(a.id) === id) : null
     if (a) {
       setupOperations(a,s,exists)
+      if(a.proxy)a.ops.proxy??=proxyModel(a,activate)
+      if(a.wp)a.ops.wordpress??=wordpress(a,{flow,go,makeBackup,activate,clone})
       if(a.php) setupPhp(a,activate)
       s.ci.prepare(a)
       s.ci.page=sub==='deployments' && location.hash.split('/')[4]==='ci'
@@ -106,7 +113,7 @@ export function reviewActions(ctx) {
     flow.page = flow.resolve(area === 'sites' ? id : '', sub)
     if (flow.page) {
       s.area = 'walkthrough'
-      s.page = { new: 'Add site', configure: 'Configure site', progress: 'Progress', update: 'Deploy update', visit: 'Preview' }[flow.page]
+      s.page = { new: 'Add site', configure: 'Configure site', progress: 'Progress', update: 'Deploy update', visit: 'Preview', packages:'WordPress', 'wp-update':'Deploy update' }[flow.page]
     }
     s.part = a ? pageOf(sub, a).part : ''
     s.tab = serverTabs.value.find((t) => sl(t) === sub) || serverTabs.value[0] || ''
@@ -443,7 +450,7 @@ export function reviewActions(ctx) {
     const fields = [
       'Staging domain',
       ...(versions[a.kind] ? [['Runtime version', versions[a.kind]]] : []),
-      ...(a.db.length ? [['Database', ['Masked copy', 'Empty database']]] : []),
+      ...(a.db.length && !a.wp ? [['Database', ['Masked copy', 'Empty database']]] : []),
       ['Uploads', ['Private copy', 'Empty directory']],
       ['Expiry', ['7 days', '14 days', '30 days', 'Manual']],
       ...(a.type === 4 && !candidate?.Upstream ? ['Separate upstream'] : [])
@@ -454,7 +461,7 @@ export function reviewActions(ctx) {
       {
         'Staging domain': existing?.name || 'stage.' + a.name,
         'Runtime version': prepared?.version ?? existing?.version ?? a.version,
-        Database: a.db.length ? 'Masked copy' : 'None',
+        Database: a.wp ? 'Full copy' : a.db.length ? 'Masked copy' : 'None',
         Uploads: 'Private copy',
         Expiry: '7 days',
         'Separate upstream': 'https://sandbox.example'
@@ -464,6 +471,7 @@ export function reviewActions(ctx) {
         Object.assign(stage, {
           phpSettings:a.ops?.php?phpValues(a.ops.php.rows):undefined,
           serving:{...current(a),...v.serving},image,prepared,
+          ...(a.ops?.docker && {kept:[...(prepared?.kept || a.ops.docker.paths)]}),
           uploads: v.Uploads,
           expires: v.Expiry,
           checks: false,
@@ -486,8 +494,13 @@ export function reviewActions(ctx) {
       },
       existing ? 'Replace private copy' : 'Create private copy',
       (existing ? 'This replaces the previous staging copy. ' : '') +
+        (a.wp ? fullCopy+' ' : '') +
         'Each database gets new credentials. Added users stay in production. External integrations, workers and schedules start disabled.'
     )
+    if(a.wp) {
+      modal.value.reviewPassword=()=>true
+      modal.value.facts=[['Database','Full copy']]
+    }
     modal.value.validate = (v) =>
       !validDomain(v['Staging domain']) || (v['Staging domain'] !== existing?.name && exists(v['Staging domain']))
         ? 'Choose an unused staging hostname.'
@@ -602,6 +615,9 @@ export function reviewActions(ctx) {
       a.settings['Index file']=a.staticConfig.indexFile
       a.settings['SPA fallback']=a.staticConfig.spa?'Enabled':'Disabled'
     }
+    if(a.proxy)a.releases[0].proxy={...a.proxy}
+    if(a.type===3)a.releases[0].image=a.settings.Source
+    if(a.wp)a.releases[0].wp=wordpressCode(a.wp)
     if(a.ops?.php)a.releases[0].phpSettings=phpValues(a.ops.php.rows)
     stampRelease(a)
     a.logs.unshift(['Application', 'INFO', 'Activated r' + a.rev])
@@ -613,11 +629,16 @@ export function reviewActions(ctx) {
     if (!st || a.rev !== st.baseline || !st.checks || st.migration === 'Incompatible migration') return
     confirm(
       'Promote to production',
+      (a.wp?wordpressPromotion+' ':'')+
       'A safety backup runs first. The tested image replaces the live code. Production keeps its databases, users, passwords and uploads. Code rollback does not undo database changes.'+
         (stagingOnly(a).length?' Staging-only databases will not be promoted. Check that the new version works without them.':''),
       'Promote release',
       () => {
-        makeBackup(a)
+        const backup=makeBackup(a)
+        if(st.prepared?.wp){
+          applyChanges(a.wp,st.prepared.wp)
+          a.ops.wordpress.changes=[]
+        }
         if (st.migration !== 'No migration')
           a.migrations = [...(a.migrations || []), 'Expand schema · r' + (a.rev + 1)]
         if(st.prepared?.staticConfig) a.staticConfig=st.prepared.staticConfig
@@ -630,7 +651,12 @@ export function reviewActions(ctx) {
         applyPhp(a,st.phpSettings)
         applyRuntime(a,{port:st.serving?.port,healthPath:st.serving?.healthPath})
         if(st.image)a.settings.Source=st.image
+        if(a.type===3 && st.image) {
+          a.ops.docker.image=describeImage(st.image)
+          setPaths(a.ops.docker,[...new Set([...a.ops.docker.paths,...(st.prepared?.kept||[])])])
+        }
         activate(a, 'Promoted from staging', st.version)
+        if(a.wp)a.releases[0].wpBackup=backup.id
         if(st.prepared)Object.assign(a.releases[0],{commit:st.prepared.commit,file:st.prepared.file})
         if (st.reviewUpdate) a.updated = true
         a.stage = null
@@ -640,7 +666,7 @@ export function reviewActions(ctx) {
         phpReview: phpFacts(a,st.phpSettings),
         facts: [
           ['Production', a.name],
-          ...(a.ops?.commands.approved?[a.ops.commands.migration,...a.ops.commands.commands].filter(c=>c?.text).map(c=>['Command',c.text]):[]),
+          ...(a.ops?.commands?.approved?[a.ops.commands.migration,...a.ops.commands.commands].filter(c=>c?.text).map(c=>['Command',c.text]):[]),
           ...servingChanges(current(a),st.serving),
           ['Live revision', 'r' + a.rev],
           ['Tested release', a.kind + ' ' + st.version + ' · s' + st.revision],
@@ -661,6 +687,16 @@ export function reviewActions(ctx) {
       if (a.rev !== revision) return flow.result(a, 'The release changed. Review it again before rolling back.')
       if(a.type===1 && a.project) a.project.programs=r.programs
       if(a.type===6 && a.project) Object.assign(a.project,{modules:r.modules,startFiles:r.startFiles,packageList:r.packageList})
+      if(a.proxy && r.proxy)changeProxy(a,r.proxy)
+      if(r.image && a.type===3) {
+        a.settings.Source=r.image
+        a.ops.docker.image=describeImage(r.image)
+      }
+      if(r.wp && a.wp) {
+        const code=snapshot(r.wp)
+        if(a.wp.mode==='Standard'){delete code.Plugins;delete code.Themes}
+        Object.assign(a.wp,code)
+      }
       if(r.staticConfig)a.staticConfig=r.staticConfig
       if(programFor(a.type) && a.project)Object.assign(a.project,{startCommand:r.startCommand,pack:r.pack})
       applyPhp(a,r.phpSettings)
@@ -671,6 +707,8 @@ export function reviewActions(ctx) {
     }
     confirm(
       'Roll back ' + a.name + '?',
+      (a.type===3?dockerRollback+' ':'')+
+      (a.wp?wordpressRollback+' ':'')+
       (a.type===2?'The previous files and page settings will go online.':a.project?'Rollback rebuilds missing folders with the old file commands. It runs no data commands.':'Rollback runs no commands.')+(a.type===2?'':' The site keeps the variables it is using now. Changes saved for later stay pending. Database changes and uploads stay in place.'),
       'Roll back',
       () => {
@@ -681,6 +719,7 @@ export function reviewActions(ctx) {
         phpReview: phpFacts(a,r.phpSettings),
         facts: [
           ['Current', 'r' + a.rev],
+          ...(a.wp && a.releases[0].wpBackup ? [['Backup','Backup #'+a.releases[0].wpBackup]] : []),
           ['Target', 'r' + r.rev + ' · ' + r.title],
           ...servingChanges(current(a),r,true),
           ...(r.changedVariables?.length ? [['Variables changed since then', r.changedVariables.join(', ')]] : [])

@@ -12,6 +12,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"runtime"
@@ -27,8 +28,10 @@ import (
 // the client there. It remembers who received the password.
 type Registry struct {
 	// Host is what stands before the first slash of an image.
-	Host                     string
-	Username, Password       string
+	Host               string
+	Username, Password string
+	// Config are further values that the next images say about themselves.
+	Config                   map[string]any
 	registry, token, storage *httptest.Server
 
 	mu   sync.Mutex
@@ -259,8 +262,10 @@ func (r *Registry) Push(t testing.TB, repository, tag string, program []byte) st
 	if _, err := z.Write(plain.Bytes()); err != nil || z.Close() != nil {
 		t.Fatal("cannot pack the layer")
 	}
+	about := map[string]any{"Entrypoint": []string{"/app"}, "User": "65532:65532"}
+	maps.Copy(about, r.Config)
 	config, _ := json.Marshal(map[string]any{"architecture": runtime.GOARCH, "os": "linux",
-		"config": map[string]any{"Entrypoint": []string{"/app"}, "User": "65532:65532"},
+		"config": about,
 		"rootfs": map[string]any{"type": "layers", "diff_ids": []string{digest(plain.Bytes())}}})
 	const kind = "application/vnd.docker.distribution.manifest.v2+json"
 	part := func(kind string, data []byte) map[string]any {

@@ -171,6 +171,7 @@ func TestMissingIsQuick(t *testing.T) {
 	for i := range 600000 {
 		fmt.Fprintf(&text, `require("a%d");`, i)
 	}
+	text.WriteString(`require("z");`)
 	b := project(map[string]string{"package.json": `{"dependencies":{` + deps.String() + `"z":"1"}}`, "main.js": text.String()})
 	at := time.Now()
 	if got := b.Missing("main.js"); len(got) != maxPackages || time.Since(at) > 20*time.Second {

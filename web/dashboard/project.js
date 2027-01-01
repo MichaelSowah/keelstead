@@ -1,5 +1,12 @@
+import { wordpressRefusal } from './wordpressRefusals.js'
 import { programFor } from './programs.js'
 
+export const wordpressFolders = () => [
+  {path:'wp-content/uploads',kind:'kept',leaveOut:[],bytes:0,used:true,public:true}
+]
+// What visitors can do with the files of a kept folder inside the public one.
+export const publicNote = path => 'Visitors can see these files. ' + (/^wp-content\/(plugins|themes|languages)(\/|$)/.test(path)
+  ? 'PHP files in it run only as part of WordPress.' : 'PHP files in it never run.')
 export const laravelFolders = () => [
   {
     path: 'storage',
@@ -183,6 +190,7 @@ function packageNames({ packages = [], total = 0 }) {
   return names.join(', ') + (names.length && more > 0 ? ' and ' + more + ' more' : '')
 }
 export function fileRefusal(e = {}, type = e.type) {
+  if (e.code !== 'files_changing' && wordpressRefusal(e)) return wordpressRefusal(e)
   if (e.code === 'wrong_platform' && e.program) return e.program + ' was built for ' + e.platform + '. Build it for your server:'
   if (e.code === 'program_missing') return 'There is no program in the ZIP. Build it first.'
   if (e.code === 'libc_missing') return e.program + ' uses C libraries that this server does not have. Build it with CGO_ENABLED=0.'

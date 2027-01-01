@@ -30,6 +30,7 @@ type siteManager interface {
 	AllocateStaging(context.Context, string, string, string) (site.Site, error)
 	CloneBaseline(string, string, int64, string) (site.CloneBaseline, error)
 	AuthorizeOrigin(context.Context, string, string, bool) (site.Origin, error)
+	AuthorizePrivate(context.Context, string, string, bool) (site.Origin, error)
 	PrepareRelease(context.Context, string, host.DirectRelease) (host.Prepared, error)
 	SiteDatabase(context.Context, string, string) (site.Database, error)
 	Create(site.Spec) (site.Site, error)
@@ -38,6 +39,7 @@ type siteManager interface {
 	Preview(string, string, *string) (site.Plan, error)
 	Authorize(string, string) error
 	LaunchFolder(context.Context, string, string, *string, int64) (site.Candidate, error)
+	DeployImage(context.Context, string, string, *string, int64) error
 	LaunchPrepared(context.Context, string, string, *string, int64) (site.Candidate, error)
 	ChangeFolder(context.Context, string, string, int64) (host.Prepared, error)
 	Discard(string, string) error
@@ -344,6 +346,7 @@ func siteCommand(args []string, out, errs io.Writer, manager siteManager) int {
 				fmt.Fprintf(out, "Active image: %s\nActive backend: http://127.0.0.1:%d\n", item.Active.Image, item.Active.Port)
 			} else if item.Type == "proxy" {
 				fmt.Fprintln(out, "Active upstream:", item.Active.Origin.URL, item.Active.Origin.Address)
+				showForward(out, item)
 				if item.Active.Files != "" {
 					fmt.Fprintf(out, "Active files: %s%s\n", item.Active.Files, fromFolder(item.Active))
 				}
@@ -352,6 +355,7 @@ func siteCommand(args []string, out, errs io.Writer, manager siteManager) int {
 		if item.Active.Folder != "" && item.Active.Files == "" {
 			fmt.Fprintln(out, "Active folder:", item.Active.Folder)
 		}
+		showImage(out, item.Active)
 		if item.Active.Runtime != "" {
 			fmt.Fprintln(out, "Runtime:", item.Active.Runtime)
 		}
@@ -410,7 +414,8 @@ func siteCommand(args []string, out, errs io.Writer, manager siteManager) int {
 		origin := flags.String("upstream", "", "approved production upstream")
 		testOrigin := flags.String("test-upstream", "", "dedicated staging upstream")
 		repo := flags.String("repository", "", "allowed repository")
-		if err := flags.Parse(args[2:]); err != nil || flags.NArg() != 0 || flags.NFlag() != 1 {
+		private := flags.Bool("allow-private", false, "approve a service on this server or in a private network")
+		if err := flags.Parse(args[2:]); err != nil || flags.NArg() != 0 || flags.NFlag() != 1 && !(*private && flags.NFlag() == 2 && !has("repository")) {
 			return invalid()
 		}
 		if has("upstream") || has("test-upstream") {
@@ -418,10 +423,15 @@ func siteCommand(args []string, out, errs io.Writer, manager siteManager) int {
 			if test {
 				origin = testOrigin
 			}
-			if _, err = site.OriginURL(*origin); err != nil {
-				return invalid()
+			if _, err = site.OriginURL(site.CleanOrigin(*origin)); err != nil {
+				fmt.Fprintln(errs, err)
+				return 2
 			}
-			o, e := manager.AuthorizeOrigin(context.Background(), domain, *origin, test)
+			authorize := manager.AuthorizeOrigin
+			if *private {
+				authorize = manager.AuthorizePrivate
+			}
+			o, e := authorize(context.Background(), domain, *origin, test)
 			if e != nil {
 				return failed(e)
 			}
@@ -451,21 +461,27 @@ func siteCommand(args []string, out, errs io.Writer, manager siteManager) int {
 	case "deploy":
 		dir := flags.String("dir", "", "static build directory")
 		origin := flags.String("upstream", "", "upstream URL")
+		health := flags.String("health", "", "path of the upstream that answers HTTP 200")
+		keepHost := flags.String("keep-host", "", "on sends the visitor's domain to the upstream")
 		folder, files := folderFlags(flags), fileFlags(flags)
 		image := flags.String("image", "", "digest-pinned image")
 		prepared := flags.String("prepared", "", "ID of checked files")
 		dry := flags.Bool("dry-run", false, "preview deployment")
 		private := flags.Bool("private", false, "start a private candidate")
+		online := flags.Bool("online", false, "put the image online at once")
 		expected := flags.Int64("expected-revision", 0, "expected active revision")
 		if err := flags.Parse(args[2:]); err != nil || flags.NArg() != 0 {
 			return invalid()
 		}
-		if *dry == *private || *expected < 0 || (*dry && *expected != 0) {
+		if *online && (*dry || *private || *expected < 1 || !has("image") || has("prepared") || has("dir") || has("upstream") || has("files") || has("no-files")) {
+			return invalid()
+		}
+		if *dry == *private && !*online || *expected < 0 || (*dry && *expected != 0) {
 			fmt.Fprintln(errs, "Choose --dry-run or --private. Use site activate after a private launch.")
 			return 2
 		}
 		root, valid := folder()
-		if !valid {
+		if !valid || !has("upstream") && (has("health") || has("keep-host")) || has("health") && *health == "" {
 			return invalid()
 		}
 		if has("prepared") {
@@ -494,10 +510,18 @@ func siteCommand(args []string, out, errs io.Writer, manager siteManager) int {
 				if release.Files, known = files(); !known || has("no-files") && root != nil {
 					return invalid()
 				}
-				if _, e := site.OriginURL(*origin); e != nil {
-					return invalid()
+				if _, e := site.OriginURL(site.CleanOrigin(*origin)); e != nil {
+					fmt.Fprintln(errs, e)
+					return 2
 				}
-				release.Kind, release.Input = "proxy", *origin
+				release.Kind, release.Input, release.Health = "proxy", *origin, *health
+				if has("keep-host") {
+					on := *keepHost == "on"
+					if !on && *keepHost != "off" {
+						return invalid()
+					}
+					release.KeepHost = &on
+				}
 			} else if has("files") || has("no-files") {
 				return invalid()
 			}
@@ -530,6 +554,16 @@ func siteCommand(args []string, out, errs io.Writer, manager siteManager) int {
 		if err = site.Image(*image); err != nil {
 			fmt.Fprintln(errs, err)
 			return 2
+		}
+		if *online {
+			ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+			defer stop()
+			fmt.Fprintln(out, noBackup)
+			if err := manager.DeployImage(ctx, domain, *image, root, *expected); err != nil {
+				return failed(err)
+			}
+			fmt.Fprintf(out, "Verified HTTPS for %s at revision %d.\n", domain, *expected+1)
+			return 0
 		}
 		if *private {
 			ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
@@ -634,6 +668,23 @@ func showServed(out io.Writer, c site.Candidate, n static.Served, removed bool) 
 // noBackup stands before what a terminal does with checked files.
 const noBackup = "No backup is made, and no migration or data command runs."
 
+// showImage prints what a version of a Docker site has beside its image.
+func showImage(out io.Writer, c site.Candidate) {
+	if !c.Listed() {
+		return
+	}
+	if folders, err := c.WritableFolders(); err == nil && len(folders) > 0 {
+		var paths []string
+		for _, f := range folders {
+			paths = append(paths, f.Path)
+		}
+		fmt.Fprintln(out, "Kept folders:", strings.Join(paths, ", "))
+	}
+	if line := c.Tree.StartLine(); line != "" {
+		fmt.Fprintln(out, "Start command:", line)
+	}
+}
+
 func showCandidate(out io.Writer, c site.Candidate) {
 	fmt.Fprintf(out, "Candidate: %s\nLast recorded step: %s\n", c.ID, c.Step)
 	if c.Digest != "" {
@@ -647,6 +698,7 @@ func showCandidate(out io.Writer, c site.Candidate) {
 		return
 	}
 	fmt.Fprintln(out, "Image:", c.Image)
+	showImage(out, c)
 	if c.FromFiles() {
 		fmt.Fprintln(out, "Prepared files:", c.Tree.Files)
 		if c.Tree.Revision != "" {

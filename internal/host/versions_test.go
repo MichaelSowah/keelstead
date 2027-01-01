@@ -88,10 +88,11 @@ type filesLab struct {
 	domain string
 }
 
-// ownFolders lets a user who is not root give folders to the site.
+// ownFolders lets a user who is not root give folders to the site. A test with
+// parallel parts calls it first: a part that ends must not reset it for others.
 func ownFolders(t *testing.T) {
 	t.Helper()
-	if os.Geteuid() == 0 {
+	if os.Geteuid() == 0 || siteUser == os.Geteuid() {
 		return
 	}
 	user, group := siteUser, siteGroup

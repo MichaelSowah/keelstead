@@ -53,6 +53,8 @@ type authenticator struct {
 	watchingDrafts bool
 	// lookups counts the registry lookups in progress.
 	lookups atomic.Int32
+	// checks are the times of the last checks of an upstream.
+	checks []time.Time
 }
 
 func (q *Queue) Management(authority func() string) management.Handler {
@@ -122,7 +124,7 @@ func (a *authenticator) handle(ctx context.Context, r management.Request) manage
 	var res management.Response
 	var err error
 	deploy := r.Action == "env-set_lookup" || r.Action == "env-set_cancel" || management.DeploymentAction(strings.TrimSuffix(r.Action, "_preview"))
-	action := r.Action == management.Disk || management.FilesAction(r.Action) || r.Action == "export_preview" || r.Action == "export_start" || r.Action == "export_page" || r.Action == "job_cancel" || r.Action == "reauth" || r.Action == "image_lookup" || r.Action == management.RoutingSaveAction || management.LogAction(r.Action) || management.DirectCronAction(r.Action) || management.DirectCIAction(r.Action) || management.DirectSFTPAction(r.Action) || r.Action == "preview_open" || r.Action == "preview_address" || deploy || r.Action == "register" || r.Action == "register_preview" || r.Action == "rollback" || r.Action == "rollback_preview"
+	action := r.Action == management.Disk || management.FilesAction(r.Action) || r.Action == "export_preview" || r.Action == "export_start" || r.Action == "export_page" || r.Action == "job_cancel" || r.Action == "reauth" || r.Action == "image_lookup" || r.Action == management.UpstreamCheckAction || r.Action == management.RoutingSaveAction || management.LogAction(r.Action) || management.DirectCronAction(r.Action) || management.DirectCIAction(r.Action) || management.DirectSFTPAction(r.Action) || r.Action == "preview_open" || r.Action == "preview_address" || r.Action == management.WordPressLogin || deploy || r.Action == "register" || r.Action == "register_preview" || r.Action == "rollback" || r.Action == "rollback_preview"
 	if !action && (len(r.Body) != 0 || r.Action != "backup" && (r.Key != "" || r.Action != "release" && r.Action != "routing_version" && r.Revision != nil || !read && (r.Target != "" || r.Cursor != ""))) || r.Action != "cron_runs" && r.Action != "retention" && r.Action != "jobs" && r.Action != "server_history" && r.Action != "logs" && r.Action != "staging" && r.Action != "settings" && r.Action != "processes" && r.Action != management.Disk && r.View != "" {
 		r.Action = "invalid"
 	}
@@ -147,6 +149,8 @@ func (a *authenticator) handle(ctx context.Context, r management.Request) manage
 			res, err = a.dashboardExport(ctx, r)
 		case "image_lookup":
 			res, err = a.lookupImage(ctx, r)
+		case management.UpstreamCheckAction:
+			res, err = a.checkUpstream(ctx, r)
 		case management.RoutingSaveAction:
 			res, err = a.saveRouting(ctx, r)
 		case management.LogSearch, management.LogExport, management.LogExportPage, management.LogExportStop:
@@ -159,15 +163,17 @@ func (a *authenticator) handle(ctx context.Context, r management.Request) manage
 			res, err = a.sftpNow(ctx, r)
 		case "preview_open", "preview_address":
 			res, err = a.previewRequest(ctx, r, id)
+		case management.WordPressLogin:
+			res, err = a.wordpressLogin(ctx, r, id)
 		case "job_cancel":
 			res, err = a.cancelJob(ctx, r)
 		case "backup":
 			res, err = a.submitBackup(ctx, r)
 		case management.Disk:
 			res, err = a.diskNow(ctx, r)
-		case management.UploadBegin, management.UploadPiece, management.UploadFinish, management.UploadCancel, management.CheckBegin, management.CheckStop, management.CommitsLookup, management.PHPInstall:
+		case management.UploadBegin, management.UploadPiece, management.UploadFinish, management.UploadCancel, management.CheckBegin, management.CheckStop, management.CommitsLookup, management.PHPInstall, management.WordPressLook, management.WordPressSearch:
 			res, err = a.filesNow(ctx, r)
-		case "access", "files", "upload", "check", "credentials", "commands", "folders", "cron", "cron_runs", "catalogue", "host_catalogue", "retention", "backup_capacity", "environments", "environment", "release", "candidate", "ci", "sources", "releases", "recent_releases", "domains", "databases", "backups", "settings", "processes", "staging", "server", "server_history", "services", "server_backups", "storage", "audit", "server_settings", "logs", "job", "jobs", "activity", "routing", "routing_version", management.ProtectionRead, management.CacheRead, management.CloudflareRead, management.CIAccessRead, management.CIKeysRead, management.SFTPRead:
+		case management.WordPressRead, "access", "files", "upload", "check", "credentials", "commands", "folders", "cron", "cron_runs", "catalogue", "host_catalogue", "retention", "backup_capacity", "environments", "environment", "release", "candidate", "ci", "sources", "releases", "recent_releases", "domains", "databases", "backups", "settings", "processes", "staging", "server", "server_history", "services", "server_backups", "storage", "audit", "server_settings", "logs", "job", "jobs", "activity", "routing", "routing_version", management.ProtectionRead, management.CacheRead, management.CloudflareRead, management.CIAccessRead, management.CIKeysRead, management.SFTPRead:
 			res, err = a.read(ctx, r)
 		case "session":
 			res, err = a.session(ctx, r, false, id)

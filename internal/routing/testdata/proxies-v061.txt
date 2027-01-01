@@ -1,0 +1,1407 @@
+=== plain.test
+plain.test {"Digest":"266f6dd17352c069d8c0f7162f83259ad6bfb1dc6122581f3c622e1e6fb86744","IndexHash":"","Origin":{"URL":"https://one.example.org","Address":"11.22.33.44:443"},"Config":0,"Runtime":"","ID":"","Image":"","Step":"","Failure":"","ContainerID":"","ReleaseID":"","ImageID":"","Port":0}
+--- file
+{
+    auto_https disable_redirects
+    skip_install_trust
+}
+
+http://127.0.0.1:8080 {
+    bind 127.0.0.1
+    respond "Keelstead" 200
+}
+
+https://plain.test:8443 {
+    bind 127.0.0.1
+    tls internal
+    @live file {
+        root "/etc/caddy/keelstead/plain.test"
+        try_files *.live *.live *.live
+    }
+    handle @live {
+        route {
+            map {file_match.relative} {release} {revision} {
+                ~^/?([a-f0-9]+)-([0-9]+)[.]live$ ${1} ${2}
+            }
+            vars ks_digest {release}
+            vars ks_revision {revision}
+            @httpOrigin file {
+                root "/etc/caddy/keelstead/.pins/e8131482-f064-4f30-97ea-799efde64f01/{vars.ks_digest}/http"
+                try_files */*
+            }
+            handle @httpOrigin {
+                map {file_match.relative} {dial} {authority} {
+                    ~^/?([0-9.:]+)/([a-z0-9.:-]+)$ ${1} ${2}
+                }
+                reverse_proxy {dial} {
+                    header_up Host {authority}
+                    header_down X-Keelstead-Revision {vars.ks_revision}
+                }
+            }
+            @httpsOrigin file {
+                root "/etc/caddy/keelstead/.pins/e8131482-f064-4f30-97ea-799efde64f01/{vars.ks_digest}/https"
+                try_files */*
+            }
+            handle @httpsOrigin {
+                map {file_match.relative} {dial} {authority} {
+                    ~^/?([0-9.:]+)/([a-z0-9.:-]+)$ ${1} ${2}
+                }
+                reverse_proxy {dial} {
+                    header_up Host {authority}
+                    header_down X-Keelstead-Revision {vars.ks_revision}
+                    transport http {
+                        tls
+                        tls_server_name {authority}
+                        keepalive off
+                    }
+                }
+            }
+            respond 503
+        }
+    }
+    respond 503
+}
+--- legacy
+--- previous
+{
+    auto_https disable_redirects
+    skip_install_trust
+}
+
+http://127.0.0.1:8080 {
+    bind 127.0.0.1
+    respond "Keelstead" 200
+}
+
+https://plain.test:8443 {
+    bind 127.0.0.1
+    tls internal
+    reverse_proxy 11.22.33.44:443 {
+        header_up Host one.example.org
+        header_down X-Keelstead-Revision 1
+        transport http {
+            tls
+            tls_server_name one.example.org
+        }
+    }
+}
+--- target plain.test 266f6dd17352c069d8c0f7162f83259ad6bfb1dc6122581f3c622e1e6fb86744-1.live
+--- written
+.pins/e8131482-f064-4f30-97ea-799efde64f01/266f6dd17352c069d8c0f7162f83259ad6bfb1dc6122581f3c622e1e6fb86744/https/11.22.33.44:443/one.example.org -rw-r--r-- 0
+plain.test/266f6dd17352c069d8c0f7162f83259ad6bfb1dc6122581f3c622e1e6fb86744-1.live -rw-r--r-- 0
+=== loopback.test
+loopback.test {"Digest":"dd1961bc0faaf6c9043507980b8860883ec6810a7135fe8c25fe2b890f27f7e6","IndexHash":"","Origin":{"URL":"http://127.0.0.1:17432","Address":"127.0.0.1:17432"},"Config":0,"Runtime":"","ID":"","Image":"","Step":"","Failure":"","ContainerID":"","ReleaseID":"","ImageID":"","Port":0}
+--- file
+{
+    auto_https disable_redirects
+    skip_install_trust
+}
+
+http://127.0.0.1:8080 {
+    bind 127.0.0.1
+    respond "Keelstead" 200
+}
+
+https://loopback.test:8443 {
+    bind 127.0.0.1
+    tls internal
+    @live file {
+        root "/etc/caddy/keelstead/loopback.test"
+        try_files *.live *.live *.live
+    }
+    handle @live {
+        route {
+            map {file_match.relative} {release} {revision} {
+                ~^/?([a-f0-9]+)-([0-9]+)[.]live$ ${1} ${2}
+            }
+            vars ks_digest {release}
+            vars ks_revision {revision}
+            @httpOrigin file {
+                root "/etc/caddy/keelstead/.pins/e8131482-f064-4f30-97ea-799efde64f02/{vars.ks_digest}/http"
+                try_files */*
+            }
+            handle @httpOrigin {
+                map {file_match.relative} {dial} {authority} {
+                    ~^/?([0-9.:]+)/([a-z0-9.:-]+)$ ${1} ${2}
+                }
+                reverse_proxy {dial} {
+                    header_up Host {authority}
+                    header_down X-Keelstead-Revision {vars.ks_revision}
+                }
+            }
+            @httpsOrigin file {
+                root "/etc/caddy/keelstead/.pins/e8131482-f064-4f30-97ea-799efde64f02/{vars.ks_digest}/https"
+                try_files */*
+            }
+            handle @httpsOrigin {
+                map {file_match.relative} {dial} {authority} {
+                    ~^/?([0-9.:]+)/([a-z0-9.:-]+)$ ${1} ${2}
+                }
+                reverse_proxy {dial} {
+                    header_up Host {authority}
+                    header_down X-Keelstead-Revision {vars.ks_revision}
+                    transport http {
+                        tls
+                        tls_server_name {authority}
+                        keepalive off
+                    }
+                }
+            }
+            respond 503
+        }
+    }
+    respond 503
+}
+--- legacy
+--- previous
+{
+    auto_https disable_redirects
+    skip_install_trust
+}
+
+http://127.0.0.1:8080 {
+    bind 127.0.0.1
+    respond "Keelstead" 200
+}
+
+https://loopback.test:8443 {
+    bind 127.0.0.1
+    tls internal
+    reverse_proxy 127.0.0.1:17432 {
+        header_up Host 127.0.0.1:17432
+        header_down X-Keelstead-Revision 2
+    }
+}
+--- target loopback.test dd1961bc0faaf6c9043507980b8860883ec6810a7135fe8c25fe2b890f27f7e6-2.live
+--- written
+.pins/e8131482-f064-4f30-97ea-799efde64f02/dd1961bc0faaf6c9043507980b8860883ec6810a7135fe8c25fe2b890f27f7e6/http/127.0.0.1:17432/127.0.0.1:17432 -rw-r--r-- 0
+loopback.test/dd1961bc0faaf6c9043507980b8860883ec6810a7135fe8c25fe2b890f27f7e6-2.live -rw-r--r-- 0
+=== shop.example.com
+shop.example.com {"Digest":"c70b42dd0ac8bdf730cdf503b0b239e90f79d505f5c763470de70f15a24bf35a","IndexHash":"","Origin":{"URL":"https://one.example.org","Address":"11.22.33.44:443"},"Config":0,"Runtime":"","ID":"","Image":"","Step":"","Failure":"","ContainerID":"","ReleaseID":"","ImageID":"","Port":0}
+--- file
+{
+    auto_https disable_redirects
+    skip_install_trust
+}
+
+http://127.0.0.1:8080 {
+    bind 127.0.0.1
+    respond "Keelstead" 200
+}
+
+https://shop.example.com {
+    @live file {
+        root "/etc/caddy/keelstead/shop.example.com"
+        try_files *.live *.live *.live
+    }
+    handle @live {
+        route {
+            map {file_match.relative} {release} {revision} {
+                ~^/?([a-f0-9]+)-([0-9]+)[.]live$ ${1} ${2}
+            }
+            vars ks_digest {release}
+            vars ks_revision {revision}
+            @httpOrigin file {
+                root "/etc/caddy/keelstead/.pins/e8131482-f064-4f30-97ea-799efde64f03/{vars.ks_digest}/http"
+                try_files */*
+            }
+            handle @httpOrigin {
+                map {file_match.relative} {dial} {authority} {
+                    ~^/?([0-9.:]+)/([a-z0-9.:-]+)$ ${1} ${2}
+                }
+                reverse_proxy {dial} {
+                    header_up Host {authority}
+                    header_down X-Keelstead-Revision {vars.ks_revision}
+                }
+            }
+            @httpsOrigin file {
+                root "/etc/caddy/keelstead/.pins/e8131482-f064-4f30-97ea-799efde64f03/{vars.ks_digest}/https"
+                try_files */*
+            }
+            handle @httpsOrigin {
+                map {file_match.relative} {dial} {authority} {
+                    ~^/?([0-9.:]+)/([a-z0-9.:-]+)$ ${1} ${2}
+                }
+                reverse_proxy {dial} {
+                    header_up Host {authority}
+                    header_down X-Keelstead-Revision {vars.ks_revision}
+                    transport http {
+                        tls
+                        tls_server_name {authority}
+                        keepalive off
+                    }
+                }
+            }
+            respond 503
+        }
+    }
+    respond 503
+}
+
+http://shop.example.com {
+    redir https://shop.example.com{uri} 308
+}
+--- legacy
+{
+    auto_https disable_redirects
+    skip_install_trust
+}
+
+http://127.0.0.1:8080 {
+    bind 127.0.0.1
+    respond "Keelstead" 200
+}
+
+https://shop.example.com {
+    @live file {
+        root "/etc/caddy/keelstead/shop.example.com"
+        try_files *.live *.live *.live
+    }
+    handle @live {
+        route {
+            map {file_match.relative} {release} {revision} {
+                ~^/?([a-f0-9]+)-([0-9]+)[.]live$ ${1} ${2}
+            }
+            vars ks_digest {release}
+            vars ks_revision {revision}
+            @httpOrigin file {
+                root "/etc/caddy/keelstead/.pins/e8131482-f064-4f30-97ea-799efde64f03/{vars.ks_digest}/http"
+                try_files */*
+            }
+            handle @httpOrigin {
+                map {file_match.relative} {dial} {authority} {
+                    ~^/?([0-9.:]+)/([a-z0-9.:-]+)$ ${1} ${2}
+                }
+                reverse_proxy {dial} {
+                    header_up Host {authority}
+                    header_down X-Keelstead-Revision {vars.ks_revision}
+                }
+            }
+            @httpsOrigin file {
+                root "/etc/caddy/keelstead/.pins/e8131482-f064-4f30-97ea-799efde64f03/{vars.ks_digest}/https"
+                try_files */*
+            }
+            handle @httpsOrigin {
+                map {file_match.relative} {dial} {authority} {
+                    ~^/?([0-9.:]+)/([a-z0-9.:-]+)$ ${1} ${2}
+                }
+                reverse_proxy {dial} {
+                    header_up Host {authority}
+                    header_down X-Keelstead-Revision {vars.ks_revision}
+                    transport http {
+                        tls
+                        tls_server_name {authority}
+                        keepalive off
+                    }
+                }
+            }
+            respond 503
+        }
+    }
+    respond 503
+}
+--- previous
+{
+    auto_https disable_redirects
+    skip_install_trust
+}
+
+http://127.0.0.1:8080 {
+    bind 127.0.0.1
+    respond "Keelstead" 200
+}
+
+https://shop.example.com {
+    reverse_proxy 11.22.33.44:443 {
+        header_up Host one.example.org
+        header_down X-Keelstead-Revision 3
+        transport http {
+            tls
+            tls_server_name one.example.org
+        }
+    }
+}
+
+http://shop.example.com {
+    redir https://shop.example.com{uri} 308
+}
+--- target shop.example.com c70b42dd0ac8bdf730cdf503b0b239e90f79d505f5c763470de70f15a24bf35a-3.live
+--- written
+.pins/e8131482-f064-4f30-97ea-799efde64f03/c70b42dd0ac8bdf730cdf503b0b239e90f79d505f5c763470de70f15a24bf35a/https/11.22.33.44:443/one.example.org -rw-r--r-- 0
+shop.example.com/c70b42dd0ac8bdf730cdf503b0b239e90f79d505f5c763470de70f15a24bf35a-3.live -rw-r--r-- 0
+=== stopped.test
+stopped.test {"Digest":"266f6dd17352c069d8c0f7162f83259ad6bfb1dc6122581f3c622e1e6fb86744","IndexHash":"","Origin":{"URL":"https://one.example.org","Address":"11.22.33.44:443"},"Config":0,"Runtime":"","ID":"","Image":"","Step":"","Failure":"","ContainerID":"","ReleaseID":"","ImageID":"","Port":0}
+--- file
+{
+    auto_https disable_redirects
+    skip_install_trust
+}
+
+http://127.0.0.1:8080 {
+    bind 127.0.0.1
+    respond "Keelstead" 200
+}
+
+https://stopped.test:8443 {
+    bind 127.0.0.1
+    tls internal
+    @live file {
+        root "/etc/caddy/keelstead/stopped.test"
+        try_files *.live *.live *.live
+    }
+    handle @live {
+        route {
+            map {file_match.relative} {release} {revision} {
+                ~^/?([a-f0-9]+)-([0-9]+)[.]live$ ${1} ${2}
+            }
+            vars ks_digest {release}
+            vars ks_revision {revision}
+            @httpOrigin file {
+                root "/etc/caddy/keelstead/.pins/e8131482-f064-4f30-97ea-799efde64f04/{vars.ks_digest}/http"
+                try_files */*
+            }
+            handle @httpOrigin {
+                map {file_match.relative} {dial} {authority} {
+                    ~^/?([0-9.:]+)/([a-z0-9.:-]+)$ ${1} ${2}
+                }
+                reverse_proxy {dial} {
+                    header_up Host {authority}
+                    header_down X-Keelstead-Revision {vars.ks_revision}
+                }
+            }
+            @httpsOrigin file {
+                root "/etc/caddy/keelstead/.pins/e8131482-f064-4f30-97ea-799efde64f04/{vars.ks_digest}/https"
+                try_files */*
+            }
+            handle @httpsOrigin {
+                map {file_match.relative} {dial} {authority} {
+                    ~^/?([0-9.:]+)/([a-z0-9.:-]+)$ ${1} ${2}
+                }
+                reverse_proxy {dial} {
+                    header_up Host {authority}
+                    header_down X-Keelstead-Revision {vars.ks_revision}
+                    transport http {
+                        tls
+                        tls_server_name {authority}
+                        keepalive off
+                    }
+                }
+            }
+            respond 503
+        }
+    }
+    respond 503
+}
+--- legacy
+--- previous
+{
+    auto_https disable_redirects
+    skip_install_trust
+}
+
+http://127.0.0.1:8080 {
+    bind 127.0.0.1
+    respond "Keelstead" 200
+}
+
+https://stopped.test:8443 {
+    bind 127.0.0.1
+    tls internal
+    respond 503
+}
+--- written
+=== stage.test
+stage.test {"Digest":"d09471c7931bf604f53a8f0beb132276efd3bdc1fc0e91d65e63f7d57569396a","IndexHash":"","Origin":{"URL":"https://test.example.org","Address":"11.22.33.45:443"},"Config":0,"Runtime":"","ID":"","Image":"","Step":"","Failure":"","ContainerID":"","ReleaseID":"","ImageID":"","Port":0}
+--- file
+{
+    auto_https disable_redirects
+    skip_install_trust
+}
+
+http://127.0.0.1:8080 {
+    bind 127.0.0.1
+    respond "Keelstead" 200
+}
+
+https://stage.test:8443 {
+    bind 127.0.0.1
+    tls internal
+    request_header X-Keelstead-Environment staging
+    request_header X-Keelstead-Integrations disabled
+    header {
+        +Content-Security-Policy "default-src 'self'; connect-src 'self'; form-action 'self'; base-uri 'self'; object-src 'none'; img-src 'self' data: blob:; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'"
+        Cache-Control "no-store"
+        Referrer-Policy "no-referrer"
+        defer
+    }
+    @live file {
+        root "/etc/caddy/keelstead/stage.test"
+        try_files *.live *.live *.live
+    }
+    handle @live {
+        route {
+            map {file_match.relative} {release} {revision} {
+                ~^/?([a-f0-9]+)-([0-9]+)[.]live$ ${1} ${2}
+            }
+            vars ks_digest {release}
+            vars ks_revision {revision}
+            @httpOrigin file {
+                root "/etc/caddy/keelstead/.pins/e8131482-f064-4f30-97ea-799efde64f05/{vars.ks_digest}/http"
+                try_files */*
+            }
+            handle @httpOrigin {
+                map {file_match.relative} {dial} {authority} {
+                    ~^/?([0-9.:]+)/([a-z0-9.:-]+)$ ${1} ${2}
+                }
+                reverse_proxy {dial} {
+                    header_up Host {authority}
+                    header_down X-Keelstead-Revision {vars.ks_revision}
+                }
+            }
+            @httpsOrigin file {
+                root "/etc/caddy/keelstead/.pins/e8131482-f064-4f30-97ea-799efde64f05/{vars.ks_digest}/https"
+                try_files */*
+            }
+            handle @httpsOrigin {
+                map {file_match.relative} {dial} {authority} {
+                    ~^/?([0-9.:]+)/([a-z0-9.:-]+)$ ${1} ${2}
+                }
+                reverse_proxy {dial} {
+                    header_up Host {authority}
+                    header_down X-Keelstead-Revision {vars.ks_revision}
+                    transport http {
+                        tls
+                        tls_server_name {authority}
+                        keepalive off
+                    }
+                }
+            }
+            respond 503
+        }
+    }
+    respond 503
+}
+--- legacy
+{
+    auto_https disable_redirects
+    skip_install_trust
+}
+
+http://127.0.0.1:8080 {
+    bind 127.0.0.1
+    respond "Keelstead" 200
+}
+
+https://stage.test:8443 {
+    bind 127.0.0.1
+    tls internal
+    @live file {
+        root "/etc/caddy/keelstead/stage.test"
+        try_files *.live *.live *.live
+    }
+    handle @live {
+        route {
+            map {file_match.relative} {release} {revision} {
+                ~^/?([a-f0-9]+)-([0-9]+)[.]live$ ${1} ${2}
+            }
+            vars ks_digest {release}
+            vars ks_revision {revision}
+            @httpOrigin file {
+                root "/etc/caddy/keelstead/.pins/e8131482-f064-4f30-97ea-799efde64f05/{vars.ks_digest}/http"
+                try_files */*
+            }
+            handle @httpOrigin {
+                map {file_match.relative} {dial} {authority} {
+                    ~^/?([0-9.:]+)/([a-z0-9.:-]+)$ ${1} ${2}
+                }
+                reverse_proxy {dial} {
+                    header_up Host {authority}
+                    header_down X-Keelstead-Revision {vars.ks_revision}
+                }
+            }
+            @httpsOrigin file {
+                root "/etc/caddy/keelstead/.pins/e8131482-f064-4f30-97ea-799efde64f05/{vars.ks_digest}/https"
+                try_files */*
+            }
+            handle @httpsOrigin {
+                map {file_match.relative} {dial} {authority} {
+                    ~^/?([0-9.:]+)/([a-z0-9.:-]+)$ ${1} ${2}
+                }
+                reverse_proxy {dial} {
+                    header_up Host {authority}
+                    header_down X-Keelstead-Revision {vars.ks_revision}
+                    transport http {
+                        tls
+                        tls_server_name {authority}
+                        keepalive off
+                    }
+                }
+            }
+            respond 503
+        }
+    }
+    respond 503
+}
+--- previous
+{
+    auto_https disable_redirects
+    skip_install_trust
+}
+
+http://127.0.0.1:8080 {
+    bind 127.0.0.1
+    respond "Keelstead" 200
+}
+
+https://stage.test:8443 {
+    bind 127.0.0.1
+    tls internal
+    request_header X-Keelstead-Environment staging
+    request_header X-Keelstead-Integrations disabled
+    header {
+        +Content-Security-Policy "default-src 'self'; connect-src 'self'; form-action 'self'; base-uri 'self'; object-src 'none'; img-src 'self' data: blob:; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'"
+        Cache-Control "no-store"
+        Referrer-Policy "no-referrer"
+        defer
+    }
+    reverse_proxy 11.22.33.45:443 {
+        header_up Host test.example.org
+        header_down X-Keelstead-Revision 5
+        transport http {
+            tls
+            tls_server_name test.example.org
+        }
+    }
+}
+--- private copy-e8131482-f064-4f30-97ea-799efde64f05.localhost
+
+https://copy-e8131482-f064-4f30-97ea-799efde64f05.localhost:9443 {
+    bind 127.0.0.1
+    tls internal
+    header {
+        X-Keelstead-Access private
+        Cache-Control no-store
+        Referrer-Policy no-referrer
+        X-Robots-Tag noindex
+        defer
+    }
+    @pages not path /.well-known/keelstead-preview
+    header @pages {
+        Cross-Origin-Opener-Policy same-origin-allow-popups
+        defer
+    }
+    request_header X-Keelstead-Environment staging
+    request_header X-Keelstead-Integrations disabled
+    header {
+        +Content-Security-Policy "default-src 'self'; connect-src 'self'; form-action 'self'; base-uri 'self'; object-src 'none'; img-src 'self' data: blob:; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'"
+        Cache-Control "no-store"
+        Referrer-Policy "no-referrer"
+        defer
+    }
+    @site expression `{http.request.hostport} == "copy-e8131482-f064-4f30-97ea-799efde64f05.localhost:9443" && {http.request.tls.server_name} == "copy-e8131482-f064-4f30-97ea-799efde64f05.localhost"`
+    handle_errors {
+        header X-Keelstead-Access private
+        header Cache-Control no-store
+        respond 503
+    }
+    handle @site {
+        route {
+            @worker header Service-Worker *
+            respond @worker 403
+            @entry path /.well-known/keelstead-preview
+            reverse_proxy @entry unix//run/keelstead-http/api.sock
+            forward_auth unix//run/keelstead-http/api.sock {
+                uri /check
+                header_up X-Keelstead-Site e8131482-f064-4f30-97ea-799efde64f05
+            }
+            request_header Cookie "(^|;\s*)__Host-keelstead-preview=[^;]*" ""
+            request_header Cookie "^;\s*" ""
+            @live file {
+                root "/etc/caddy/keelstead/stage.test"
+                try_files *.live *.live *.live
+            }
+            handle @live {
+                route {
+                    map {file_match.relative} {release} {revision} {
+                        ~^/?([a-f0-9]+)-([0-9]+)[.]live$ ${1} ${2}
+                    }
+                    vars ks_digest {release}
+                    vars ks_revision {revision}
+                    @httpOrigin file {
+                        root "/etc/caddy/keelstead/.pins/e8131482-f064-4f30-97ea-799efde64f05/{vars.ks_digest}/http"
+                        try_files */*
+                    }
+                    handle @httpOrigin {
+                        map {file_match.relative} {dial} {authority} {
+                            ~^/?([0-9.:]+)/([a-z0-9.:-]+)$ ${1} ${2}
+                        }
+                        reverse_proxy {dial} {
+                            header_up Host {authority}
+                            header_down X-Keelstead-Revision {vars.ks_revision}
+                            stream_timeout 60s
+                        }
+                    }
+                    @httpsOrigin file {
+                        root "/etc/caddy/keelstead/.pins/e8131482-f064-4f30-97ea-799efde64f05/{vars.ks_digest}/https"
+                        try_files */*
+                    }
+                    handle @httpsOrigin {
+                        map {file_match.relative} {dial} {authority} {
+                            ~^/?([0-9.:]+)/([a-z0-9.:-]+)$ ${1} ${2}
+                        }
+                        reverse_proxy {dial} {
+                            header_up Host {authority}
+                            header_down X-Keelstead-Revision {vars.ks_revision}
+                            stream_timeout 60s
+                            transport http {
+                                tls
+                                tls_server_name {authority}
+                                keepalive off
+                            }
+                        }
+                    }
+                    respond 503
+                }
+            }
+            respond 503
+        }
+    }
+    respond 421
+}
+--- target stage.test d09471c7931bf604f53a8f0beb132276efd3bdc1fc0e91d65e63f7d57569396a-5.live
+--- written
+.pins/e8131482-f064-4f30-97ea-799efde64f05/d09471c7931bf604f53a8f0beb132276efd3bdc1fc0e91d65e63f7d57569396a/https/11.22.33.45:443/test.example.org -rw-r--r-- 0
+stage.test/d09471c7931bf604f53a8f0beb132276efd3bdc1fc0e91d65e63f7d57569396a-5.live -rw-r--r-- 0
+=== files.test
+files.test {"Digest":"266f6dd17352c069d8c0f7162f83259ad6bfb1dc6122581f3c622e1e6fb86744","IndexHash":"","Origin":{"URL":"https://one.example.org","Address":"11.22.33.44:443"},"Config":0,"Runtime":"","ID":"","Image":"","Step":"","Failure":"","ContainerID":"","ReleaseID":"","ImageID":"","Port":0,"Folder":"web","Files":"dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd"}
+--- file
+{
+    auto_https disable_redirects
+    skip_install_trust
+}
+
+http://127.0.0.1:8080 {
+    bind 127.0.0.1
+    respond "Keelstead" 200
+}
+
+https://files.test:8443 {
+    bind 127.0.0.1
+    tls internal
+    @live file {
+        root "/etc/caddy/keelstead/files.test"
+        try_files *.live *.live *.live
+    }
+    handle @live {
+        route {
+            map {file_match.relative} {release} {revision} {
+                ~^/?([a-f0-9]+)-([0-9]+)[.]live$ ${1} ${2}
+            }
+            vars ks_digest {release}
+            vars ks_revision {revision}
+            @folder file {
+                root "/etc/caddy/keelstead/.roots/e8131482-f064-4f30-97ea-799efde64f06/{vars.ks_revision}"
+                try_files .folder */.folder */*/.folder */*/*/.folder */*/*/*/.folder */*/*/*/*/.folder */*/*/*/*/*/.folder */*/*/*/*/*/*/.folder */*/*/*/*/*/*/*/.folder */*/*/*/*/*/*/*/*/.folder
+            }
+            handle @folder {
+                map {file_match.relative} {bundle} {folder} {
+                    ~^/?([a-f0-9]{64})/?(.*?)/?[.]folder$ "${1}" "${2}"
+                    default none ""
+                }
+                vars ks_files {bundle}
+                vars ks_folder {folder}
+                @exact {
+                    method GET HEAD
+                    not {
+                        header_regexp Connection (?i)(^|,)[[:space:]]*upgrade[[:space:]]*(,|$)
+                        header_regexp Upgrade (?i)(^|,)[[:space:]]*websocket[[:space:]]*(,|$)
+                    }
+                    vars_regexp {path} ^(/[^/.\\][^/\\]*)+$
+                    file {
+                        root "/srv/keelstead-public/e8131482-f064-4f30-97ea-799efde64f06/{vars.ks_files}/public/{vars.ks_folder}"
+                        try_files {path}
+                    }
+                }
+                handle @exact {
+                    root * "/srv/keelstead-public/e8131482-f064-4f30-97ea-799efde64f06/{vars.ks_files}/public/{vars.ks_folder}"
+                    header X-Keelstead-Revision {vars.ks_revision}
+                    file_server
+                }
+                handle {
+                    @httpOrigin file {
+                        root "/etc/caddy/keelstead/.pins/e8131482-f064-4f30-97ea-799efde64f06/{vars.ks_digest}/http"
+                        try_files */*
+                    }
+                    handle @httpOrigin {
+                        map {file_match.relative} {dial} {authority} {
+                            ~^/?([0-9.:]+)/([a-z0-9.:-]+)$ ${1} ${2}
+                        }
+                        reverse_proxy {dial} {
+                            header_up Host {authority}
+                            header_down X-Keelstead-Revision {vars.ks_revision}
+                        }
+                    }
+                    @httpsOrigin file {
+                        root "/etc/caddy/keelstead/.pins/e8131482-f064-4f30-97ea-799efde64f06/{vars.ks_digest}/https"
+                        try_files */*
+                    }
+                    handle @httpsOrigin {
+                        map {file_match.relative} {dial} {authority} {
+                            ~^/?([0-9.:]+)/([a-z0-9.:-]+)$ ${1} ${2}
+                        }
+                        reverse_proxy {dial} {
+                            header_up Host {authority}
+                            header_down X-Keelstead-Revision {vars.ks_revision}
+                            transport http {
+                                tls
+                                tls_server_name {authority}
+                                keepalive off
+                            }
+                        }
+                    }
+                    respond 503
+                }
+            }
+            respond 503
+        }
+    }
+    respond 503
+}
+--- legacy
+--- previous
+{
+    auto_https disable_redirects
+    skip_install_trust
+}
+
+http://127.0.0.1:8080 {
+    bind 127.0.0.1
+    respond "Keelstead" 200
+}
+
+https://files.test:8443 {
+    bind 127.0.0.1
+    tls internal
+    reverse_proxy 11.22.33.44:443 {
+        header_up Host one.example.org
+        header_down X-Keelstead-Revision 6
+        transport http {
+            tls
+            tls_server_name one.example.org
+        }
+    }
+}
+--- target files.test 266f6dd17352c069d8c0f7162f83259ad6bfb1dc6122581f3c622e1e6fb86744-6.live
+--- written
+.pins/e8131482-f064-4f30-97ea-799efde64f06/266f6dd17352c069d8c0f7162f83259ad6bfb1dc6122581f3c622e1e6fb86744/https/11.22.33.44:443/one.example.org -rw-r--r-- 0
+.roots/e8131482-f064-4f30-97ea-799efde64f06/6/dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd/web/.folder -rw-r--r-- 0
+files.test/266f6dd17352c069d8c0f7162f83259ad6bfb1dc6122581f3c622e1e6fb86744-6.live -rw-r--r-- 0
+=== routed.test
+routed.test {"Digest":"266f6dd17352c069d8c0f7162f83259ad6bfb1dc6122581f3c622e1e6fb86744","IndexHash":"","Origin":{"URL":"https://one.example.org","Address":"11.22.33.44:443"},"Config":0,"Runtime":"","ID":"","Image":"","Step":"","Failure":"","ContainerID":"","ReleaseID":"","ImageID":"","Port":0}
+--- file
+{
+    auto_https disable_redirects
+    skip_install_trust
+}
+
+http://127.0.0.1:8080 {
+    bind 127.0.0.1
+    respond "Keelstead" 200
+}
+
+https://routed.test:8443 {
+    bind 127.0.0.1
+    tls internal
+    route {
+        @live file {
+            root "/etc/caddy/keelstead/routed.test"
+            try_files *.live *.live *.live
+        }
+        handle @live {
+            route {
+                map {file_match.relative} {release} {revision} {
+                    ~^/?([a-f0-9]+)-([0-9]+)[.]live$ ${1} ${2}
+                }
+                vars ks_digest {release}
+                vars ks_revision {revision}
+                @httpOrigin file {
+                    root "/etc/caddy/keelstead/.pins/e8131482-f064-4f30-97ea-799efde64f07/{vars.ks_digest}/http"
+                    try_files */*
+                }
+                handle @httpOrigin {
+                    map {file_match.relative} {dial} {authority} {
+                        ~^/?([0-9.:]+)/([a-z0-9.:-]+)$ ${1} ${2}
+                    }
+                    reverse_proxy {dial} {
+                        header_up Host {authority}
+                        header_down X-Keelstead-Revision {vars.ks_revision}
+                        stream_close_delay 5m
+                    }
+                }
+                @httpsOrigin file {
+                    root "/etc/caddy/keelstead/.pins/e8131482-f064-4f30-97ea-799efde64f07/{vars.ks_digest}/https"
+                    try_files */*
+                }
+                handle @httpsOrigin {
+                    map {file_match.relative} {dial} {authority} {
+                        ~^/?([0-9.:]+)/([a-z0-9.:-]+)$ ${1} ${2}
+                    }
+                    reverse_proxy {dial} {
+                        header_up Host {authority}
+                        header_down X-Keelstead-Revision {vars.ks_revision}
+                        stream_close_delay 5m
+                        transport http {
+                            tls
+                            tls_server_name {authority}
+                            keepalive off
+                        }
+                    }
+                }
+                respond 503
+            }
+        }
+        respond 503
+    }
+}
+--- legacy
+--- target routed.test 266f6dd17352c069d8c0f7162f83259ad6bfb1dc6122581f3c622e1e6fb86744-7.live
+--- written
+.pins/e8131482-f064-4f30-97ea-799efde64f07/266f6dd17352c069d8c0f7162f83259ad6bfb1dc6122581f3c622e1e6fb86744/https/11.22.33.44:443/one.example.org -rw-r--r-- 0
+routed.test/266f6dd17352c069d8c0f7162f83259ad6bfb1dc6122581f3c622e1e6fb86744-7.live -rw-r--r-- 0
+=== all
+plain.test {"Digest":"266f6dd17352c069d8c0f7162f83259ad6bfb1dc6122581f3c622e1e6fb86744","IndexHash":"","Origin":{"URL":"https://one.example.org","Address":"11.22.33.44:443"},"Config":0,"Runtime":"","ID":"","Image":"","Step":"","Failure":"","ContainerID":"","ReleaseID":"","ImageID":"","Port":0}
+loopback.test {"Digest":"dd1961bc0faaf6c9043507980b8860883ec6810a7135fe8c25fe2b890f27f7e6","IndexHash":"","Origin":{"URL":"http://127.0.0.1:17432","Address":"127.0.0.1:17432"},"Config":0,"Runtime":"","ID":"","Image":"","Step":"","Failure":"","ContainerID":"","ReleaseID":"","ImageID":"","Port":0}
+shop.example.com {"Digest":"c70b42dd0ac8bdf730cdf503b0b239e90f79d505f5c763470de70f15a24bf35a","IndexHash":"","Origin":{"URL":"https://one.example.org","Address":"11.22.33.44:443"},"Config":0,"Runtime":"","ID":"","Image":"","Step":"","Failure":"","ContainerID":"","ReleaseID":"","ImageID":"","Port":0}
+stopped.test {"Digest":"266f6dd17352c069d8c0f7162f83259ad6bfb1dc6122581f3c622e1e6fb86744","IndexHash":"","Origin":{"URL":"https://one.example.org","Address":"11.22.33.44:443"},"Config":0,"Runtime":"","ID":"","Image":"","Step":"","Failure":"","ContainerID":"","ReleaseID":"","ImageID":"","Port":0}
+stage.test {"Digest":"d09471c7931bf604f53a8f0beb132276efd3bdc1fc0e91d65e63f7d57569396a","IndexHash":"","Origin":{"URL":"https://test.example.org","Address":"11.22.33.45:443"},"Config":0,"Runtime":"","ID":"","Image":"","Step":"","Failure":"","ContainerID":"","ReleaseID":"","ImageID":"","Port":0}
+files.test {"Digest":"266f6dd17352c069d8c0f7162f83259ad6bfb1dc6122581f3c622e1e6fb86744","IndexHash":"","Origin":{"URL":"https://one.example.org","Address":"11.22.33.44:443"},"Config":0,"Runtime":"","ID":"","Image":"","Step":"","Failure":"","ContainerID":"","ReleaseID":"","ImageID":"","Port":0,"Folder":"web","Files":"dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd"}
+routed.test {"Digest":"266f6dd17352c069d8c0f7162f83259ad6bfb1dc6122581f3c622e1e6fb86744","IndexHash":"","Origin":{"URL":"https://one.example.org","Address":"11.22.33.44:443"},"Config":0,"Runtime":"","ID":"","Image":"","Step":"","Failure":"","ContainerID":"","ReleaseID":"","ImageID":"","Port":0}
+--- file
+{
+    auto_https disable_redirects
+    skip_install_trust
+}
+
+http://127.0.0.1:8080 {
+    bind 127.0.0.1
+    respond "Keelstead" 200
+}
+
+https://files.test:8443 {
+    bind 127.0.0.1
+    tls internal
+    @live file {
+        root "/etc/caddy/keelstead/files.test"
+        try_files *.live *.live *.live
+    }
+    handle @live {
+        route {
+            map {file_match.relative} {release} {revision} {
+                ~^/?([a-f0-9]+)-([0-9]+)[.]live$ ${1} ${2}
+            }
+            vars ks_digest {release}
+            vars ks_revision {revision}
+            @folder file {
+                root "/etc/caddy/keelstead/.roots/e8131482-f064-4f30-97ea-799efde64f06/{vars.ks_revision}"
+                try_files .folder */.folder */*/.folder */*/*/.folder */*/*/*/.folder */*/*/*/*/.folder */*/*/*/*/*/.folder */*/*/*/*/*/*/.folder */*/*/*/*/*/*/*/.folder */*/*/*/*/*/*/*/*/.folder
+            }
+            handle @folder {
+                map {file_match.relative} {bundle} {folder} {
+                    ~^/?([a-f0-9]{64})/?(.*?)/?[.]folder$ "${1}" "${2}"
+                    default none ""
+                }
+                vars ks_files {bundle}
+                vars ks_folder {folder}
+                @exact {
+                    method GET HEAD
+                    not {
+                        header_regexp Connection (?i)(^|,)[[:space:]]*upgrade[[:space:]]*(,|$)
+                        header_regexp Upgrade (?i)(^|,)[[:space:]]*websocket[[:space:]]*(,|$)
+                    }
+                    vars_regexp {path} ^(/[^/.\\][^/\\]*)+$
+                    file {
+                        root "/srv/keelstead-public/e8131482-f064-4f30-97ea-799efde64f06/{vars.ks_files}/public/{vars.ks_folder}"
+                        try_files {path}
+                    }
+                }
+                handle @exact {
+                    root * "/srv/keelstead-public/e8131482-f064-4f30-97ea-799efde64f06/{vars.ks_files}/public/{vars.ks_folder}"
+                    header X-Keelstead-Revision {vars.ks_revision}
+                    file_server
+                }
+                handle {
+                    @httpOrigin file {
+                        root "/etc/caddy/keelstead/.pins/e8131482-f064-4f30-97ea-799efde64f06/{vars.ks_digest}/http"
+                        try_files */*
+                    }
+                    handle @httpOrigin {
+                        map {file_match.relative} {dial} {authority} {
+                            ~^/?([0-9.:]+)/([a-z0-9.:-]+)$ ${1} ${2}
+                        }
+                        reverse_proxy {dial} {
+                            header_up Host {authority}
+                            header_down X-Keelstead-Revision {vars.ks_revision}
+                        }
+                    }
+                    @httpsOrigin file {
+                        root "/etc/caddy/keelstead/.pins/e8131482-f064-4f30-97ea-799efde64f06/{vars.ks_digest}/https"
+                        try_files */*
+                    }
+                    handle @httpsOrigin {
+                        map {file_match.relative} {dial} {authority} {
+                            ~^/?([0-9.:]+)/([a-z0-9.:-]+)$ ${1} ${2}
+                        }
+                        reverse_proxy {dial} {
+                            header_up Host {authority}
+                            header_down X-Keelstead-Revision {vars.ks_revision}
+                            transport http {
+                                tls
+                                tls_server_name {authority}
+                                keepalive off
+                            }
+                        }
+                    }
+                    respond 503
+                }
+            }
+            respond 503
+        }
+    }
+    respond 503
+}
+
+https://loopback.test:8443 {
+    bind 127.0.0.1
+    tls internal
+    @live file {
+        root "/etc/caddy/keelstead/loopback.test"
+        try_files *.live *.live *.live
+    }
+    handle @live {
+        route {
+            map {file_match.relative} {release} {revision} {
+                ~^/?([a-f0-9]+)-([0-9]+)[.]live$ ${1} ${2}
+            }
+            vars ks_digest {release}
+            vars ks_revision {revision}
+            @httpOrigin file {
+                root "/etc/caddy/keelstead/.pins/e8131482-f064-4f30-97ea-799efde64f02/{vars.ks_digest}/http"
+                try_files */*
+            }
+            handle @httpOrigin {
+                map {file_match.relative} {dial} {authority} {
+                    ~^/?([0-9.:]+)/([a-z0-9.:-]+)$ ${1} ${2}
+                }
+                reverse_proxy {dial} {
+                    header_up Host {authority}
+                    header_down X-Keelstead-Revision {vars.ks_revision}
+                }
+            }
+            @httpsOrigin file {
+                root "/etc/caddy/keelstead/.pins/e8131482-f064-4f30-97ea-799efde64f02/{vars.ks_digest}/https"
+                try_files */*
+            }
+            handle @httpsOrigin {
+                map {file_match.relative} {dial} {authority} {
+                    ~^/?([0-9.:]+)/([a-z0-9.:-]+)$ ${1} ${2}
+                }
+                reverse_proxy {dial} {
+                    header_up Host {authority}
+                    header_down X-Keelstead-Revision {vars.ks_revision}
+                    transport http {
+                        tls
+                        tls_server_name {authority}
+                        keepalive off
+                    }
+                }
+            }
+            respond 503
+        }
+    }
+    respond 503
+}
+
+https://plain.test:8443 {
+    bind 127.0.0.1
+    tls internal
+    @live file {
+        root "/etc/caddy/keelstead/plain.test"
+        try_files *.live *.live *.live
+    }
+    handle @live {
+        route {
+            map {file_match.relative} {release} {revision} {
+                ~^/?([a-f0-9]+)-([0-9]+)[.]live$ ${1} ${2}
+            }
+            vars ks_digest {release}
+            vars ks_revision {revision}
+            @httpOrigin file {
+                root "/etc/caddy/keelstead/.pins/e8131482-f064-4f30-97ea-799efde64f01/{vars.ks_digest}/http"
+                try_files */*
+            }
+            handle @httpOrigin {
+                map {file_match.relative} {dial} {authority} {
+                    ~^/?([0-9.:]+)/([a-z0-9.:-]+)$ ${1} ${2}
+                }
+                reverse_proxy {dial} {
+                    header_up Host {authority}
+                    header_down X-Keelstead-Revision {vars.ks_revision}
+                }
+            }
+            @httpsOrigin file {
+                root "/etc/caddy/keelstead/.pins/e8131482-f064-4f30-97ea-799efde64f01/{vars.ks_digest}/https"
+                try_files */*
+            }
+            handle @httpsOrigin {
+                map {file_match.relative} {dial} {authority} {
+                    ~^/?([0-9.:]+)/([a-z0-9.:-]+)$ ${1} ${2}
+                }
+                reverse_proxy {dial} {
+                    header_up Host {authority}
+                    header_down X-Keelstead-Revision {vars.ks_revision}
+                    transport http {
+                        tls
+                        tls_server_name {authority}
+                        keepalive off
+                    }
+                }
+            }
+            respond 503
+        }
+    }
+    respond 503
+}
+
+https://routed.test:8443 {
+    bind 127.0.0.1
+    tls internal
+    route {
+        @live file {
+            root "/etc/caddy/keelstead/routed.test"
+            try_files *.live *.live *.live
+        }
+        handle @live {
+            route {
+                map {file_match.relative} {release} {revision} {
+                    ~^/?([a-f0-9]+)-([0-9]+)[.]live$ ${1} ${2}
+                }
+                vars ks_digest {release}
+                vars ks_revision {revision}
+                @httpOrigin file {
+                    root "/etc/caddy/keelstead/.pins/e8131482-f064-4f30-97ea-799efde64f07/{vars.ks_digest}/http"
+                    try_files */*
+                }
+                handle @httpOrigin {
+                    map {file_match.relative} {dial} {authority} {
+                        ~^/?([0-9.:]+)/([a-z0-9.:-]+)$ ${1} ${2}
+                    }
+                    reverse_proxy {dial} {
+                        header_up Host {authority}
+                        header_down X-Keelstead-Revision {vars.ks_revision}
+                        stream_close_delay 5m
+                    }
+                }
+                @httpsOrigin file {
+                    root "/etc/caddy/keelstead/.pins/e8131482-f064-4f30-97ea-799efde64f07/{vars.ks_digest}/https"
+                    try_files */*
+                }
+                handle @httpsOrigin {
+                    map {file_match.relative} {dial} {authority} {
+                        ~^/?([0-9.:]+)/([a-z0-9.:-]+)$ ${1} ${2}
+                    }
+                    reverse_proxy {dial} {
+                        header_up Host {authority}
+                        header_down X-Keelstead-Revision {vars.ks_revision}
+                        stream_close_delay 5m
+                        transport http {
+                            tls
+                            tls_server_name {authority}
+                            keepalive off
+                        }
+                    }
+                }
+                respond 503
+            }
+        }
+        respond 503
+    }
+}
+
+https://shop.example.com {
+    @live file {
+        root "/etc/caddy/keelstead/shop.example.com"
+        try_files *.live *.live *.live
+    }
+    handle @live {
+        route {
+            map {file_match.relative} {release} {revision} {
+                ~^/?([a-f0-9]+)-([0-9]+)[.]live$ ${1} ${2}
+            }
+            vars ks_digest {release}
+            vars ks_revision {revision}
+            @httpOrigin file {
+                root "/etc/caddy/keelstead/.pins/e8131482-f064-4f30-97ea-799efde64f03/{vars.ks_digest}/http"
+                try_files */*
+            }
+            handle @httpOrigin {
+                map {file_match.relative} {dial} {authority} {
+                    ~^/?([0-9.:]+)/([a-z0-9.:-]+)$ ${1} ${2}
+                }
+                reverse_proxy {dial} {
+                    header_up Host {authority}
+                    header_down X-Keelstead-Revision {vars.ks_revision}
+                }
+            }
+            @httpsOrigin file {
+                root "/etc/caddy/keelstead/.pins/e8131482-f064-4f30-97ea-799efde64f03/{vars.ks_digest}/https"
+                try_files */*
+            }
+            handle @httpsOrigin {
+                map {file_match.relative} {dial} {authority} {
+                    ~^/?([0-9.:]+)/([a-z0-9.:-]+)$ ${1} ${2}
+                }
+                reverse_proxy {dial} {
+                    header_up Host {authority}
+                    header_down X-Keelstead-Revision {vars.ks_revision}
+                    transport http {
+                        tls
+                        tls_server_name {authority}
+                        keepalive off
+                    }
+                }
+            }
+            respond 503
+        }
+    }
+    respond 503
+}
+
+https://stage.test:8443 {
+    bind 127.0.0.1
+    tls internal
+    request_header X-Keelstead-Environment staging
+    request_header X-Keelstead-Integrations disabled
+    header {
+        +Content-Security-Policy "default-src 'self'; connect-src 'self'; form-action 'self'; base-uri 'self'; object-src 'none'; img-src 'self' data: blob:; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'"
+        Cache-Control "no-store"
+        Referrer-Policy "no-referrer"
+        defer
+    }
+    @live file {
+        root "/etc/caddy/keelstead/stage.test"
+        try_files *.live *.live *.live
+    }
+    handle @live {
+        route {
+            map {file_match.relative} {release} {revision} {
+                ~^/?([a-f0-9]+)-([0-9]+)[.]live$ ${1} ${2}
+            }
+            vars ks_digest {release}
+            vars ks_revision {revision}
+            @httpOrigin file {
+                root "/etc/caddy/keelstead/.pins/e8131482-f064-4f30-97ea-799efde64f05/{vars.ks_digest}/http"
+                try_files */*
+            }
+            handle @httpOrigin {
+                map {file_match.relative} {dial} {authority} {
+                    ~^/?([0-9.:]+)/([a-z0-9.:-]+)$ ${1} ${2}
+                }
+                reverse_proxy {dial} {
+                    header_up Host {authority}
+                    header_down X-Keelstead-Revision {vars.ks_revision}
+                }
+            }
+            @httpsOrigin file {
+                root "/etc/caddy/keelstead/.pins/e8131482-f064-4f30-97ea-799efde64f05/{vars.ks_digest}/https"
+                try_files */*
+            }
+            handle @httpsOrigin {
+                map {file_match.relative} {dial} {authority} {
+                    ~^/?([0-9.:]+)/([a-z0-9.:-]+)$ ${1} ${2}
+                }
+                reverse_proxy {dial} {
+                    header_up Host {authority}
+                    header_down X-Keelstead-Revision {vars.ks_revision}
+                    transport http {
+                        tls
+                        tls_server_name {authority}
+                        keepalive off
+                    }
+                }
+            }
+            respond 503
+        }
+    }
+    respond 503
+}
+
+https://stopped.test:8443 {
+    bind 127.0.0.1
+    tls internal
+    @live file {
+        root "/etc/caddy/keelstead/stopped.test"
+        try_files *.live *.live *.live
+    }
+    handle @live {
+        route {
+            map {file_match.relative} {release} {revision} {
+                ~^/?([a-f0-9]+)-([0-9]+)[.]live$ ${1} ${2}
+            }
+            vars ks_digest {release}
+            vars ks_revision {revision}
+            @httpOrigin file {
+                root "/etc/caddy/keelstead/.pins/e8131482-f064-4f30-97ea-799efde64f04/{vars.ks_digest}/http"
+                try_files */*
+            }
+            handle @httpOrigin {
+                map {file_match.relative} {dial} {authority} {
+                    ~^/?([0-9.:]+)/([a-z0-9.:-]+)$ ${1} ${2}
+                }
+                reverse_proxy {dial} {
+                    header_up Host {authority}
+                    header_down X-Keelstead-Revision {vars.ks_revision}
+                }
+            }
+            @httpsOrigin file {
+                root "/etc/caddy/keelstead/.pins/e8131482-f064-4f30-97ea-799efde64f04/{vars.ks_digest}/https"
+                try_files */*
+            }
+            handle @httpsOrigin {
+                map {file_match.relative} {dial} {authority} {
+                    ~^/?([0-9.:]+)/([a-z0-9.:-]+)$ ${1} ${2}
+                }
+                reverse_proxy {dial} {
+                    header_up Host {authority}
+                    header_down X-Keelstead-Revision {vars.ks_revision}
+                    transport http {
+                        tls
+                        tls_server_name {authority}
+                        keepalive off
+                    }
+                }
+            }
+            respond 503
+        }
+    }
+    respond 503
+}
+
+http://shop.example.com {
+    redir https://shop.example.com{uri} 308
+}
+--- legacy
+--- private copy-e8131482-f064-4f30-97ea-799efde64f05.localhost
+
+https://copy-e8131482-f064-4f30-97ea-799efde64f05.localhost:9443 {
+    bind 127.0.0.1
+    tls internal
+    header {
+        X-Keelstead-Access private
+        Cache-Control no-store
+        Referrer-Policy no-referrer
+        X-Robots-Tag noindex
+        defer
+    }
+    @pages not path /.well-known/keelstead-preview
+    header @pages {
+        Cross-Origin-Opener-Policy same-origin-allow-popups
+        defer
+    }
+    request_header X-Keelstead-Environment staging
+    request_header X-Keelstead-Integrations disabled
+    header {
+        +Content-Security-Policy "default-src 'self'; connect-src 'self'; form-action 'self'; base-uri 'self'; object-src 'none'; img-src 'self' data: blob:; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'"
+        Cache-Control "no-store"
+        Referrer-Policy "no-referrer"
+        defer
+    }
+    @site expression `{http.request.hostport} == "copy-e8131482-f064-4f30-97ea-799efde64f05.localhost:9443" && {http.request.tls.server_name} == "copy-e8131482-f064-4f30-97ea-799efde64f05.localhost"`
+    handle_errors {
+        header X-Keelstead-Access private
+        header Cache-Control no-store
+        respond 503
+    }
+    handle @site {
+        route {
+            @worker header Service-Worker *
+            respond @worker 403
+            @entry path /.well-known/keelstead-preview
+            reverse_proxy @entry unix//run/keelstead-http/api.sock
+            forward_auth unix//run/keelstead-http/api.sock {
+                uri /check
+                header_up X-Keelstead-Site e8131482-f064-4f30-97ea-799efde64f05
+            }
+            request_header Cookie "(^|;\s*)__Host-keelstead-preview=[^;]*" ""
+            request_header Cookie "^;\s*" ""
+            @live file {
+                root "/etc/caddy/keelstead/stage.test"
+                try_files *.live *.live *.live
+            }
+            handle @live {
+                route {
+                    map {file_match.relative} {release} {revision} {
+                        ~^/?([a-f0-9]+)-([0-9]+)[.]live$ ${1} ${2}
+                    }
+                    vars ks_digest {release}
+                    vars ks_revision {revision}
+                    @httpOrigin file {
+                        root "/etc/caddy/keelstead/.pins/e8131482-f064-4f30-97ea-799efde64f05/{vars.ks_digest}/http"
+                        try_files */*
+                    }
+                    handle @httpOrigin {
+                        map {file_match.relative} {dial} {authority} {
+                            ~^/?([0-9.:]+)/([a-z0-9.:-]+)$ ${1} ${2}
+                        }
+                        reverse_proxy {dial} {
+                            header_up Host {authority}
+                            header_down X-Keelstead-Revision {vars.ks_revision}
+                            stream_timeout 60s
+                        }
+                    }
+                    @httpsOrigin file {
+                        root "/etc/caddy/keelstead/.pins/e8131482-f064-4f30-97ea-799efde64f05/{vars.ks_digest}/https"
+                        try_files */*
+                    }
+                    handle @httpsOrigin {
+                        map {file_match.relative} {dial} {authority} {
+                            ~^/?([0-9.:]+)/([a-z0-9.:-]+)$ ${1} ${2}
+                        }
+                        reverse_proxy {dial} {
+                            header_up Host {authority}
+                            header_down X-Keelstead-Revision {vars.ks_revision}
+                            stream_timeout 60s
+                            transport http {
+                                tls
+                                tls_server_name {authority}
+                                keepalive off
+                            }
+                        }
+                    }
+                    respond 503
+                }
+            }
+            respond 503
+        }
+    }
+    respond 421
+}
+--- target files.test 266f6dd17352c069d8c0f7162f83259ad6bfb1dc6122581f3c622e1e6fb86744-6.live
+--- target loopback.test dd1961bc0faaf6c9043507980b8860883ec6810a7135fe8c25fe2b890f27f7e6-2.live
+--- target plain.test 266f6dd17352c069d8c0f7162f83259ad6bfb1dc6122581f3c622e1e6fb86744-1.live
+--- target routed.test 266f6dd17352c069d8c0f7162f83259ad6bfb1dc6122581f3c622e1e6fb86744-7.live
+--- target shop.example.com c70b42dd0ac8bdf730cdf503b0b239e90f79d505f5c763470de70f15a24bf35a-3.live
+--- target stage.test d09471c7931bf604f53a8f0beb132276efd3bdc1fc0e91d65e63f7d57569396a-5.live
+--- written
+.pins/e8131482-f064-4f30-97ea-799efde64f01/266f6dd17352c069d8c0f7162f83259ad6bfb1dc6122581f3c622e1e6fb86744/https/11.22.33.44:443/one.example.org -rw-r--r-- 0
+.pins/e8131482-f064-4f30-97ea-799efde64f02/dd1961bc0faaf6c9043507980b8860883ec6810a7135fe8c25fe2b890f27f7e6/http/127.0.0.1:17432/127.0.0.1:17432 -rw-r--r-- 0
+.pins/e8131482-f064-4f30-97ea-799efde64f03/c70b42dd0ac8bdf730cdf503b0b239e90f79d505f5c763470de70f15a24bf35a/https/11.22.33.44:443/one.example.org -rw-r--r-- 0
+.pins/e8131482-f064-4f30-97ea-799efde64f05/d09471c7931bf604f53a8f0beb132276efd3bdc1fc0e91d65e63f7d57569396a/https/11.22.33.45:443/test.example.org -rw-r--r-- 0
+.pins/e8131482-f064-4f30-97ea-799efde64f06/266f6dd17352c069d8c0f7162f83259ad6bfb1dc6122581f3c622e1e6fb86744/https/11.22.33.44:443/one.example.org -rw-r--r-- 0
+.pins/e8131482-f064-4f30-97ea-799efde64f07/266f6dd17352c069d8c0f7162f83259ad6bfb1dc6122581f3c622e1e6fb86744/https/11.22.33.44:443/one.example.org -rw-r--r-- 0
+.roots/e8131482-f064-4f30-97ea-799efde64f06/6/dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd/web/.folder -rw-r--r-- 0
+files.test/266f6dd17352c069d8c0f7162f83259ad6bfb1dc6122581f3c622e1e6fb86744-6.live -rw-r--r-- 0
+loopback.test/dd1961bc0faaf6c9043507980b8860883ec6810a7135fe8c25fe2b890f27f7e6-2.live -rw-r--r-- 0
+plain.test/266f6dd17352c069d8c0f7162f83259ad6bfb1dc6122581f3c622e1e6fb86744-1.live -rw-r--r-- 0
+routed.test/266f6dd17352c069d8c0f7162f83259ad6bfb1dc6122581f3c622e1e6fb86744-7.live -rw-r--r-- 0
+shop.example.com/c70b42dd0ac8bdf730cdf503b0b239e90f79d505f5c763470de70f15a24bf35a-3.live -rw-r--r-- 0
+stage.test/d09471c7931bf604f53a8f0beb132276efd3bdc1fc0e91d65e63f7d57569396a-5.live -rw-r--r-- 0

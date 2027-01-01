@@ -4,16 +4,21 @@ import { reactive, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { Failure, request, validID, validServerSettings } from '../api'
 import { reserveAddress } from '../preview'
+import { engineMissing } from '../dataMessages'
 import { commandResult } from '../commandResults'
-import { commandsReady, filesReady, nodeReady, setupProblem, setupsReady, setupUpgrade, staticReady, typesReady, setupView } from '../setup'
-import { filesStep, nextStep, nodeStep, staticStep, typesStep, upgradeNote } from '../siteMessages'
+import { appsReady, commandsReady, filesReady, nodeReady, setupProblem, setupsReady, setupUpgrade, staticReady, typesReady, setupView } from '../setup'
+import { appsStep, filesStep, nextStep, nodeStep, staticStep, typesStep, upgradeNote } from '../siteMessages'
 import { reviewed } from '../update'
 import { programFor } from '../../dashboard/programs.js'
-import { fromFiles, harmless, programNames, setupRequest, sourceName, suppliedNames } from '../../dashboard/siteDraft.js'
-import { followJob, lost } from './updates.js'
+import { fromFiles, harmless, isWordPress, programNames, setupRequest, sourceName, suppliedNames } from '../../dashboard/siteDraft.js'
+import { followJob, lost, sleep } from './updates.js'
 import { preparation } from './files.js'
-import { imageLookup } from './image.js'
+import { describeImage, imageLookup } from './image.js'
 import { startsItself } from './languages.js'
+import { upstreamCheck } from './upstream.js'
+import { wordpressLanguages } from './wordpressLanguages.js'
+import { checkError, validCheck } from '../files'
+import { fileRefusal } from '../../dashboard/project.js'
 import { errors } from './refusals.js'
 import { servingChoice, servingRefusal } from './runtimeSettings.js'
 
@@ -28,7 +33,8 @@ const notRead = 'Could not read this server. Reload the page to try again.'
 export function siteSetup({ s, c, go }) {
   const route = useRoute()
   const router = useRouter()
-  let open, given, asked
+  let open, given, asked, fetched
+  const upstream = upstreamCheck(c)
   const flow = reactive({
     // null until the server has said which saved data it runs on.
     ready: null, command: setupUpgrade, image: imageLookup(c),
@@ -46,6 +52,10 @@ export function siteSetup({ s, c, go }) {
     type: undefined,
     // Python sites and Go sites came together. A Go program is built for arch.
     pythonReady: false, pythonNote: '', goReady: false, goNote: '', arch: '',
+    // WordPress, Docker sites and reverse proxies came together.
+    wordpressReady: false, dockerReady: false, dockerNote: '', proxyReady: false, proxyNote: '', wpLanguages: wordpressLanguages,
+    // What goes on before the site exists.
+    note: '', upstream,
     // The files of a form, checked before the site exists.
     project: (f) => {
       void s.projects.load()
@@ -54,17 +64,18 @@ export function siteSetup({ s, c, go }) {
         known: () => [...f.vars.map((v) => v.name), ...suppliedNames(f)]
       })
     },
-    create, edited, choose, proceed, reserve
+    create, edited, choose, proceed, reserve, describe
   })
   s.setup = flow
 
-  const reason = (e) => e.uncertain ? lost
+  const reason = (e) => e.uncertain ? lost : e.told ? e.told
     : servingRefusal(e) || setupProblem(e, flow.type) || errors[e.code] || (e.status === 429 && e.delay ? 'Please wait ' + e.delay + ' seconds before trying again.' : e.message)
 
   watch(() => [s.login, s.area], async ([login, area], _, cleanup) => {
     if (login) {
-      open = given = asked = undefined
+      open = given = asked = fetched = undefined
       flow.image.type('')
+      upstream.stop()
       Object.assign(flow, { ready: null, problem: '', retry: false, name: '', view: null, needs: null })
     }
     if (login || !['add-site', 'update'].includes(area)) return
@@ -85,6 +96,8 @@ export function siteSetup({ s, c, go }) {
       flow.staticNote = flow.staticReady ? '' : upgradeNote(nextStep(x.inventorySchema), staticStep)
       flow.pythonReady = flow.goReady = typesReady(x.inventorySchema)
       flow.pythonNote = flow.goNote = flow.goReady ? '' : upgradeNote(nextStep(x.inventorySchema), typesStep)
+      flow.wordpressReady = flow.dockerReady = flow.proxyReady = appsReady(x.inventorySchema)
+      flow.dockerNote = flow.proxyNote = flow.dockerReady ? '' : upgradeNote(nextStep(x.inventorySchema), appsStep)
       flow.arch = x.arch || ''
     } catch (e) {
       // The server still refuses what it cannot save.
@@ -92,12 +105,13 @@ export function siteSetup({ s, c, go }) {
       if (!flow.nodeReady) flow.nodeNote = notRead
       if (!flow.staticReady) flow.staticNote = notRead
       if (!flow.goReady) flow.pythonNote = flow.goNote = notRead
+      if (!flow.dockerReady) flow.dockerNote = flow.proxyNote = notRead
       c.lookupFailure(e)
     }
   }, { immediate: true })
 
   // The job names only its site.
-  const kindOf = (id) => { const site = (s.sites || []).find((a) => a.id === id); return site && (site.type === 2 ? 'static' : startsItself(site.type)) }
+  const kindOf = (id) => { const site = (s.sites || []).find((a) => a.id === id); return site && ({ 2: 'static', 3: 'docker', 4: 'proxy' }[site.type] || startsItself(site.type)) }
   // Leaving the page never cancels an accepted request, only this view of it.
   async function submit(work) {
     if (flow.busy) return
@@ -114,8 +128,8 @@ export function siteSetup({ s, c, go }) {
       if (flight.signal.aborted) return
       flow.retry = !!open?.uncertain
       if (e.plan) {
-        const { missing = [], missingKey = false, requires = [], migrationCannotUndo = false } = e.plan
-        flow.needs = { variables: flow.needs?.variables || missing, key: flow.needs?.key || missingKey, password: requires.includes('password'), partial: migrationCannotUndo, ...(e.plan.retryMigration && { again: true }) }
+        const { missing = [], missingKey = false, missingAdminPassword = false, requires = [], migrationCannotUndo = false } = e.plan
+        flow.needs = { variables: flow.needs?.variables || missing, key: flow.needs?.key || missingKey, ...((flow.needs?.admin || missingAdminPassword) && { admin: true }), password: requires.includes('password'), partial: migrationCannotUndo, ...(e.plan.type === 'proxy' && { address: e.plan.address, exposes: !!e.plan.proxy?.next?.private }), ...(e.plan.retryMigration && { again: true }) }
         return
       }
       flow.field = e.field || ''
@@ -124,6 +138,7 @@ export function siteSetup({ s, c, go }) {
     } finally {
       stop()
       flow.busy = false
+      flow.note = ''
     }
   }
 
@@ -132,17 +147,51 @@ export function siteSetup({ s, c, go }) {
     const address = await reserveAddress(c.applicationRequest, signal)
     f.previewAddress ||= address
   }
-  // Prepared is the check of the files. Without it the image is looked up.
-  function create(f, password = '', prepared = '') {
+  // The newest WordPress comes from wordpress.org to the server, and is checked
+  // there. The same choices need it only once.
+  async function getWordPress(f, signal) {
+    const about = { source: 'wordpress', preset: f.preset.toLowerCase(), phpVersion: f.version, ...(f.wpLanguage !== 'en_US' && { language: f.wpLanguage }) }
+    const key = JSON.stringify(about)
+    if (fetched?.key === key) return fetched.id
+    flow.note = 'Getting WordPress from wordpress.org…'
+    let x = await c.filesRequest('check', '', signal, about)
+    // Nobody waits for it any more.
+    const leave = () => c.filesRequest('stop', x.id, new AbortController().signal, {}).catch(() => {})
+    signal.addEventListener('abort', leave, { once: true })
+    try {
+      for (let delay = 700; validCheck(x) && x.state === 'running'; delay = Math.min(delay * 1.3, 4000)) {
+        await sleep(delay, signal)
+        signal.throwIfAborted()
+        x = await request('files/checks/' + x.id, signal)
+      }
+    } finally { signal.removeEventListener('abort', leave) }
+    if (!validCheck(x)) throw new Failure()
+    if (x.state !== 'ready') throw Object.assign(new Failure(409, x.refusal?.code || 'stopped'), { told: x.state === 'stopped' ? 'Getting WordPress was stopped. Try again.' : fileRefusal({ ...checkError(x.refusal), type: 0 }) })
+    flow.note = ''
+    fetched = { key, id: x.id }
+    return x.id
+  }
+  function describe(text) { return describeImage(flow.image, text) }
+  // Prepared is the check of the files. Without it the image is looked up. The
+  // administrator password of WordPress goes into one request and stays nowhere.
+  function create(f, password = '', prepared = '', { adminPassword = '', approvedAddress = '' } = {}) {
     if (flow.ready === false) return (flow.problem = setupProblem(new Failure(409, 'setup_upgrade')))
+    const newWordPress = f.source === 'wordpress'
+    if (isWordPress(f) && f.database && s.flow?.mysql?.available === false) return (flow.problem = engineMissing(s.flow.mysql))
     flow.type = startsItself(f.type) ? f.type : undefined
     return submit(async (signal) => {
       if (!flow.retry) {
         if (f.private && !f.previewAddress) await reserve(f, signal)
         const name = f.private ? f.previewAddress.split(':')[0] : f.domain
-        const files = fromFiles(f), found = files ? { digest: prepared } : await flow.image.resolve(sourceName(f), signal)
+        const proxy = f.type === 4, read = f.type === 3 && flow.image.found
+        if (newWordPress) prepared = await getWordPress(f, signal)
+        const files = newWordPress || fromFiles(f), found = files ? { digest: prepared } : proxy ? {} : await flow.image.resolve(sourceName(f), signal)
+        // The form was filled in without the port and the folders of the image.
+        if (f.type === 3 && !read) throw Object.assign(new Failure(409, 'image_read'), { told: 'The image was read just now. Check its port and kept folders, then create the site.' })
         const names = suppliedNames(f).filter((name) => !startsItself(f.type) || !givenNames(f.type).includes(name))
-        const selection = setupRequest(f, found.digest), set = selection.commandSet
+        const selection = setupRequest(f, proxy ? approvedAddress : found.digest)
+        if (newWordPress) selection.wordpress.password = adminPassword
+        const set = selection.commandSet
         const texts = set ? [...(set.fileCommands || []), set.migration, ...set.commands].filter(Boolean).map((x) => x.text) : []
         asked = {
           id: '', action: 'setup', selection, password,
@@ -150,7 +199,10 @@ export function siteSetup({ s, c, go }) {
           target: (p) => p.environmentId,
           accept: (p) => p.action === 'setup' && JSON.stringify((p.commands || []).map((x) => x.text)) === JSON.stringify(texts) && validID(p.draftId) && validID(p.environmentId) && p.domain === name &&
             (f.type !== 2 || p.targetCode?.publicFolder === selection.folder && p.static?.spa === selection.spa) &&
-            (files ? p.project?.id === prepared && rows(p.writableFolders) === rows(selection.writableFolders) : p.release === found.digest && p.repository === found.repository) && same(p.supplied, names),
+            (proxy ? p.type === 'proxy' && p.address === approvedAddress && p.proxy?.next?.upstream === selection.upstream && p.proxy.next.healthPath === selection.healthPath && p.proxy.next.follow === selection.follow && (selection.keepHost === undefined || p.proxy.next.keepHost === selection.keepHost)
+              : newWordPress ? p.project?.id === prepared
+                : files ? p.project?.id === prepared && rows(p.writableFolders) === rows(selection.writableFolders) : p.release === found.digest && p.repository === found.repository) &&
+            (f.type !== 3 || rows(p.folders) === rows(selection.writableFolders) && !!p.startCommand === !!selection.startCommand) && same(p.supplied, names),
           body: (p) => ({ draftId: p.draftId, planDigest: p.planDigest })
         }
         open = reviewed(c.applicationRequest, asked)
@@ -164,8 +216,15 @@ export function siteSetup({ s, c, go }) {
           f.previewAddress = await reserveAddress(c.applicationRequest, signal).catch(() => '')
           throw new Failure(e.status, 'address_expired')
         }
+        // DNS has other addresses now, so the form looks again and shows one.
+        if (e.code === 'upstream_address') upstream.again()
+        // These files of WordPress are of no use any more.
+        if (newWordPress && ['prepared_changed', 'files_missing', 'not_found'].includes(e.code)) fetched = undefined
         throw e
-      } finally { if (asked) asked.password = '' }
+      } finally {
+        if (asked) asked.password = ''
+        if (asked?.selection.wordpress) asked.selection.wordpress.password = ''
+      }
     })
   }
   // An edited form is a new request, never a repeat of the last one.
@@ -209,18 +268,27 @@ export function siteSetup({ s, c, go }) {
     if (action === 'change') return router.push({ path: '/environments', hash: '#add-site/configure' })
     return go('Overview', { id: flow.site })
   }
+  // The list of kept folders with one more. A review of nothing names the present ones.
+  async function withFolder(id, path, signal) {
+    const plan = await c.applicationRequest('setup/continue', id, signal, {})
+    const now = (plan?.folders || []).map((r) => ({ path: r.path, kind: r.kind, leaveOut: r.leaveOut || [] }))
+    return now.some((r) => r.path === path) ? now : [...now, { path, kind: 'kept', leaveOut: [] }]
+  }
   // The first try sends nothing. The server then names the values it never
   // saved, and says whether it needs the password.
   function proceed(values) {
     const id = flow.site
     flow.type = undefined
-    const moved = servingChoice(Object.fromEntries(Object.entries(flow.correct || {}).filter(([k, v]) => String(v) !== String(flow.view.correct[k]))))
+    const { folder, keep, ...typed } = flow.correct || {}
+    const moved = servingChoice(Object.fromEntries(Object.entries(typed).filter(([k, v]) => String(v) !== String(flow.view.correct[k]))))
     if (moved.error && !flow.retry) return (flow.problem = moved.error)
     return submit(async (signal) => {
       if (!flow.retry) {
-        const { variables = [], key } = flow.needs || {}
+        const { variables = [], key, admin } = flow.needs || {}
         given = {
           ...moved.values,
+          ...(folder && keep && { writableFolders: await withFolder(id, folder, signal) }),
+          ...(admin && { wordpress: { password: values.adminPassword } }),
           ...(variables.length && { variables: variables.map((name) => ({ name, value: values.values[name], secret: true })) }),
           ...(key && { encryptionKey: { mode: 'existing', value: values.key } })
         }

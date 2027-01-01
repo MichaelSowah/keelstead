@@ -53,10 +53,18 @@ type Site struct {
 	// Chosen is set once any published version of a static site had choices of
 	// its own. The route then reads them for each version, see Static.
 	Chosen bool `json:",omitzero"`
+	// Forwarded is set once any published version of a proxy had choices of its
+	// own. The route then reads them for each version, see Candidate.Host.
+	Forwarded bool `json:",omitzero"`
+	// Follows is set for a proxy that takes a new address of its service itself.
+	Follows bool `json:",omitzero"`
 	// NodeClients is set for a site whose database address Node.js clients read.
 	NodeClients bool `json:",omitzero"`
 	// GoClients is the same for Go. A Python site always has its own.
 	GoClients bool `json:",omitzero"`
+	// WordPress is set for a site that runs it.
+	WordPress WordPress `json:",omitzero"`
+	OwnImage
 	// Private is set until a site is put online for the first time.
 	Private bool `json:",omitzero"`
 	// Further are the databases after the first one, oldest first.
@@ -120,6 +128,9 @@ type Candidate struct {
 	Tree Tree `json:",omitzero"`
 	// Static is set for a version of a static site since inventory 37.
 	Static Static `json:",omitzero"`
+	// Host says which name a version of a proxy sends to its service, see
+	// SendsUpstream.
+	Host string `json:",omitzero"`
 }
 
 func (c Candidate) Open() bool {
@@ -333,6 +344,10 @@ const nodeFilesMemory = 512
 
 // CopyMemory is what a new staging copy of this site gets.
 func (s Site) CopyMemory() int64 {
+	if s.Managed {
+		// Only the image knows what it needs, and production has shown it.
+		return max(nodeFilesMemory, s.MemoryLimit())
+	}
 	if (s.Type == "node" || s.Type == "python") && s.Active.FromFiles() {
 		return nodeFilesMemory
 	}

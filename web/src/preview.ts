@@ -25,8 +25,10 @@ export async function reserveAddress(send: Send, signal: AbortSignal) {
 
 const refusals: Record<string, string> = {
   site_stopped: 'This site is stopped. Start it before you open its preview.',
-  deployment_required: 'The private preview is not ready yet. Finish its setup or deploy it first.'
+  deployment_required: 'The private preview is not ready yet. Finish its setup or deploy it first.',
+  setup_pending: 'Finish the setup of this site first.'
 }
+const noLogin = 'Could not log in to WordPress. Try again, or open wp-admin.'
 const failed = 'Could not open the private preview. Try again.'
 
 type Tab = Pick<Window, 'closed' | 'postMessage'>
@@ -50,28 +52,51 @@ function heard(page: Page, tab: Tab, origin: string, every: number) {
 
 // The site itself, outside the console, without the console's address. A local
 // name answers on this port of the server and on no other.
-export async function openSite(send: Send, site: Site, page: Page = window) {
+export async function openSite(send: Send, site: Site, page: Page = window, admin = false) {
   const name = previewName(site)
-  if (name) return openPreview(send, { id: site.id, name }, page)
-  page.open(siteURL(site.name), '_blank', 'noopener,noreferrer')
+  if (name) return openPreview(send, { id: site.id, name }, page, 500, admin)
+  page.open(siteURL(site.name) + (admin ? '/wp-admin/' : ''), '_blank', 'noopener,noreferrer')
   return ''
+}
+
+// A pass for one login, for the browser that this digest names.
+async function wordpressPass(send: Send, id: string, more: { challenge?: string; user?: string }) {
+  const { pass } = await send('wordpress/login', id, AbortSignal.timeout(15000), more) || {}
+  if (typeof pass !== 'string' || !/^[\w-]{43}$/.test(pass)) throw new Failure()
+  return pass
+}
+
+// Logs in to wp-admin without a password. The page there belongs to Keelstead and
+// comes before any plugin. It makes a secret for this browser, shows its digest
+// and lets go of this page. A private address knows this browser already.
+export async function openLogin(send: Send, site: Site, administrator = '', page: Page = window, every = 500) {
+  const name = previewName(site), user = administrator ? { user: administrator } : {}
+  if (name) return openPreview(send, { id: site.id, name }, page, every, async () => 'login ' + await wordpressPass(send, site.id, user))
+  const origin = siteURL(site.name)
+  return handOver(page, origin, '/wp-login.php?keelstead=login', every, noLogin, (challenge) => wordpressPass(send, site.id, { challenge, ...user }))
 }
 
 // The tab opens during the click, or the browser would block it. It lets go of
 // this page before the site itself loads. Returns what went wrong.
-export async function openPreview(send: Send, site: { id: string; name: string }, page: Page = window, every = 500) {
+export async function openPreview(send: Send, site: { id: string; name: string }, page: Page = window, every = 500, admin: boolean | (() => Promise<string>) = false) {
   if (!privateName(site.name) && site.name !== previewName({ ...site, privatePreview: false, staging: true })) return failed
-  const origin = 'https://' + site.name + ':9443'
-  const tab = page.open(origin + '/.well-known/keelstead-preview', '_blank')
+  return handOver(page, 'https://' + site.name + ':9443', '/.well-known/keelstead-preview', every, typeof admin === 'function' ? noLogin : failed, async (challenge) => {
+    const { address } = await send('open', site.id, AbortSignal.timeout(15000), { challenge }) || {}
+    if (address !== site.name) throw new Failure()
+    return typeof admin === 'function' ? admin() : admin ? 'open wp-admin' : 'open'
+  })
+}
+
+// Opens a page of Keelstead there, hears its digest and answers it.
+async function handOver(page: Page, origin: string, path: string, every: number, failed: string, answerTo: (challenge: string) => Promise<string>) {
+  const tab = page.open(origin + path, '_blank')
   if (!tab) return 'Your browser blocked the new tab. Allow pop-ups for this page, then try again.'
   const answer: any = await heard(page, tab, origin, every)
   if (!answer) return ''
   try {
     const challenge = answer.said?.challenge
     if (typeof challenge !== 'string' || !/^[\w-]{43}$/.test(challenge)) throw new Failure()
-    const { address } = await send('open', site.id, AbortSignal.timeout(15000), { challenge }) || {}
-    if (address !== site.name) throw new Failure()
-    tab.postMessage('open', origin)
+    tab.postMessage(await answerTo(challenge), origin)
     return ''
   } catch (e: any) {
     // The tab closes itself: not every browser lets this page do it any more.

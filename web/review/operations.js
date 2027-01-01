@@ -1,3 +1,4 @@
+import {dockerSettings} from './docker.js'
 // These simulations only change the in-memory review. Drop secrets before any delay.
 import {schedules} from './schedules.js'
 import {cache} from './cache.js'
@@ -30,6 +31,7 @@ import { pending } from './pending.js'
 export function domains(a, s, exists) {
   const d = reactive({
     rows: a.domains.map(({ Domain }, i) => automatic(Domain, !i, i === 2 ? 'serve' : 'redirect')),
+    wordpress:!!a.wp,
     changesURL: a.php && !a.vars.some((v) => v.name === 'APP_URL' && !v.hidden),
     dns: {},
     close() {
@@ -98,6 +100,7 @@ export function domains(a, s, exists) {
             d.rows.find((r) => r.main),
             { main: false, mode: 'redirect' }
           )
+          if(a.wp)a.ops.wordpress?.backup()
           row.main = true
           for (const schedule of s.schedules) if (schedule.Scope === a.name) schedule.Scope = row.name
           a.name = row.name
@@ -145,6 +148,10 @@ export function setupOperations(a, s, exists) {
   a.ops ??= {
     routing: routes(a),
     ...(a.container ? { commands: savedCommands(a), cron: cronJobs(a), worker: workerGroups(a) } : {})
+  }
+  if(a.type===3 && !a.ops.docker) {
+    a.ops.docker=a.docker || dockerSettings(a)
+    if(a.releases.length)a.releases[0].image=a.settings.Source
   }
   a.ops.domains ??= domains(a, s, exists)
   s.cloudflare ??= networks()

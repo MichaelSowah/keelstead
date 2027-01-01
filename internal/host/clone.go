@@ -76,6 +76,9 @@ func (m SiteManager) AllocateStaging(ctx context.Context, source, target, id str
 					}
 				}
 			}
+			if e = m.copySettings(db, prod, &stage, key); e != nil {
+				return e
+			}
 			if prod.Uploads {
 				if e = m.ensureUploads(db, &stage, 65532); e != nil {
 					return fmt.Errorf("retry staging allocation after checking uploads: %w", e)
@@ -86,7 +89,7 @@ func (m SiteManager) AllocateStaging(ctx context.Context, source, target, id str
 		if stage.Type != "static" || stage.Candidate.ID != "" {
 			return nil
 		}
-		ctx, cancel := context.WithTimeout(ctx, 5*time.Minute)
+		ctx, cancel := context.WithTimeout(ctx, 5*time.Minute+prod.MoreTime())
 		defer cancel()
 		if e = m.copyStatic(ctx, db, prod, &stage); e != nil {
 			return fmt.Errorf("staging registered without a route; retry allocation after checking the static files: %w", e)

@@ -17,10 +17,11 @@ test('OpenSSH reads a key that was made with the crypto of the browser', async (
   writeFileSync(join(dir, 'signers'), 'ci ' + pair.publicKey + '\n')
   writeFileSync(join(dir, 'text'), 'a push')
   // Both files hold the public half, so only a signature shows that the private
-  // half belongs to it. No agent and no file of this computer takes part.
-  const run = (...args) => execFileSync('ssh-keygen', args, { encoding: 'utf8', input: 'a push', env: { PATH: process.env.PATH, HOME: dir }, stdio: ['pipe', 'pipe', 'pipe'] })
-  try { run('-Y', 'sign', '-f', join(dir, 'key'), '-n', 'ci', join(dir, 'text')) } catch (e) { if (e.code === 'ENOENT') return t.skip('needs ssh-keygen'); throw e }
-  assert.match(run('-Y', 'verify', '-f', join(dir, 'signers'), '-I', 'ci', '-n', 'ci', '-s', join(dir, 'text.sig')), /Good "ci" signature/)
+  // half belongs to it. No agent and no file of this computer takes part. Signing
+  // reads the file, and can end before it would take text from here.
+  const run = (input, ...args) => execFileSync('ssh-keygen', args, { encoding: 'utf8', input, env: { PATH: process.env.PATH, HOME: dir }, stdio: ['pipe', 'pipe', 'pipe'] })
+  try { run(undefined, '-Y', 'sign', '-f', join(dir, 'key'), '-n', 'ci', join(dir, 'text')) } catch (e) { if (e.code === 'ENOENT') return t.skip('needs ssh-keygen'); throw e }
+  assert.match(run('a push', '-Y', 'verify', '-f', join(dir, 'signers'), '-I', 'ci', '-n', 'ci', '-s', join(dir, 'text.sig')), /Good "ci" signature/)
   assert.notEqual((await makeKey()).publicKey, pair.publicKey)
 })
 test('a browser without this kind of key says so', async () => {

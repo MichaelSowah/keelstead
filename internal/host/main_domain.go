@@ -19,7 +19,7 @@ import (
 // The same release starts beside the old one under the new name. The old name
 // redirects from then on.
 func (m SiteManager) ChangeMainName(ctx context.Context, domain, name string, expected int64) error {
-	return m.updateSite(ctx, domain, false, func(db *inventory.Store, s site.Site) error {
+	return m.updateSite(ctx, domain, false, func(db *inventory.Store, s site.Site) (err error) {
 		if s.Revision != expected {
 			return errors.New("active revision changed")
 		}
@@ -36,7 +36,10 @@ func (m SiteManager) ChangeMainName(ctx context.Context, domain, name string, ex
 		if !m.certified(ctx, s, name) {
 			return errors.New("the new main name has no valid certificate yet")
 		}
-		ctx, cancel := context.WithTimeout(ctx, 7*time.Minute+s.Active.Tree.CommandTime())
+		if err = m.addressBackup(ctx, db, s); err != nil {
+			return err
+		}
+		ctx, cancel := context.WithTimeout(ctx, moveTime(s))
 		defer cancel()
 		if s.Direct() {
 			if err = m.checkArtifact(ctx, db, s, s.Active); err != nil {
@@ -61,8 +64,9 @@ func (m SiteManager) ChangeMainName(ctx context.Context, domain, name string, ex
 		if next.Candidate, err = db.BeginMainName(s, name); err != nil {
 			return err
 		}
+		defer func() { err = m.endMove(ctx, db, s, err) }()
 		next.Candidate.ImageID = s.Active.ImageID
-		if s.Candidate, err = m.launch(ctx, db, docker, next, s.Active.Runtime); err != nil {
+		if s.Candidate, err = m.launchMoved(ctx, db, docker, s, next); err != nil {
 			return err
 		}
 		return m.moveOrDrop(ctx, db, s, name, docker)
@@ -184,7 +188,7 @@ func (m SiteManager) repairMainName(ctx context.Context, db *inventory.Store, e 
 		return err
 	}
 	if !e.Committed {
-		return m.restore(db, p, s, before, kept)
+		return errors.Join(m.restore(db, p, s, before, kept), m.closeNext(db, s))
 	}
 	restore, cancel := context.WithTimeout(ctx, 45*time.Second)
 	defer cancel()

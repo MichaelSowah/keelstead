@@ -16,6 +16,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -306,7 +307,11 @@ func TestForgedPartsNeedRoom(t *testing.T) {
 		return backup.Capacity{Device: 1, Total: 10 << 30, Available: uint64(1<<30 + max(0, room-usedBlocks(t, at)))}, nil
 	})
 	entries := []backup.Entry{{Name: member, Directory: true}, {Name: member + "/a", Holes: true}}
-	if err := copyKept(ctx, tmp, filepath.Join(at, "x"), member, entries); !errors.Is(err, backup.ErrSpace) || usedBlocks(t, at) > room {
+	limit := int64(room)
+	if runtime.GOOS == "darwin" {
+		limit += 1 << 20 // macOS reserves space ahead of slow writes, in larger pieces.
+	}
+	if err := copyKept(ctx, tmp, filepath.Join(at, "x"), member, entries); !errors.Is(err, backup.ErrSpace) || usedBlocks(t, at) > limit {
 		t.Fatal(usedBlocks(t, at), err)
 	}
 }

@@ -23,6 +23,8 @@ const (
 	maxSetupVariables = 500 // A site can have 512, and Laravel gets five.
 	Laravel           = "laravel"
 	GenericPHP        = "generic php"
+	WordPress         = "wordpress"
+	WooCommerce       = "woocommerce"
 )
 
 // Setup is the one-page creation form. Its values are sealed in the queue
@@ -66,6 +68,15 @@ type Setup struct {
 	Groups []string `json:"packageGroups,omitempty"`
 	// SPA is the choice for a static site, whose Folder is the one to publish.
 	SPA *bool `json:"spa,omitempty"`
+	// WordPress is for a new one. A project with this preset has none.
+	WordPress *SetupWordPress `json:"wordpress,omitempty"`
+	// Upstream is the address of the service behind a reverse proxy, which has
+	// nothing else besides these. Shown is the one of its IP addresses, with the
+	// port, that the operator saw in the form.
+	Upstream string `json:"upstream,omitempty"`
+	Shown    string `json:"upstreamAddress,omitempty"`
+	KeepHost *bool  `json:"keepHost,omitempty"`
+	Follow   bool   `json:"follow,omitempty"`
 }
 type SetupKey struct {
 	Mode  string `json:"mode"`
@@ -91,7 +102,8 @@ func (s Setup) Spec() site.Spec {
 
 // ConnectionNames are the variables that the new site gets with its database.
 func (s Setup) ConnectionNames(set map[string]site.Setting) []string {
-	return site.Site{Spec: s.Spec(), NodeClients: s.Type == "node", GoClients: s.Type == "go" && s.Prepared != ""}.ConnectionNames(s.DatabaseEngine, set)
+	return site.Site{Spec: s.Spec(), NodeClients: s.Type == "node", GoClients: s.Type == "go" && s.Prepared != "",
+		OwnImage: site.OwnImage{Clients: s.Type == "docker"}}.ConnectionNames(s.DatabaseEngine, set)
 }
 
 // Serving is where the application answers.
@@ -120,12 +132,12 @@ const FieldWritable = "writableFolders"
 func (s Setup) validCode() SetupError {
 	if s.Prepared == "" {
 		image, err := site.ParseImage(s.Image)
-		if err != nil || image.Digest != "" && image.Digest != s.Digest || site.Image(image.Repository+"@"+s.Digest) != nil || s.Writable != nil {
+		if err != nil || image.Digest != "" && image.Digest != s.Digest || site.Image(image.Repository+"@"+s.Digest) != nil || s.Writable != nil && s.Type != "docker" {
 			return badSetup
 		}
-		return SetupError{}
+		return s.validFolders("")
 	}
-	if !backup.ValidID(s.Prepared) || s.Image+s.Digest != "" || s.Folder == nil || *s.Folder == "" {
+	if s.Type == "docker" || !backup.ValidID(s.Prepared) || s.Image+s.Digest != "" || s.Folder == nil || *s.Folder == "" {
 		return badSetup
 	}
 	return s.validFolders(*s.Folder)
@@ -140,7 +152,11 @@ func (s Setup) validStart() SetupError {
 	if (s.Python != "") != files || s.Python != "" && !PythonVersion(s.Python) || !files && s.Groups != nil || site.ValidGroups(s.Groups) != nil {
 		return badSetup
 	}
-	if !s.Spec().OwnStart() || s.Prepared == "" {
+	if s.Type == "docker" {
+		if s.Start == "" {
+			return SetupError{} // The image has its own.
+		}
+	} else if !s.Spec().OwnStart() || s.Prepared == "" {
 		if s.Start != "" {
 			return badSetup
 		}
@@ -164,7 +180,7 @@ func startCode(err error) string {
 }
 
 func (s Setup) validFolders(root string) SetupError {
-	return foldersError(WritableFolders(s.Writable, root, s.Spec().OwnStart()))
+	return foldersError(Takes(s.Type, s.Writable, root))
 }
 
 func foldersError(_ []site.Folder, err error) SetupError {
@@ -183,16 +199,19 @@ func (s Setup) Valid() SetupError {
 	if s.Type == "static" {
 		return s.validStatic()
 	}
+	if s.Type == "proxy" {
+		return s.validProxy()
+	}
 	laravel := s.Preset == Laravel
 	switch {
-	case s.Type != "php" && !s.Spec().OwnStart(), s.Type == "php" && !laravel && s.Preset != GenericPHP, s.Type != "php" && s.Preset != "",
+	case s.Type != "php" && s.Type != "docker" && !s.Spec().OwnStart(), s.Type == "php" && !laravel && s.Preset != GenericPHP && !isWordPress(s.Preset), s.Type != "php" && s.Preset != "",
 		s.Spec().Validate() != nil, !s.validAddress(),
 		s.Folder == nil || *s.Folder != "" && site.ValidFolder(*s.Folder) != nil,
 		(site.Site{Spec: s.Spec()}).ValidateMemory(s.Memory) != nil,
 		s.Migrate && !(laravel && s.Database),
 		laravel != (s.Key != nil), !laravel && (s.Workers != 0 || s.Scheduler),
 		s.Workers < 0 || s.Workers > site.MaxReplicas,
-		s.Daily != "" && !dailyTime(s.Daily), s.SPA != nil:
+		s.Daily != "" && !dailyTime(s.Daily), s.SPA != nil, s.Upstream != "", s.Shown != "", s.KeepHost != nil, s.Follow:
 		return badSetup
 	}
 	if bad := s.validCode(); bad.Code != "" {
@@ -202,6 +221,9 @@ func (s Setup) Valid() SetupError {
 		return bad
 	}
 	if bad := s.validDatabase(); bad.Code != "" {
+		return bad
+	}
+	if bad := s.validWordPress(); bad.Code != "" {
 		return bad
 	}
 	if c := s.Commands; c != nil && (s.Migrate || c.Empty() && len(c.Files) == 0 || c.Files != nil && s.Prepared == "" || c.Valid() != nil) {
@@ -258,7 +280,7 @@ func (s *Setup) Sealed(whole bool, domain string) bool {
 	}
 	rest := v
 	rest.Key, rest.Variables, rest.Prepared, rest.Writable, rest.Port, rest.Health, rest.Start = nil, nil, "", nil, 0, "", ""
-	rest.Folder, rest.SPA = nil, nil
+	rest.Folder, rest.SPA, rest.WordPress = nil, nil, nil
 	return reflect.DeepEqual(rest, Setup{}) && v.again().Code == ""
 }
 
@@ -272,17 +294,30 @@ func (s Setup) again() SetupError {
 	if len(s.Health) > maxHealthPath {
 		return SetupError{Code: "invalid", Field: "healthPath"}
 	}
-	if s.Prepared == "" && s.Writable != nil || s.Prepared != "" && !backup.ValidID(s.Prepared) {
+	if s.Prepared != "" && !backup.ValidID(s.Prepared) {
 		return badSetup
 	}
 	if (s.Folder == nil) != (s.SPA == nil) || s.SPA != nil && s.Prepared == "" || s.Folder != nil && site.ValidFolder(*s.Folder) != nil {
 		return badSetup
 	}
-	if _, err := site.ParseStart(s.Start); s.Start != "" && (s.Prepared == "" || err != nil) {
+	if _, err := site.ParseStart(s.Start); s.Start != "" && err != nil {
 		return SetupError{Code: startCode(err), Field: FieldStart}
 	}
-	// The agent knows the type of the site, and which folders it can have.
-	if bad := foldersError(WritableFolders(s.Writable, "", true)); bad.Code != "" {
+	if w := s.WordPress; w != nil {
+		if *w != (SetupWordPress{Password: w.Password}) {
+			return badSetup
+		}
+		if bad := w.validPassword(); bad.Code != "" {
+			return bad
+		}
+	}
+	// The agent knows the type of the site, and which folders it can have. Without
+	// a check of files only a Docker site has any.
+	kind := "node"
+	if s.Prepared == "" {
+		kind = "docker"
+	}
+	if bad := foldersError(Takes(kind, s.Writable, "")); bad.Code != "" {
 		return bad
 	}
 	return s.values()
@@ -297,6 +332,11 @@ func (s Setup) WithoutValues() Setup {
 	}
 	if s.Key != nil {
 		s.Key = &SetupKey{Mode: s.Key.Mode}
+	}
+	if s.WordPress != nil {
+		w := *s.WordPress
+		w.Password = ""
+		s.WordPress = &w
 	}
 	return s
 }
@@ -344,6 +384,9 @@ func (s Setup) values() SetupError {
 // startSets reports a variable that belongs to a version with a start command.
 // Continue does not name the type, and the host asks again for that one.
 func (s Setup) startSets(name string) bool {
+	if s.Prepared == "" {
+		return false // A finished image decides about its variables.
+	}
 	spec := s.Spec()
 	if spec.Type == "" {
 		spec.Type = "go" // Its names are those of all types.
@@ -376,6 +419,21 @@ type ImageLookup struct {
 	CheckedAt  string `json:"checkedAt"`
 	// The saved login that was used. A public image needs none.
 	Credential *CredentialUse `json:"credential,omitempty"`
+	ImageDescription
+}
+
+// ImageDescription is what an image says about itself. All of it is only there
+// to fill in a form: the registry can say anything, and the checks at the first
+// start decide. Without Folders it could not be read.
+type ImageDescription struct {
+	// Port is there if the image names exactly one, and Ports if it names more.
+	Port  int   `json:"port,omitempty"`
+	Ports []int `json:"ports,omitempty"`
+	// Folders are those the image keeps data in.
+	Folders []string `json:"folders,omitzero"`
+	Start   string   `json:"startCommand,omitempty"`
+	// Administrator says that the image starts as root, which no site does.
+	Administrator bool `json:"administrator,omitempty"`
 }
 
 func parseSetup(action string, raw []byte) (*Setup, SetupError) {
@@ -388,6 +446,7 @@ func parseSetup(action string, raw []byte) (*Setup, SetupError) {
 		Key       json.RawMessage   `json:"encryptionKey"`
 		Variables []json.RawMessage `json:"variables"`
 		Commands  json.RawMessage   `json:"commandSet"`
+		WordPress json.RawMessage   `json:"wordpress"`
 	}
 	f := exactFields(raw, MaxSetup, &wire, "folder")
 	if f == nil {
@@ -410,6 +469,11 @@ func parseSetup(action string, raw []byte) (*Setup, SetupError) {
 			return nil, badSetup
 		}
 	}
+	if take(FieldWordPress) {
+		if s.WordPress = parseWordPress(wire.WordPress, action == "setup-continue_preview"); s.WordPress == nil {
+			return nil, badSetup
+		}
+	}
 	take("variables")
 	// Count before decoding, so that the reply names the right limit.
 	if len(wire.Variables) > maxSetupVariables {
@@ -427,7 +491,7 @@ func parseSetup(action string, raw []byte) (*Setup, SetupError) {
 	if files && s.Prepared == "" {
 		return nil, badSetup
 	}
-	if take("startCommand") && s.Start == "" {
+	if take("startCommand") && s.Start == "" && s.Type != "docker" {
 		return nil, SetupError{Code: string(site.StartRequired), Field: FieldStart}
 	}
 	if take("writableFolders") {
@@ -440,7 +504,7 @@ func parseSetup(action string, raw []byte) (*Setup, SetupError) {
 		if take("port") && s.Port == 0 || take("healthPath") && s.Health == "" || take("folder") && s.Folder == nil || take("spa") && s.SPA == nil || len(f) != 0 {
 			return nil, badSetup
 		}
-		if s.Key == nil && len(s.Variables) == 0 && s.Prepared == "" && s.Writable == nil && s.Start == "" && s.Folder == nil && s.SPA == nil && s.Serving() == (site.Serving{}) {
+		if s.Key == nil && s.WordPress == nil && len(s.Variables) == 0 && s.Prepared == "" && s.Writable == nil && s.Start == "" && s.Folder == nil && s.SPA == nil && s.Serving() == (site.Serving{}) {
 			return nil, SetupError{}
 		}
 		return &s, s.again()
@@ -455,6 +519,16 @@ func parseSetup(action string, raw []byte) (*Setup, SetupError) {
 			return nil, badSetup
 		}
 		s.Health = "/"
+		return &s, s.Valid()
+	}
+	if s.Type == "proxy" {
+		take("keepHost") // Without it, the kind of address decides.
+		if take("upstreamAddress") && s.Shown == "" {
+			return nil, badSetup
+		}
+		if files || !take("type", "access", name, "upstream", "healthPath", "follow", "dailyBackup") || len(f) != 0 || wire.Variables != nil {
+			return nil, badSetup
+		}
 		return &s, s.Valid()
 	}
 	// A form from before MySQL has neither of them.

@@ -23,10 +23,16 @@ import (
 // copy that answers its check goes online. Nothing is saved otherwise.
 // Without restart, memory and grace period wait for the next start.
 func (m SiteManager) ChangeRuntime(ctx context.Context, domain string, v site.Serving, restart bool, expected int64) error {
-	return m.changeRuntime(ctx, domain, v, nil, restart, expected)
+	return m.changeRuntime(ctx, domain, v, ownSettings{}, restart, expected)
 }
 
-func (m SiteManager) changeRuntime(ctx context.Context, domain string, v site.Serving, php *site.PHPSettings, restart bool, expected int64) error {
+// ownSettings belong to one type of site. Each comes alone.
+type ownSettings struct {
+	php   *site.PHPSettings
+	start *string
+}
+
+func (m SiteManager) changeRuntime(ctx context.Context, domain string, v site.Serving, own ownSettings, restart bool, expected int64) error {
 	return m.updateSite(ctx, domain, false, func(db *inventory.Store, s site.Site) error {
 		if expected != 0 && s.Revision != expected {
 			return errors.New("active revision changed")
@@ -34,9 +40,16 @@ func (m SiteManager) changeRuntime(ctx context.Context, domain string, v site.Se
 		if err := checkServingChoice(db, s, v); err != nil {
 			return err
 		}
-		if php != nil {
-			if err := m.checkPHP(ctx, db, s, *php); err != nil {
+		if own.php != nil {
+			if err := m.checkPHP(ctx, db, s, *own.php); err != nil {
 				return folderRefusal(err)
+			}
+		}
+		start := ""
+		if own.start != nil {
+			var err error
+			if start, err = checkStart(db, s, *own.start); err != nil {
+				return err
 			}
 		}
 		if !restart {
@@ -59,7 +72,7 @@ func (m SiteManager) changeRuntime(ctx context.Context, domain string, v site.Se
 			return err
 		}
 		defer docker.Close()
-		ctx, cancel := context.WithTimeout(ctx, 7*time.Minute+s.Active.Tree.CommandTime())
+		ctx, cancel := context.WithTimeout(ctx, 7*time.Minute+s.Active.Tree.CommandTime()+s.MoreTime())
 		defer cancel()
 		if err = checkNewRelease(ctx, db, docker, s); err != nil {
 			return err
@@ -67,8 +80,10 @@ func (m SiteManager) changeRuntime(ctx context.Context, domain string, v site.Se
 		if err = roomForWorkers(db, s, v); err != nil {
 			return err
 		}
-		if php != nil {
-			s.Candidate, err = db.BeginPHP(s, php.Encode())
+		if own.php != nil {
+			s.Candidate, err = db.BeginPHP(s, own.php.Encode())
+		} else if own.start != nil {
+			s.Candidate, err = db.BeginStart(s, start)
 		} else {
 			s.Candidate, err = db.BeginRuntime(s, v)
 		}
@@ -202,7 +217,8 @@ func (m SiteManager) runtimeReview(ctx context.Context, db *inventory.Store, s s
 		return o, m.choicesReview(ctx, db, s, p, in)
 	}
 	v := in.Serving()
-	if (v == (site.Serving{})) != (in.PHP != nil) || in.PHP != nil && !in.Restart {
+	own := in.PHP != nil || in.Start != nil
+	if (v == (site.Serving{})) != own || own && !in.Restart || in.PHP != nil && in.Start != nil {
 		return o, agent.Refusal("invalid")
 	}
 	if err = checkServingChoice(db, s, v); err != nil {
@@ -230,7 +246,7 @@ func (m SiteManager) runtimeReview(ctx context.Context, db *inventory.Store, s s
 			return o, agent.Refusal("stale_plan")
 		}
 		if s.Type == "proxy" {
-			if o, err = db.Approved(s, s.Active.Origin.URL); err != nil || o != s.Active.Origin {
+			if o = s.Active.Origin; db.Approves(s, s.Active) != nil {
 				return o, agent.Refusal("stale_plan")
 			}
 		}
@@ -241,6 +257,18 @@ func (m SiteManager) runtimeReview(ctx context.Context, db *inventory.Store, s s
 		} else if err != nil {
 			return o, folderRefusal(err)
 		}
+	}
+	if in.Start != nil {
+		start, e := checkStart(db, s, *in.Start)
+		if e != nil {
+			return o, e
+		}
+		r, e := db.StartRelease(s, start)
+		if e != nil {
+			return o, e
+		}
+		next := site.Candidate{Tree: r.Tree}
+		p.Start, p.StartChange, p.Interrupts = next.Tree.StartLine(), startChange(s.Active, next), interrupts(s, next)
 	}
 	p.Next, p.Restarts = management.ServingOf(s.Serve(v)), in.Restart
 	if in.PHP != nil || v.MemoryMiB != 0 {
@@ -301,7 +329,7 @@ func runtimeSettings(db *inventory.Store, s site.Site) (*management.RuntimeSetti
 	if err != nil {
 		return nil, err
 	}
-	out := &management.RuntimeSettings{Free: freeMemory()}
+	out := &management.RuntimeSettings{Free: freeMemory(), WordPress: s.WordPress.Mode}
 	now, next := running(s), s.Serve(site.Serving{})
 	limit := func(active, saved any, known bool) *management.Limit {
 		v := &management.Limit{Saved: saved, Editable: ready && s.Type != "static"}
@@ -324,6 +352,9 @@ func runtimeSettings(db *inventory.Store, s site.Site) (*management.RuntimeSetti
 	out.Memory = limit(now.MemoryMiB, next.MemoryMiB, now.MemoryMiB != 0)
 	out.Grace = limit(now.GraceSeconds, next.GraceSeconds, true)
 	if out.PHP, err = phpModel(db, s); err != nil {
+		return nil, err
+	}
+	if out.Image, err = imageModel(db, s); err != nil {
 		return nil, err
 	}
 	ps, err := db.Processes(s)
@@ -350,6 +381,9 @@ func (m SiteManager) ManagementRuntime(ctx context.Context, id string) (revision
 		}
 		tried.Port, tried.Health = v.Port, v.Health
 		if tried.Status, e = db.Answered(id); e != nil {
+			return e
+		}
+		if tried.Folder, e = db.FailedPath(id); e != nil {
 			return e
 		}
 		revision, e = db.RequestRevision(id)

@@ -219,7 +219,7 @@ export function preparation(c, form, { id = '', input = checkInput, known = () =
   return m
 }
 // Empty for a lost connection: the page then only says so and offers to go on.
-function uploadProblem(e, u, took) {
+export function uploadProblem(e, u, took) {
   if (e.name === 'NotReadableError') return fileRefusal({ code: 'upload_changed' })
   if (['not_found', 'wrong_sum', 'wrong_size', 'not_ready'].includes(e.code)) {
     // The server has nothing of it that is of use. Continue begins again.

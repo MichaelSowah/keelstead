@@ -4,6 +4,7 @@
 package host
 
 import (
+	"archive/tar"
 	"bytes"
 	"context"
 	"crypto/sha256"
@@ -924,14 +925,25 @@ func TestProxyFiles(t *testing.T) {
 		}
 		plan, err := restore("")
 		must(t, err)
+		// The copy waits for a destination, so nobody asks this one. Its files
+		// stay in the archive until then.
 		l.down.Store(true)
 		_, err = restore(plan.Confirmation)
-		if _, e := os.Stat(target.host.publicRoot()); err == nil || !os.IsNotExist(e) {
-			t.Fatal("failed restore left files", err, e)
-		}
-		l.down.Store(false)
-		_, err = restore(plan.Confirmation)
 		must(t, err)
+		l.down.Store(false)
+		if _, e := os.Stat(target.host.publicRoot()); !os.IsNotExist(e) {
+			t.Fatal("published files without a version", e)
+		}
+		if plan.Proxy.Folder != "web" || plan.Proxy.Files != "sites/"+prod.ID+"/static/"+tested.Active.Files+"/public" {
+			t.Fatalf("%+v", plan.Proxy)
+		}
+		files := filepath.Join(t.TempDir(), "files")
+		unpack(t, data, plan.Proxy.Files, files)
+		_, err = target.AuthorizeOrigin(ctx, "copy.test", live, false)
+		must(t, err)
+		c, err := target.PrepareRelease(ctx, "copy.test", DirectRelease{Kind: "proxy", Input: live, Files: &files, Folder: &plan.Proxy.Folder})
+		must(t, err)
+		must(t, target.Activate(ctx, "copy.test", c.ID, "local", 0))
 		check(target, "copy.test")
 	}
 
@@ -944,6 +956,31 @@ func TestProxyFiles(t *testing.T) {
 	}
 	if _, err = m.PrepareRelease(ctx, name, DirectRelease{Kind: "proxy", Input: live, Expected: 6}); err == nil {
 		t.Fatal("kept damaged files")
+	}
+}
+
+// unpack takes one folder out of a decrypted archive, as tar does.
+func unpack(t *testing.T, archive []byte, from, to string) {
+	t.Helper()
+	r, n := tar.NewReader(bytes.NewReader(archive)), 0
+	for {
+		h, err := r.Next()
+		if err == io.EOF {
+			break
+		}
+		must(t, err)
+		name, ok := strings.CutPrefix(h.Name, from+"/")
+		if !ok || h.Typeflag != tar.TypeReg {
+			continue
+		}
+		data, err := io.ReadAll(r)
+		must(t, err)
+		must(t, os.MkdirAll(filepath.Dir(filepath.Join(to, name)), 0700))
+		must(t, os.WriteFile(filepath.Join(to, name), data, 0600))
+		n++
+	}
+	if n == 0 {
+		t.Fatal("no files in", from)
 	}
 }
 

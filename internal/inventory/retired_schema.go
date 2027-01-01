@@ -24,6 +24,13 @@ func retirementRules(version int) map[string]retirementRule {
 	const site = "site_id=?1"
 	const env = "environment_id=?1"
 	rules := map[string]retirementRule{
+		"wordpress":           {39, "delete", "site_id=sites.id", site},
+		"release_wordpress":   {39, "delete", "job_id=candidates.job_id", candidate},
+		"image_sites":         {39, "delete", "site_id=sites.id", site},
+		"release_image":       {39, "delete", "job_id=candidates.job_id", candidate},
+		"proxy_sites":         {39, "delete", "site_id=sites.id", site},
+		"release_proxy":       {39, "delete", "job_id=candidates.job_id", candidate},
+		"site_news":           {39, "delete", "site_id=sites.id", site},
 		"go_clients":          {38, "delete", "site_id=sites.id", site},
 		"package_groups":      {38, "delete", "site_id=sites.id", site},
 		"release_static":      {37, "delete", "job_id=candidates.job_id", candidate},

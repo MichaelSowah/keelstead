@@ -31,4 +31,9 @@ export function stagingFiles({ s, go, deployment }) {
     await go('Staging', site)
     if (!site.prepared) deployment(site, 'stage-prepare')
   }
+  // Changes of WordPress wait until there is a copy with a version of its own.
+  s.projects.stageWordPress = async (site) => {
+    await go('Staging', site)
+    if (!site.stage && !site.prepared) deployment(site, 'stage-prepare')
+  }
 }

@@ -5,18 +5,31 @@ package host
 
 import (
 	"context"
+	"errors"
 
+	"github.com/keelstead/keelstead/internal/agent"
 	"github.com/keelstead/keelstead/internal/backup"
 	"github.com/keelstead/keelstead/internal/inventory"
 	"github.com/keelstead/keelstead/internal/management"
 	"github.com/keelstead/keelstead/internal/site"
 )
 
-// phpAddition gives a version its PHP settings. Without saved settings the
+// ownAddition gives a version its PHP settings. Without saved settings the
 // image decides, and its containers are the same as before.
-func ownAddition(s site.Site, c site.Candidate) (site.Addition, error) {
+func (m SiteManager) ownAddition(s site.Site, c site.Candidate) (site.Addition, error) {
 	if c.Tree.Start != "" {
 		return s.As(c).StartAddition(), nil
+	}
+	if c.Tree.WordPress != "" {
+		read := m.tools.program
+		if read == nil {
+			read = func() ([]byte, error) { return wordpressProgram(wordpressProgramPath) }
+		}
+		program, err := read()
+		if err != nil {
+			return site.Addition{}, errors.Join(agent.Refusal("wordpress_program_missing"), err)
+		}
+		return s.WordPressAddition(c, program)
 	}
 	if c.Tree.PHP == "" {
 		return site.Addition{}, nil
@@ -33,7 +46,7 @@ func ownAddition(s site.Site, c site.Candidate) (site.Addition, error) {
 // Its folders are made again. The migration and the deploy commands do not run,
 // because the code is the same.
 func (m SiteManager) ChangePHP(ctx context.Context, domain string, v site.PHPSettings, expected int64) error {
-	return m.changeRuntime(ctx, domain, site.Serving{}, &v, true, expected)
+	return m.changeRuntime(ctx, domain, site.Serving{}, ownSettings{php: &v}, true, expected)
 }
 
 // checkPHP refuses settings that this site cannot have, before anything starts.

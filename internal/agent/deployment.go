@@ -86,7 +86,7 @@ func (a *authenticator) handleDeployment(ctx context.Context, r management.Reque
 		}
 	}
 	token := management.CarriesToken(op)
-	held := op == management.InstallCertificate || management.EntersToken(op)
+	held := management.Holds(op)
 	protection := op == management.SaveProtection
 	drafts := op == "env-set" || setup || token || held || protection
 	if drafts {
@@ -177,7 +177,7 @@ func (a *authenticator) handleDeployment(ctx context.Context, r management.Reque
 		refusal = planError(err)
 	case b.Environment != r.Target || p.Action != op || !management.PlanHash.MatchString(p.Plan):
 		refusal = "unavailable"
-	case !preview && (len(p.Missing) > 0 || p.MissingKey):
+	case !preview && (len(p.Missing) > 0 || p.MissingKey || p.MissingAdmin):
 		refusal = "invalid"
 	case !preview && p.DNS == "missing":
 		refusal = "dns_missing"

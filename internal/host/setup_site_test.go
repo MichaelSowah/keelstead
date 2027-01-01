@@ -30,6 +30,7 @@ import (
 	"github.com/keelstead/keelstead/internal/inventory"
 	"github.com/keelstead/keelstead/internal/management"
 	"github.com/keelstead/keelstead/internal/site"
+	"github.com/keelstead/keelstead/internal/wordpress"
 )
 
 const setupPassword = "mail-<value>-private"
@@ -43,6 +44,7 @@ type setupDocker struct {
 	args                    []string
 	mounts                  []string // Folders that some container has.
 	migrations              int
+	status                  int // Of the next one, after it ran.
 	// What the image check answers, and whether migrations miss our database.
 	definition string
 	elsewhere  bool
@@ -56,6 +58,7 @@ type setupDocker struct {
 	running map[string][]string
 	crash   func()
 	deploy  commandLab
+	wp      fakeWordPress
 }
 
 func (d *setupDocker) Runtime(_ context.Context, s site.Site) (string, error) {
@@ -118,6 +121,9 @@ func (d *setupDocker) DrainProcess(ctx context.Context, s site.Site, p site.Proc
 	return e
 }
 func (d *setupDocker) Command(_ context.Context, s site.Site, env site.Environment, args []string, out io.Writer) (int, error) {
+	if len(args) > 3 && args[3] == "keelstead-wordpress" {
+		return d.wp.run(args, env, out)
+	}
 	if len(args) > 2 && args[1] == "-r" {
 		d.asked++
 		d.target = args[4:]
@@ -148,7 +154,7 @@ func (d *setupDocker) Command(_ context.Context, s site.Site, env site.Environme
 		}
 	}
 	d.pg.tables = d.pg.tables || !d.elsewhere
-	return 0, nil
+	return d.status, nil
 }
 func (d *setupDocker) Start(ctx context.Context, s site.Site) error {
 	if d.starting != nil {
@@ -193,6 +199,25 @@ type setupPostgres struct {
 	content map[string]string
 	// Called right before every connection of a login ends.
 	ends func(login string)
+	// facts answers what the tables of a WordPress say.
+	facts   func(prefix, administrator string, network bool) (wordpress.Facts, error)
+	wpLogin wordpress.Login
+}
+
+// SaveLogin keeps the last one.
+func (p *setupPostgres) SaveLogin(_ context.Context, d site.Database, password, prefix string, l wordpress.Login, _ time.Time) error {
+	if p.down != nil || password == "" || prefix == "" || d.ID == "" {
+		return errors.New("the database is down")
+	}
+	p.wpLogin = l
+	return nil
+}
+
+func (p *setupPostgres) WordPress(_ context.Context, _ site.Database, password, prefix, administrator string, network bool) (wordpress.Facts, error) {
+	if p.facts == nil || password == "" {
+		return wordpress.Facts{}, errors.New("the database is down")
+	}
+	return p.facts(prefix, administrator, network)
 }
 
 func (p *setupPostgres) login(name, secret string) {

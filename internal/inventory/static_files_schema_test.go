@@ -277,8 +277,8 @@ func TestPrivateStaticSite(t *testing.T) {
 	if got, err := s.Site(preview); err != nil || !got.Private || got.ID != item.ID {
 		t.Fatal(got, err)
 	}
-	if _, err = s.RegisterPrivate(old.ServerID, site.Spec{Type: "proxy", Domain: "site-0a43bd70.localhost", Health: "/"}); err == nil {
-		t.Fatal("a private proxy")
+	if _, err = s.RegisterPrivate(old.ServerID, site.Spec{Type: "proxy", Domain: "site-0a43bd70.localhost", Health: "/"}); !errors.Is(err, site.OriginUpgrade) {
+		t.Fatal("a private proxy", err)
 	}
 	s, _, old = setupFixture(t, 36)
 	if _, err = s.RegisterPrivate(old.ServerID, staticSpec(preview)); !errors.Is(err, site.StaticUpgrade) {

@@ -30,6 +30,7 @@ import (
 	"github.com/keelstead/keelstead/internal/inspect"
 	"github.com/keelstead/keelstead/internal/inventory"
 	"github.com/keelstead/keelstead/internal/tree"
+	"github.com/keelstead/keelstead/internal/wordpress"
 )
 
 const (
@@ -257,6 +258,24 @@ func uvHealth(file string) Check {
 		err = fmt.Errorf("%w; %s: %v", ErrPackageWarning, pythonMissing, err)
 	}
 	return Check{"uv for Python projects", err}
+}
+
+const (
+	wordpressProgramPath = "/usr/local/lib/keelstead/wp-cli.phar"
+	wordpressMissing     = "the program that manages WordPress is missing or was changed; install wp-cli.phar of this Keelstead release again"
+)
+
+// wordpressProgram returns WP-CLI if the installed file is the one of this release.
+func wordpressProgram(file string) ([]byte, error) {
+	return bundledProgram(file, programMaximum, wordpress.Program.SHA256, "WP-CLI "+wordpress.Program.Version)
+}
+
+func wordpressHealth(file string) Check {
+	_, err := wordpressProgram(file)
+	if err != nil {
+		err = fmt.Errorf("%w; %s: %v", ErrPackageWarning, wordpressMissing, err)
+	}
+	return Check{"WP-CLI for WordPress sites", err}
 }
 
 func composerHealth() Check {

@@ -25,6 +25,9 @@
 #   PYTHON_PACKAGES, GO_PROGRAMS
 #                    as in programs/lab.sh
 #   UV               the pinned program, as in composer/lab.sh
+#   WP_CLI           the pinned wp-cli.phar
+#   WP_PACKAGES      as in wordpress/lab.sh
+#   APP_IMAGES       as in apps/lab.sh, if not the six applications there
 #   NODE_IMAGES      the same, if not the local images of packaging/node
 #   FILES_PACKAGE=1  after the PHP images are published: the labs named files
 #                    take the programs of the package and the published images
@@ -39,9 +42,9 @@
 # before the first lab.
 set -uo pipefail
 cd "$(dirname "$0")/../.."
-: "${PKG:?}" "${PKG_SHA256:?}" "${V042:?}" "${V043:?}" "${V043_SHA256:?}" "${LAB_CADDY:?}" "${IMAGES:?}" "${MYSQL_IMAGES:?}" "${MYSQL_DEBS:?}" "${COMPOSER_PHAR:?}" "${NODE_DRIVER:?}" "${NODE_NEXT:?}" "${PYTHON_PACKAGES:?}" "${GO_PROGRAMS:?}" "${UV:?}" "${LOGS:?}"
+: "${PKG:?}" "${PKG_SHA256:?}" "${V042:?}" "${V043:?}" "${V043_SHA256:?}" "${LAB_CADDY:?}" "${IMAGES:?}" "${MYSQL_IMAGES:?}" "${MYSQL_DEBS:?}" "${COMPOSER_PHAR:?}" "${NODE_DRIVER:?}" "${NODE_NEXT:?}" "${PYTHON_PACKAGES:?}" "${GO_PROGRAMS:?}" "${UV:?}" "${WP_CLI:?}" "${WP_PACKAGES:?}" "${LOGS:?}"
 if [[ ${ARCH:-arm64} = arm64 ]]; then : "${NFT_DEB:?}"; fi
-export PKG PKG_SHA256 V042 V043 V043_SHA256 LAB_CADDY MYSQL_DEBS COMPOSER_PHAR NODE_DRIVER NODE_NEXT PYTHON_PACKAGES GO_PROGRAMS UV
+export PKG PKG_SHA256 V042 V043 V043_SHA256 LAB_CADDY MYSQL_DEBS COMPOSER_PHAR NODE_DRIVER NODE_NEXT PYTHON_PACKAGES GO_PROGRAMS UV WP_CLI WP_PACKAGES
 php=${PHP_IMAGES:-localhost/keelstead-php}
 labs=(
   'postgresql setup.py whole' 'mysql setup.py whole'
@@ -68,13 +71,14 @@ labs=(
   'files static.py whole' 'files static.py kill 0' 'files static.py kill 1' 'files static.py kill 2' 'files static.py kill 3'
   'node TestNodeDocker' 'programs TestProgramsDocker'
   'composer TestPythonLabInstall' 'composer TestPythonLabRefusals'
+  'proxy proxy.py' 'apps TestAppsDocker' 'wordpress TestWordPressDocker'
 )
 one(){ # number of the lab
   local lab=${labs[$1-1]} kind part log status=0 begun=$SECONDS
   kind=${lab%% *} part=${lab#* }
   log=$LOGS/$(printf %02d "$1")-$kind-${part//[^a-z0-9]/-}.log
   case $kind in
-  postgresql) LAB_SCHEMA=38 LAB_EXTRA=$IMAGES bash scripts/acceptance/folder/sites.sh "$part" ;;
+  postgresql) LAB_SCHEMA=39 LAB_EXTRA=$IMAGES bash scripts/acceptance/folder/sites.sh "$part" ;;
   mysql) IMAGES=$MYSQL_IMAGES bash scripts/acceptance/mysql/run.sh "$part" ;;
   runtime) bash scripts/acceptance/runtime/run.sh "$part" ;;
   # This one takes the images that setup/run.sh left in podman.
@@ -84,6 +88,9 @@ one(){ # number of the lab
   folders) PHP_IMAGES="$php:8.4 $php:8.5 $php:8.6" LAB_NAME=keelstead-folders-$$ bash scripts/acceptance/folders/lab.sh ;;
   node) LAB_NAME=keelstead-node-$$ bash scripts/acceptance/node/lab.sh ;;
   programs) LAB_NAME=keelstead-programs-$$ bash scripts/acceptance/programs/lab.sh ;;
+  proxy) bash scripts/acceptance/proxy/run.sh ;;
+  wordpress) PHP_IMAGE=$php:8.5 LAB_NAME=keelstead-wordpress-$$ bash scripts/acceptance/wordpress/lab.sh ;;
+  apps) LAB_NAME=keelstead-apps-$$ bash scripts/acceptance/apps/lab.sh ;;
   source) NAME=keelstead-lab-$$ bash "scripts/acceptance/$part" ;;
   return) IMAGES=$IMAGES bash scripts/acceptance/variables/return.sh "$part" ;;
   esac >"$log" 2>&1 || status=$?
@@ -94,7 +101,7 @@ one(){ # number of the lab
 }
 if [[ ${1:-} = --one ]]; then one "$2"; exit; fi
 missing=
-for f in "$PKG" "$V042" "$V043" "$LAB_CADDY" "$COMPOSER_PHAR" "$IMAGES" "$MYSQL_IMAGES" "$MYSQL_DEBS" "$NODE_DRIVER" "$NODE_NEXT" "$PYTHON_PACKAGES" "$GO_PROGRAMS" "$UV" ${NFT_DEB:+"$NFT_DEB"}; do
+for f in "$PKG" "$V042" "$V043" "$LAB_CADDY" "$COMPOSER_PHAR" "$IMAGES" "$MYSQL_IMAGES" "$MYSQL_DEBS" "$NODE_DRIVER" "$NODE_NEXT" "$PYTHON_PACKAGES" "$GO_PROGRAMS" "$UV" "$WP_CLI" "$WP_PACKAGES" ${NFT_DEB:+"$NFT_DEB"}; do
   [[ -e $f ]] || { echo "missing: $f" >&2; missing=1; }
 done
 for i in "$php:8.4" "$php:8.5" "$php:8.6" ${NODE_IMAGES-localhost/keelstead-node:24 localhost/keelstead-node:26} ${PYTHON_IMAGES-localhost/keelstead-python:3.13 localhost/keelstead-python:3.14} "${GO_IMAGE:-localhost/keelstead-go:13}" "${APP_IMAGE:-localhost/ks-setup:one}" "${GUEST_IMAGE:-localhost/ks0313-ci-guest:lab}"; do
