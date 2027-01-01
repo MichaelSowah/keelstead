@@ -451,12 +451,21 @@ func (m SiteManager) migrationsOffered(ctx context.Context, s site.Site, target 
 
 // ManagementRecentReleases lists the newest published revisions of all
 // active sites, newest first.
-func (m SiteManager) ManagementRecentReleases(ctx context.Context, limit int) (out []management.SiteRelease, err error) {
+func (m SiteManager) ManagementRecentReleases(ctx context.Context, limit int) ([]management.SiteRelease, error) {
+	return m.recentReleases(ctx, func(db *inventory.Store) ([]inventory.Release, error) { return db.RecentReleases(ctx, limit) })
+}
+
+// ManagementOwnReleases is the same list for somebody who sees only these sites.
+func (m SiteManager) ManagementOwnReleases(ctx context.Context, own []string, limit int) ([]management.SiteRelease, error) {
+	return m.recentReleases(ctx, func(db *inventory.Store) ([]inventory.Release, error) { return db.RecentReleasesOf(ctx, own, limit) })
+}
+
+func (m SiteManager) recentReleases(ctx context.Context, find func(*inventory.Store) ([]inventory.Release, error)) (out []management.SiteRelease, err error) {
 	var rows []inventory.Release
 	sites := map[string]site.Site{}
 	err = m.inventoryContext(ctx, false, func(db *inventory.Store, h inventory.Server) error {
 		var e error
-		if rows, e = db.RecentReleases(ctx, limit); e != nil {
+		if rows, e = find(db); e != nil {
 			return e
 		}
 		for _, r := range rows {

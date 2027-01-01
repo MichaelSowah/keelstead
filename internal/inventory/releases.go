@@ -6,6 +6,7 @@ package inventory
 import (
 	"cmp"
 	"context"
+	"encoding/json"
 	"slices"
 	"time"
 
@@ -96,11 +97,25 @@ func (s *Store) PublishedRelease(ctx context.Context, siteID string, revision in
 	return rows[0], nil
 }
 
+const newestReleases = `r.site_id IN (SELECT id FROM sites WHERE domain NOT LIKE '@%')`
+const newestFirst = ` ORDER BY COALESCE(j.finished_at,j.started_at) DESC,r.revision DESC,r.site_id LIMIT ?`
+
 // RecentReleases lists the newest committed revisions of every active site,
 // newest first.
 func (s *Store) RecentReleases(ctx context.Context, limit int) ([]Release, error) {
-	return s.releases(ctx, `r.site_id IN (SELECT id FROM sites WHERE domain NOT LIKE '@%')
- ORDER BY COALESCE(j.finished_at,j.started_at) DESC,r.revision DESC,r.site_id LIMIT ?`, limit)
+	return s.releases(ctx, newestReleases+newestFirst, limit)
+}
+
+// RecentReleasesOf is the same for some of the sites.
+func (s *Store) RecentReleasesOf(ctx context.Context, sites []string, limit int) ([]Release, error) {
+	if len(sites) == 0 {
+		return []Release{}, nil
+	}
+	ids, err := json.Marshal(sites)
+	if err != nil {
+		return nil, err
+	}
+	return s.releases(ctx, newestReleases+" AND r.site_id IN (SELECT value FROM json_each(?))"+newestFirst, string(ids), limit)
 }
 
 // OutputFolder is the public folder of the newest version that did not come from
