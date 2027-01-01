@@ -1205,7 +1205,7 @@ func (x setupRun) schedule(s site.Site) error {
 	if row, e := x.db.BackupSchedule(s.ID); e != nil || row.ID != "" {
 		return e
 	}
-	return saveScheduleRow(x.db, s.ID, x.form.Daily, management.ScheduleSettings{Frequency: management.Daily})
+	return saveScheduleRow(x.db, s.ID, x.form.Daily, management.ScheduleSettings{Frequency: management.Daily}, "")
 }
 
 // resumeStageCommand settles the command of a killed agent. One that is

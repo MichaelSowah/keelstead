@@ -216,7 +216,13 @@ type Response struct {
 	CIAccess       *CIAccess         `json:",omitempty"`
 	CIKeys         *CIKeyList        `json:",omitempty"`
 	SFTP           *SFTPAccess       `json:",omitempty"`
-	Code           string
+	// Trial is a test of a destination that began, and Fingerprint the key that an
+	// SFTP server shows.
+	Destinations *DestinationList `json:",omitempty"`
+	Trial        *DestinationTask `json:",omitempty"`
+	Fingerprint  string           `json:",omitempty"`
+	SiteDisks    *SiteDisks       `json:",omitempty"`
+	Code         string
 
 	Routing        *RoutingState         `json:",omitempty"`
 	RoutingDraft   *RoutingDraft         `json:",omitempty"`

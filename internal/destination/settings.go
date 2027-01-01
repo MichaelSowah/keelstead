@@ -139,7 +139,8 @@ func (s Settings) Validate() error {
 	return nil
 }
 
-func (s Settings) complete(c Secret) error {
+// Complete says what is missing to sign in.
+func (s Settings) Complete(c Secret) error {
 	switch {
 	case s.Kind == S3 && (c.AccessKey == "" || !plain(c.AccessKey, 256) || strings.ContainsAny(c.AccessKey, " /,")):
 		return Invalid("Access key")

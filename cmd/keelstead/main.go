@@ -48,15 +48,15 @@ var usage = `Keelstead — single-server host management
   keelstead recovery confirm --sha256 CHECKSUM
   keelstead doctor
   ` + inventoryUsage + `
-  keelstead site backup DOMAIN [--offsite]
+  keelstead site backup DOMAIN [--offsite[=NAME]]
   keelstead backup cutover PRIVATE_DOMAIN (--check | --confirm=TOKEN)
   keelstead backup history
   keelstead backup prune --keep=N (--check | --confirm=TOKEN)   counts all kinds together
-  keelstead backup create [--offsite]
+  keelstead backup create [--offsite[=NAME]]
   keelstead backup restore ID --to=NEW.test --archive=/absolute/site.tar (--check | --confirm=TOKEN) < SOURCE_KEY
   keelstead backup restore ID --archive=/absolute/host.tar (--check | --confirm=TOKEN) < SOURCE_KEY
-  keelstead backup push ID
-  keelstead backup schedule [DOMAIN] (--hourly=MM | --daily=HH:MM | --weekly=DAY@HH:MM) [--keep=(7|14|30|90|manual)] [--offsite]
+  keelstead backup push ID [--to=NAME]
+  keelstead backup schedule [DOMAIN] (--hourly=MM | --daily=HH:MM | --weekly=DAY@HH:MM) [--keep=(7|14|30|90|manual)] [--offsite[=NAME]]
   keelstead backup unschedule SCHEDULE_ID
   keelstead backup verify ID [--stdin]
   keelstead ci history DOMAIN
@@ -248,11 +248,12 @@ func runAs(euid int, args []string, out, errs io.Writer) int {
 			return promoteCommand(args[2:], os.Stdin, out, errs, host.Sites())
 		}
 		if len(args) > 1 && args[1] == "backup" {
-			if (len(args) != 3 && (len(args) != 4 || args[3] != "--offsite")) || args[2] == "" {
+			rest, offsite, to := offsiteArg(args[2:])
+			if len(rest) != 1 || rest[0] == "" {
 				fmt.Fprintln(errs, usage)
 				return 2
 			}
-			return createBackup(args[2], "", "", len(args) == 4, out, errs, host.Sites())
+			return createBackup(rest[0], "", "", offsite, to, out, errs, host.Sites())
 		}
 		if len(args) > 1 && args[1] == "migrations" {
 			return migrationsCommand(args[2:], out, errs, host.Sites())

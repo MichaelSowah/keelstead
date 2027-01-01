@@ -37,7 +37,10 @@ func (m SiteManager) ManagementBackups(ctx context.Context, id string) (out mana
 			return site.ErrMissing
 		}
 		server = h.ID
-		row, out.ScheduleFacts, e = m.scheduleFacts(ctx, db, h, id)
+		if row, out.ScheduleFacts, e = m.scheduleFacts(ctx, db, h, id); e != nil {
+			return e
+		}
+		out.Destinations, e = m.destinationNames(db)
 		return e
 	})
 	if err != nil {

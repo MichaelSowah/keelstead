@@ -265,18 +265,20 @@ const (
 // BackupSchedule is the timer of a site or the server, with all of its
 // settings. Daily is HH:MM in UTC, and empty if it runs hourly or weekly.
 type BackupSchedule struct {
-	LastFailed   bool             `json:"lastFailed,omitempty"`
-	Installed    bool             `json:"installed"`
-	Enabled      bool             `json:"enabled"`
-	Inconsistent bool             `json:"inconsistent"`
-	Next         string           `json:"next,omitempty"`
-	Last         string           `json:"last,omitempty"`
-	Daily        string           `json:"daily"`
-	Offsite      bool             `json:"offsite"`
-	Active       bool             `json:"active"`
-	Settings     ScheduleSettings `json:"settings"`
-	Health       string           `json:"health"`
-	HealthText   string           `json:"healthText"`
+	LastFailed   bool   `json:"lastFailed,omitempty"`
+	Installed    bool   `json:"installed"`
+	Enabled      bool   `json:"enabled"`
+	Inconsistent bool   `json:"inconsistent"`
+	Next         string `json:"next,omitempty"`
+	Last         string `json:"last,omitempty"`
+	Daily        string `json:"daily"`
+	Offsite      bool   `json:"offsite"`
+	// To is the ID of the destination of an offsite schedule.
+	To         string           `json:"destinationId,omitempty"`
+	Active     bool             `json:"active"`
+	Settings   ScheduleSettings `json:"settings"`
+	Health     string           `json:"health"`
+	HealthText string           `json:"healthText"`
 }
 
 // BackupList holds a site's newest recovery points and its schedule, or
@@ -284,6 +286,8 @@ type BackupSchedule struct {
 type BackupList struct {
 	Items    []RecoveryPoint `json:"items"`
 	Schedule *BackupSchedule `json:"schedule"`
+	// Destinations are the places to choose from, only with ID and name.
+	Destinations []DestinationName `json:"destinations"`
 	ScheduleFacts
 }
 
@@ -427,6 +431,15 @@ type ServerSettings struct {
 	Recovery        string `json:"recovery"`
 	// Arch is what a program for this server is built for: amd64 or arm64.
 	Arch string `json:"arch,omitempty"`
+	// Display, Region and TimeZone are what somebody saved about this server, and
+	// empty before. Address is null if it has no public one of its own.
+	Display   string   `json:"display"`
+	Region    string   `json:"region"`
+	TimeZone  string   `json:"timeZone"`
+	Hostname  string   `json:"hostname"`
+	System    string   `json:"system"`
+	Addresses []string `json:"addresses"`
+	Hardware  string   `json:"hardware"`
 }
 
 // AuditList is the newest audit events, newest first: recorded events from
@@ -471,7 +484,8 @@ var AuditEvents = map[string]bool{
 	"host-schedule.accepted": true, "host-schedule.transition": true,
 	"site-unschedule.accepted": true, "site-unschedule.transition": true,
 	"host-unschedule.accepted": true, "host-unschedule.transition": true,
-	BackupDeleted: true,
+	BackupDeleted:     true,
+	"destination.add": true, "destination.replace": true, "destination.remove": true, "destination.test": true, "disk.limit": true, "server.details": true,
 
 	"worker-scale.accepted": true, "worker-scale.transition": true,
 	"worker-disable.accepted": true, "worker-disable.transition": true,
@@ -574,10 +588,11 @@ var AuditEvents = map[string]bool{
 // Offsite is "configured", "missing" or "invalid"; its address and token
 // never leave the agent.
 type ServerBackups struct {
-	Items    []RecoveryPoint `json:"items"`
-	Schedule *BackupSchedule `json:"schedule"`
-	Offsite  string          `json:"offsite"`
-	Retired  []RetiredSite   `json:"retired"`
+	Items        []RecoveryPoint   `json:"items"`
+	Schedule     *BackupSchedule   `json:"schedule"`
+	Offsite      string            `json:"offsite"`
+	Retired      []RetiredSite     `json:"retired"`
+	Destinations []DestinationName `json:"destinations"`
 	ScheduleFacts
 }
 
@@ -882,6 +897,14 @@ func parseRead(r *http.Request, req *Request) {
 	}
 	if r.URL.Path == "/api/v1/server/storage" {
 		req.Action = "storage"
+		return
+	}
+	if r.URL.Path == "/api/v1/server/destinations" {
+		req.Action = DestinationsRead
+		return
+	}
+	if r.URL.Path == "/api/v1/server/disk-limits" {
+		req.Action = DiskLimitsRead
 		return
 	}
 	if r.URL.Path == "/api/v1/server/credentials" {

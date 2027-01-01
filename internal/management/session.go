@@ -151,6 +151,7 @@ func sessionHTTP(call func(*Request) Response) http.Handler {
 				if req.Action == "" {
 					refused = parseAction(r, &req)
 					defer clear(req.Body)
+					defer clear(req.Password)
 				}
 			} else {
 				parseRead(r, &req)
@@ -188,7 +189,7 @@ func sessionHTTP(call func(*Request) Response) http.Handler {
 		expiry := rfc(res.Expiry)
 		enc := json.NewEncoder(w)
 		switch res.Code {
-		case "verified", UploadCancel, "job_cancelled", "two_factor_saved":
+		case "verified", UploadCancel, "job_cancelled", "two_factor_saved", "storage_saved":
 			w.WriteHeader(http.StatusNoContent)
 		case "audit_chunk":
 			_ = enc.Encode(res.Export)
@@ -247,6 +248,14 @@ func sessionHTTP(call func(*Request) Response) http.Handler {
 			_ = enc.Encode(res.Registries)
 		case UploadBegin, UploadPiece, UploadFinish, "upload":
 			_ = enc.Encode(res.Upload)
+		case DestinationsRead:
+			_ = enc.Encode(res.Destinations)
+		case DestinationTest:
+			_ = enc.Encode(res.Trial)
+		case DestinationKey:
+			_ = enc.Encode(map[string]string{"fingerprint": res.Fingerprint})
+		case DiskLimitsRead:
+			_ = enc.Encode(res.SiteDisks)
 		case Disk:
 			writeDisk(w, res)
 		case CheckBegin, CheckStop, "check":
@@ -350,7 +359,7 @@ func sessionHTTP(call func(*Request) Response) http.Handler {
 		default:
 			status := http.StatusServiceUnavailable
 			code := res.Code
-			if site.FolderCode(code) || DiskRefusal(code) {
+			if site.FolderCode(code) || DiskRefusal(code) || CopyProblem(code) {
 				code = "conflict"
 			}
 			switch code {

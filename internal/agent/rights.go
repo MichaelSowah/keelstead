@@ -176,7 +176,9 @@ func init() {
 	allow(rightSource, whole, true, management.UpstreamCheckAction)
 
 	allow(rightServer, whole, false, "server", "server_history", "services", "server_backups", "storage", "server_settings", "host_catalogue", "retention", "backup_capacity",
-		"credentials", "access", management.CloudflareRead)
+		"credentials", "access", management.CloudflareRead, management.DestinationsRead, management.DiskLimitsRead)
+	allow(rightServer, whole, true, management.DestinationKey, management.DestinationSave, management.DestinationTest, management.DestinationRemove,
+		management.SetDiskLimit, management.SaveServerDetails)
 	// Every site shows the one address of CI and SFTP.
 	allow(rightServer, whole, true, management.PHPInstall, management.CISetAddress)
 	allowReviewed(rightServer, whole, "register", "host-backup", "host-verify", "host-push", "host-schedule", "host-unschedule",

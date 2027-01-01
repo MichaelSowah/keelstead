@@ -307,6 +307,7 @@ var plannedRoles = map[string]string{
 	"administrator": `retire approve-repository approve-origin stage-approve-repository stage-approve-origin source-save upstream_check
  server server_history services server_backups storage server_settings host_catalogue retention backup_capacity
  credentials credential-add credential-replace credential-remove access access-add access-replace access-remove cloudflare cloudflare-accept
+ destinations destination-key destination-save destination-test destination-remove disk-limits disk-limit server-details
  php_install ci_address register host-backup host-verify host-push host-schedule host-unschedule`,
 }
 

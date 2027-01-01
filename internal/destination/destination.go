@@ -110,7 +110,7 @@ func Open(ctx context.Context, s Settings, secret Secret) (Store, error) {
 	if err := s.Validate(); err != nil {
 		return nil, err
 	}
-	if err := s.complete(secret); err != nil {
+	if err := s.Complete(secret); err != nil {
 		return nil, err
 	}
 	switch s.Kind {
@@ -152,6 +152,14 @@ func Push(ctx context.Context, s Store, b Backup) error {
 		return fmt.Errorf("receipt: %w", err)
 	}
 	return nil
+}
+
+// Abandon ends an upload in parts that was cut off.
+func Abandon(ctx context.Context, s Store, id, upload string) error {
+	if !backup.ValidID(id) || upload == "" {
+		return errors.New("invalid upload")
+	}
+	return s.abandon(ctx, archiveName(id), upload)
 }
 
 // Remove deletes both files of a backup. Files that are gone already are fine,

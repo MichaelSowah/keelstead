@@ -201,6 +201,9 @@ func catalogueAttempt(a Attempt, archives map[string]*management.CatalogueRow) (
 			return row, errCatalogue
 		}
 		row.Archive = a.Scope
+		if slices.Contains(copyReasons, a.Reason) {
+			row.Reason = a.Reason
+		}
 	case "scheduled", "manual", "promotion", "fallback":
 		if a.Archive != "" && !backup.ValidID(a.Archive) {
 			return row, errCatalogue

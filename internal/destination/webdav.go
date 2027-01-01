@@ -5,9 +5,11 @@ package destination
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"io"
 	"net/http"
+	"net/url"
 	"strings"
 )
 
@@ -28,7 +30,12 @@ func (w *webDAV) request(ctx context.Context, method, name string, body io.Reade
 	if err != nil {
 		return nil, Refused
 	}
-	req.SetBasicAuth(w.user, w.password)
+	// Only offsite.json can have a token without a user.
+	if w.user == "" {
+		req.Header.Set("Authorization", "Bearer "+w.password)
+	} else {
+		req.SetBasicAuth(w.user, w.password)
+	}
 	if method == http.MethodPut {
 		req.Header.Set("If-None-Match", "*")
 		req.Header.Set("Content-Type", "application/octet-stream")
@@ -83,3 +90,26 @@ func (w *webDAV) remove(ctx context.Context, name string) error {
 
 // Only S3 has uploads in parts.
 func (w *webDAV) abandon(context.Context, string, string) error { return nil }
+
+// OpenFile uses the destination of /etc/keelstead/offsite.json. The caller has
+// checked it with backup.NewRemote, whose rules it has.
+func OpenFile(raw []byte) (Store, error) {
+	var f struct{ URL, Token, Username string }
+	if json.Unmarshal(raw, &f) != nil || f.URL == "" || f.Token == "" {
+		return nil, Refused
+	}
+	return &webDAV{strings.TrimSuffix(f.URL, "/"), f.Username, f.Token, newClient()}, nil
+}
+
+// FileHost is the server of offsite.json without the folder.
+func FileHost(raw []byte) string {
+	var f struct{ URL string }
+	if json.Unmarshal(raw, &f) != nil {
+		return ""
+	}
+	u, err := url.Parse(f.URL)
+	if err != nil {
+		return ""
+	}
+	return "https://" + u.Host
+}

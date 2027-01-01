@@ -23,6 +23,9 @@ import (
 
 type scheduler struct {
 	offsite bool
+	// to names a saved destination. Without one the copies go where they went
+	// before, or to the one of offsite.json.
+	to string
 	// keep is how many days its backups stay. Without it the present choice does.
 	keep *int
 	dir  string
@@ -35,9 +38,9 @@ func systemTimers(out io.Writer) scheduler {
 
 // ScheduleBackup takes a calendar, see ScheduleSettings.Calendar. Without keep
 // the backups stay as long as before.
-func (m SiteManager) ScheduleBackup(domain, calendar string, keep *int, offsite bool, out io.Writer) (string, management.ScheduleSettings, error) {
+func (m SiteManager) ScheduleBackup(domain, calendar string, keep *int, offsite bool, to string, out io.Writer) (string, management.ScheduleSettings, error) {
 	t := systemTimers(out)
-	t.offsite, t.keep = offsite, keep
+	t.offsite, t.keep, t.to = offsite, keep, to
 	return m.schedule(domain, calendar, t)
 }
 func (m SiteManager) UnscheduleBackup(id string, out io.Writer) error {
@@ -77,11 +80,6 @@ func (m SiteManager) schedule(domain, calendar string, t scheduler) (id string, 
 	}
 	set.Enabled = true
 	err = m.withInventory(true, func(db *inventory.Store, h inventory.Server) error {
-		if t.offsite {
-			if _, err := m.host.remote(); err != nil {
-				return err
-			}
-		}
 		scope := "host"
 		id = h.ID
 		if domain != "" {
@@ -126,15 +124,36 @@ func (m SiteManager) installSchedule(db *inventory.Store, h inventory.Server, id
 	if _, err = checkSchedule(row, facts, *set); err != nil {
 		return err
 	}
+	to := ""
+	if t.offsite {
+		if to = row.Destination; t.to != "" {
+			if to, err = m.placeNamed(db, t.to); err != nil {
+				return err
+			}
+		}
+		if _, err = m.placeIn(db, to); err != nil {
+			return err
+		}
+		if to == management.FileDestination {
+			to = ""
+		}
+	}
+	// A run that starts right away must know its destination.
+	if to != "" {
+		if err = saveScheduleRow(db, key, set.Calendar(), *set, to); err != nil {
+			return err
+		}
+	}
 	disk, err := timerTarget{h.ID, id, scope, t.dir}.disk()
 	same := err == nil && disk.Enabled && disk.Daily == set.Calendar() && disk.Offsite == t.offsite
-	// Only another retention does not touch the timer, so no missed run starts.
-	if !same || set.Retention == row.Keep {
+	// Only another retention or destination does not touch the timer, so no missed
+	// run starts.
+	if !same || set.Retention == row.Keep && to == row.Destination {
 		if err = t.install(id, h.ID, scope, set.Calendar()); err != nil {
 			return err
 		}
 	}
-	return saveScheduleRow(db, key, set.Calendar(), *set)
+	return saveScheduleRow(db, key, set.Calendar(), *set, to)
 }
 
 // systemTime is the calendar as systemd writes it. The text of a daily one is

@@ -4,6 +4,7 @@
 package host
 
 import (
+	"cmp"
 	"context"
 	"fmt"
 	"os"
@@ -43,10 +44,13 @@ func (r scheduleRow) settings(calendar string, enabled bool) (s management.Sched
 func (m SiteManager) describe(s *management.BackupSchedule, row scheduleRow, t timerTarget, enabled bool) {
 	set, same := row.settings(s.Daily, enabled)
 	s.Settings = set
+	if s.Offsite {
+		s.To = cmp.Or(row.Destination, management.FileDestination)
+	}
 	if set.Frequency != management.Daily {
 		s.Daily = ""
 	}
-	if s.Inconsistent || !same {
+	if s.Inconsistent || !same || row.Destination != "" && !s.Offsite {
 		s.Inconsistent, s.Health, s.HealthText = true, management.ScheduleAttention, differs
 	}
 	history, err := m.BackupHistory()
