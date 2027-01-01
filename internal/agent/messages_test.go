@@ -228,6 +228,16 @@ func TestSlowTestMessage(t *testing.T) {
 		t.Fatal(got, took)
 	}
 	l.send(management.EmailTest, brevoForm, "", "busy")
+	// Nobody saves settings that no service has accepted yet.
+	waiting := &messageTest{management.MessageTest{ID: uuid.NewString(), Channel: EmailChannel, State: testSending}, &management.MessageInput{}, l.at.Add(testLife)}
+	l.mu.Lock()
+	slack := l.tested[digest(l.session)]
+	l.tested[digest(l.session)] = waiting
+	l.mu.Unlock()
+	l.send(management.EmailSave, saveForm(waiting.ID), testPassword, "message_untested")
+	l.mu.Lock()
+	l.tested[digest(l.session)] = slack
+	l.mu.Unlock()
 	l.send(management.MessagesRead, "", "", management.MessagesRead)
 	l.check(l.ask(l.session, "logout", ""), "logout_ok")
 	close(l.host.held)

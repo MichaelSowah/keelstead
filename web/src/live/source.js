@@ -22,6 +22,7 @@ import { serviceSite, targetLabel } from '../../dashboard/serving.js'
 import { changeView, isDatabase, isVariable } from '../changes'
 import { databaseFrom, variablesFrom } from './records.js'
 import { siteAccess } from './access.js'
+import { siteNotifications } from './notifications.js'
 import { createSignIn } from './signIn.js'
 import { siteData } from './data.js'
 import { siteDisk } from './disk.js'
@@ -525,6 +526,7 @@ function liveActions({ s, curr, cli, active, tabs, serverNav, serverTabs, open, 
   sitePhp({ s, c, curr, go: (...args) => go(...args), ...ops })
   stagingFiles({ s, go: (...args) => go(...args), deployment: (...args) => deployment(...args) })
   const access = siteAccess({ s, c, changePassword: manageOperator })
+  siteNotifications({ s, c, curr })
   const oneClick = site => (site.container || site.type === 2) && !site.staging && !site.privateRecovery && site.rev > 0
   const deployment = (site, verb, ...rest) => ['restart', 'start'].includes(verb) && oneClick(site) ? updates.act(site, verb) : review(site, verb, ...rest)
   const review = (site, verb, candidate, path, serving) => {
