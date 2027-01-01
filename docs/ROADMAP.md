@@ -82,6 +82,7 @@ These are work checkpoints within one release. The [v0.1 checklist](milestones/v
 | [v0.7 · WordPress, Docker and reverse proxy](#v05-to-v07--the-other-types) | Add the WordPress type, then finish the settings particular to Docker images and proxies. | A new WordPress site and all remaining types pass the finish line. |
 | [v0.8 · Team and server](#v08-to-v1x--beyond-one-site) | Accounts, roles, team audit, alerts and server settings. | Demonstrate site boundaries, trace a change to a person and detect a failed backup. |
 | [v0.9 · Updates and Docker Compose](#v08-to-v1x--beyond-one-site) | Signed releases, Keelstead upgrades, automated rebuilds and multi-service sites. | Recover an interrupted Keelstead upgrade. Coordinate the upgrade and restore of a multi-service application. |
+| [After v0.9 · Ready for the public](#after-v09--ready-for-the-public) | Real applications, user documentation and the landing page. | A developer who has never seen Keelstead installs it and puts a site online using only the website and the documentation. |
 | v1.0 · Stable public release | Independent single-server installs, documented upgrades, support diagnostics, migration by restore | A second operator installs, upgrades and restores the platform on supported hardware using only the published guides. |
 | v1.x · Fleet operations | Server enrollment, capacity views, coordinated upgrades, site transfers and optional central management. Review provider snapshots, DNS, external database servers and CI grants. | Disconnect the controller, operate a host locally and reconcile state without replaying old jobs. Check access and recovery for each integration. |
 
@@ -111,7 +112,7 @@ Future candidates include Rust, Java and .NET build presets, MariaDB and a previ
 
 ## v0.4 · PHP, end to end
 
-**The test for v0.4.** A developer with an existing Laravel project can create a site, connect a database, preview it, publish it, deploy updates and recover from mistakes without opening a terminal. The [closing test](ACCEPTANCE-v0.4.md) has a guide. **Changed on 1 January 2027:** it does not run as a separate test. The owner finishes building first, and the first real application on the server then takes its place.
+**The test for v0.4.** A developer with an existing Laravel project can create a site, connect a database, preview it, publish it, deploy updates and recover from mistakes without opening a terminal. v0.4 has no closing test of its own. Real applications are tested [after v0.9](#after-v09--ready-for-the-public).
 
 | Release | What you can do when it ships | Evidence to advance |
 |---|---|---|
@@ -178,12 +179,23 @@ Future candidates include Rust, Java and .NET build presets, MariaDB and a previ
 
 | Release | Work |
 |---|---|
-| **[v0.8.1 · Accounts and team](milestones/v0.8.1-plan.md)** · Proposed | Create the first account with a setup code. Email sign-in, profiles, users with a role for chosen sites and team audit history. |
-| **[v0.8.2 · Alerts and server](milestones/v0.8.2-plan.md)** · Proposed, to be released with v0.8.1 | Email and Slack alerts, service health and restarts, disk use and limits, firewall presets, panel access, backup destinations and seven-day charts. |
+| **[v0.8.1 · Accounts and team](milestones/v0.8.1-plan.md)** · In development | Create the first account with a setup code. Email sign-in, profiles, users with a role for chosen sites and team audit history. |
+| **[v0.8.2 · Alerts and server](milestones/v0.8.2-plan.md)** · In development, to be released with v0.8.1 | Email and Slack alerts, service health and restarts, disk use and limits, firewall presets, panel access, backup destinations and seven-day charts. |
 | **v0.9.1 · Updates** | Signed releases, Keelstead upgrades, automated rebuilds and affected-site reports. |
 | **v0.9.2 · Docker Compose** | Multi-service deployments, service dependencies, storage and recovery rules. Publish the tested compatibility matrix. |
 
 Keep the dashboard behind the SSH tunnel until two-factor login, an access review and the [live session expiry check](#public-release-checks) pass.
+
+### After v0.9 · Ready for the public
+
+**Owner decision, 1 January 2027.** Building comes first. After v0.9, in this order:
+
+1. **Real applications.** The owner runs the first own application on the server. The [guide written for v0.4](ACCEPTANCE-v0.4.md) can serve as a checklist. Faults are corrected before the next step.
+2. **User documentation.** The guides in this repository were written for building and testing. Write short pages for people who use Keelstead: installing, the first site, one page for each site type, databases, domains, staging, backups and restoring, the team, alerts, updating and solving problems. Every page is tried on a fresh server. Decide then where it is published.
+3. **Landing page.** A first version exists in a repository of its own, paused at v0.4.6. Bring the version, the site types (Python and WordPress are missing), the pictures and the installation steps up to date, and link the documentation.
+4. **Publish.** Complete the [public release checks](#public-release-checks), then put the website online at `keelstead.dev`.
+
+Each step needs the owner's approval. Nothing is made public before.
 
 ## Where the earlier release numbers went
 

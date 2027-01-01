@@ -1,12 +1,11 @@
-# v0.4 closing test
+# Testing real PHP applications
 
-**Written on 30 December 2026. Tried twice on a local server, not yet on the real one.** The first trial ran every step in a
-browser that a script controlled, and found [ten faults](#findings-of-the-local-trial). v0.4.8 corrects all ten. The choices below
-need the owner's answer first.
+**Not a condition of v0.4 any more. Decided by the owner on 1 January 2027.** Real applications are tested
+[after v0.9](ROADMAP.md#after-v09--ready-for-the-public), and this guide can then serve as a checklist. It was written on 30 December 2026 and tried
+twice on a local server. The first trial found [ten faults](#findings-of-the-local-trial), all corrected in v0.4.8.
 
 **Question.** Can a developer take a real Laravel application and a real plain PHP application from nothing to daily use
-in the dashboard, without a terminal? This is the [test for v0.4](ROADMAP.md#v04--php-end-to-end). It must pass before
-v0.4 closes.
+in the dashboard, without a terminal?
 
 **Two people.** The **owner** does what a developer would do, only in the browser. The **operator** does the tasks that
 [belong in the terminal by design](milestones/post-v0.4-dashboard.md#part-c--terminal-by-design): the secure
