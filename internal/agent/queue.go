@@ -35,6 +35,8 @@ type Queue struct {
 	wake              chan struct{}
 	keys              enteredKeys
 	late              []Job
+	// testing takes one test message at a time. See RunTests.
+	testing chan func(context.Context)
 }
 
 // The caller holds the singleton agent lock until Close.
@@ -47,7 +49,7 @@ func Open(path string, key []byte, host Backend) (*Queue, error) {
 		s.db.Close()
 		return nil, err
 	}
-	q := &Queue{store: s, host: host, wake: make(chan struct{}, 1)}
+	q := &Queue{store: s, host: host, wake: make(chan struct{}, 1), testing: make(chan func(context.Context))}
 	if err = q.recover(); err != nil {
 		s.db.Close()
 		return nil, err

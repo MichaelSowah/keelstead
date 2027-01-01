@@ -262,6 +262,9 @@ func parseAction(r *http.Request, q *Request) (refused SetupError) {
 	if mine, refused := parseFiles(r, q); mine {
 		return refused
 	}
+	if mine, refused := parseMessages(r, q); mine {
+		return refused
+	}
 	const root = "/api/v1/environments"
 	var op, id string
 	switch r.URL.Path {

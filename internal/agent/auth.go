@@ -61,6 +61,10 @@ type authenticator struct {
 	lookups atomic.Int32
 	// checks are the times of the last checks of an upstream.
 	checks []time.Time
+	// tested are the messages that each session sent to try a service, with the
+	// key that the person entered. They are in memory only.
+	tested map[[32]byte]*messageTest
+	tests  []time.Time
 }
 
 func (q *Queue) Management(authority func() string) management.Handler {
@@ -121,7 +125,7 @@ func (a *authenticator) handle(ctx context.Context, r management.Request) manage
 		return res
 	}
 	host := a.authority()
-	read := management.FilesRead(r.Action) || r.Action == "credentials" || management.CatalogueRead(r.Action) || management.RoutingRead(r.Action) || r.Action == management.ProtectionRead || r.Action == management.CacheRead || r.Action == management.CloudflareRead || r.Action == "rollback_preview" || r.Action == "commands" || r.Action == "folders" || management.CronRead(r.Action) || management.CIRead(r.Action) || r.Action == management.SFTPRead || r.Action == "environments" || r.Action == "environment" || r.Action == "release" || r.Action == "sources" || r.Action == "candidate" || r.Action == "ci" || r.Action == "releases" || r.Action == "recent_releases" || r.Action == "domains" || r.Action == "databases" || r.Action == "backups" || r.Action == "settings" || r.Action == "processes" || r.Action == "staging" || r.Action == "server" || r.Action == "server_history" || r.Action == "services" || r.Action == "server_backups" || r.Action == "storage" || r.Action == "audit" || r.Action == "server_settings" || r.Action == "logs" || r.Action == "job" || r.Action == "jobs" || r.Action == "activity"
+	read := management.FilesRead(r.Action) || r.Action == "credentials" || management.CatalogueRead(r.Action) || management.RoutingRead(r.Action) || r.Action == management.ProtectionRead || r.Action == management.CacheRead || r.Action == management.CloudflareRead || r.Action == "rollback_preview" || r.Action == "commands" || r.Action == "folders" || management.CronRead(r.Action) || management.CIRead(r.Action) || r.Action == management.SFTPRead || management.MessageRead(r.Action) || r.Action == "environments" || r.Action == "environment" || r.Action == "release" || r.Action == "sources" || r.Action == "candidate" || r.Action == "ci" || r.Action == "releases" || r.Action == "recent_releases" || r.Action == "domains" || r.Action == "databases" || r.Action == "backups" || r.Action == "settings" || r.Action == "processes" || r.Action == "staging" || r.Action == "server" || r.Action == "server_history" || r.Action == "services" || r.Action == "server_backups" || r.Action == "storage" || r.Action == "audit" || r.Action == "server_settings" || r.Action == "logs" || r.Action == "job" || r.Action == "jobs" || r.Action == "activity"
 	if host == "" || r.Host != host || ((!read && r.Action != "session" && r.Action != "invalid" || r.Origin != "") && r.Origin != "https://"+host) {
 		res := a.deny(ctx, "origin")
 		res.ID = id
@@ -130,11 +134,11 @@ func (a *authenticator) handle(ctx context.Context, r management.Request) manage
 	var res management.Response
 	var err error
 	deploy := r.Action == "env-set_lookup" || r.Action == "env-set_cancel" || management.DeploymentAction(strings.TrimSuffix(r.Action, "_preview"))
-	action := r.Action == management.Disk || management.FilesAction(r.Action) || r.Action == "export_preview" || r.Action == "export_start" || r.Action == "export_page" || r.Action == "job_cancel" || r.Action == "reauth" || r.Action == "image_lookup" || r.Action == management.UpstreamCheckAction || r.Action == management.RoutingSaveAction || management.LogAction(r.Action) || management.DirectCronAction(r.Action) || management.DirectCIAction(r.Action) || management.DirectSFTPAction(r.Action) || r.Action == "preview_open" || r.Action == "preview_address" || r.Action == management.WordPressLogin || deploy || r.Action == "register" || r.Action == "register_preview" || r.Action == "rollback" || r.Action == "rollback_preview"
+	action := r.Action == management.Disk || management.FilesAction(r.Action) || r.Action == "export_preview" || r.Action == "export_start" || r.Action == "export_page" || r.Action == "job_cancel" || r.Action == "reauth" || r.Action == "image_lookup" || r.Action == management.UpstreamCheckAction || r.Action == management.RoutingSaveAction || management.LogAction(r.Action) || management.DirectCronAction(r.Action) || management.DirectCIAction(r.Action) || management.DirectSFTPAction(r.Action) || management.MessageAction(r.Action) || r.Action == "preview_open" || r.Action == "preview_address" || r.Action == management.WordPressLogin || deploy || r.Action == "register" || r.Action == "register_preview" || r.Action == "rollback" || r.Action == "rollback_preview"
 	if !action && (len(r.Body) != 0 || r.Action != "backup" && (r.Key != "" || r.Action != "release" && r.Action != "routing_version" && r.Revision != nil || !read && (r.Target != "" || r.Cursor != ""))) || r.Action != "cron_runs" && r.Action != "retention" && r.Action != "jobs" && r.Action != "server_history" && r.Action != "logs" && r.Action != "staging" && r.Action != "settings" && r.Action != "processes" && r.Action != management.Disk && r.View != "" {
 		r.Action = "invalid"
 	}
-	if len(r.Code) != 0 && r.Action != "login" && r.Action != "reauth" && r.Action != "two_factor_confirm" && r.Action != "two_factor_off" {
+	if len(r.Code) != 0 && r.Action != "login" && r.Action != "reauth" && r.Action != "two_factor_confirm" && r.Action != "two_factor_off" && !management.MessageAsksPassword(r.Action) && !management.MessageAsksCode(r.Action) {
 		r.Action = "invalid"
 	}
 	if r.Email != "" && r.Action != "login" {
@@ -179,6 +183,9 @@ func (a *authenticator) handle(ctx context.Context, r management.Request) manage
 			res, err = a.ciNow(ctx, r)
 		case management.EditSFTP, management.StopSFTP, management.RemoveSFTP:
 			res, err = a.sftpNow(ctx, r)
+		case management.MessagesRead, management.EmailTest, management.EmailSave, management.EmailRemove, management.SlackConnect, management.SlackRemove, management.SlackTest,
+			management.AlertSave, management.AlertRemove, management.EventSave, management.SiteCheckRead, management.SiteCheckSave:
+			res, err = a.messages(ctx, r, id)
 		case "preview_open", "preview_address":
 			res, err = a.previewRequest(ctx, r, id)
 		case management.WordPressLogin:
@@ -217,7 +224,7 @@ func (a *authenticator) handle(ctx context.Context, r management.Request) manage
 // asksCode says whether this request needs a code while two-factor login is
 // on. Confirming an action asks for one only if the action does.
 func asksCode(r management.Request) bool {
-	return r.Action == "login" || r.Action == "two_factor_off" || r.Action == "reauth" && (len(r.Code) != 0 || management.CodeWhileOn(r.Verification.Operation))
+	return r.Action == "login" || r.Action == "two_factor_off" || management.MessageAsksPassword(r.Action) || r.Action == "reauth" && (len(r.Code) != 0 || management.CodeWhileOn(r.Verification.Operation))
 }
 
 // signer is the account that a password is checked against. id is empty for an email
@@ -461,6 +468,9 @@ func (a *authenticator) login(ctx context.Context, r management.Request, id stri
 	case "two_factor_off":
 		return a.dropFactor(ctx, tx, r, actor, id, now)
 	}
+	if management.MessageAsksPassword(r.Action) {
+		return management.Response{Code: proven}, tx.Commit()
+	}
 	value := token()
 	d := digest(value)
 	if _, err = tx.ExecContext(ctx, "DELETE FROM sessions WHERE issued<=? OR seen<=?", now.Add(-maxLife).Unix(), now.Add(-idleLife).Unix()); err != nil {
@@ -550,6 +560,7 @@ func (a *authenticator) endSessionLocked(d [32]byte, now time.Time) {
 	a.dropReviewLocked(d)
 	a.closePreviewsLocked(d)
 	a.forgetEnrollmentLocked(d)
+	a.forgetTestLocked(d)
 	delete(a.known, d)
 }
 

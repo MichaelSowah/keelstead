@@ -20,6 +20,7 @@ type alertQueue interface {
 	Observe(context.Context, agent.Seen) error
 	Outgoing(ctx context.Context, channel string, now time.Time) ([]agent.Outgoing, error)
 	Delivered(ctx context.Context, o agent.Outgoing, problem string, now time.Time) error
+	RunTests(context.Context)
 }
 
 // alertWatch looks for everything that somebody wants to hear of. Every check
@@ -72,6 +73,7 @@ func (w *alertWatch) run(ctx context.Context) {
 	for channel, wake := range w.send {
 		every(wake, func(ctx context.Context) { _ = w.deliver(ctx, channel) })
 	}
+	wg.Go(func() { w.q.RunTests(ctx) })
 	wg.Wait()
 }
 
