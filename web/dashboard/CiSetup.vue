@@ -6,7 +6,7 @@ import LockNotice from './LockNotice.vue'
 import CiKeys from './CiKeys.vue'
 import CopyCommand from './CopyCommand.vue'
 import CiPush from './CiPush.vue'
-const props = defineProps({ model: Object, type: Number, generate: Function, switchFirst: Boolean, sample: Boolean })
+const props = defineProps({ model: Object, type: Number, generate: Function, switchFirst: Boolean, sample: Boolean, addressLocked: Boolean })
 const emit = defineEmits([
   'guard',
   'close',
@@ -266,7 +266,7 @@ watch(
 )
 function address() {
   const id = host.value + ' ' + port.value
-  if (props.model.locked || invalid.value || !changing.value || sent === id) return
+  if (props.model.locked || props.addressLocked || invalid.value || !changing.value || sent === id) return
   sent = id
   emit('setAddress', { host: host.value, port: +port.value })
 }
@@ -437,6 +437,7 @@ function download() {
             <input
               id="ciHost"
               class="taskInput"
+              :disabled="addressLocked"
               v-model.trim="host"
               @input="hostEdited = true"
               @blur="address"
@@ -451,6 +452,7 @@ function download() {
             <input
               id="ciPort"
               class="taskInput"
+              :disabled="addressLocked"
               type="number"
               v-model="port"
               @input="portEdited = true"
@@ -462,6 +464,7 @@ function download() {
             <small v-if="portEdited && problems.port" id="ciPortError" class="red">{{ problems.port }}</small>
           </div>
         </div>
+        <small v-if="addressLocked">Your role cannot do this.</small>
         <p v-if="m.addressError" role="alert" class="red">{{ m.addressError }}</p>
         <p class="taskHint taskGap">GitHub hides secrets and shows variables. In the wrong place the workflow cannot find them.</p>
         <div class="taskLine" v-for="group in groups" :key="group.kind">

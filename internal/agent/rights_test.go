@@ -165,7 +165,7 @@ func TestEveryActionHasARule(t *testing.T) {
 		}
 	}
 	// What has its own way into handle.
-	for _, action := range []string{"preview_check", "env-set_lookup", "env-set_cancel"} {
+	for _, action := range []string{"preview_check", management.PanelCheck, "env-set_lookup", "env-set_cancel"} {
 		existing[action] = true
 	}
 	for action := range rules {
@@ -318,6 +318,7 @@ var plannedRoles = map[string]string{
  credentials credential-add credential-replace credential-remove access access-add access-replace access-remove cloudflare cloudflare-accept
  panel panel_on panel_off panel_save firewall firewall_change firewall_settle service_restart messages email_test email_save email_remove slack_connect slack_remove slack_test alert_save alert_remove alert_event
  team team_resources team_add team_change team_password team_disable team_enable team_factor_off team_remove
+ destinations destination-key destination-save destination-test destination-remove disk-limits disk-limit server-details
  php_install ci_address register host-backup host-verify host-push host-schedule host-unschedule`,
 }
 

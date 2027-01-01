@@ -11,12 +11,14 @@ import (
 )
 
 type CatalogueRow struct {
-	Job       string `json:"jobId,omitempty"`
-	Skipped   string `json:"skipped,omitempty"`
-	Kind      string `json:"kind"`
-	ID        string `json:"id"`
-	Scope     string `json:"scope"`
-	State     string `json:"state"`
+	Job     string `json:"jobId,omitempty"`
+	Skipped string `json:"skipped,omitempty"`
+	Kind    string `json:"kind"`
+	ID      string `json:"id"`
+	Scope   string `json:"scope"`
+	State   string `json:"state"`
+	// Reason is the code of a copy that failed.
+	Reason    string `json:"reason,omitempty"`
 	At        string `json:"at,omitempty"`
 	Finished  string `json:"finished,omitempty"`
 	Bytes     int64  `json:"bytes,omitempty"`

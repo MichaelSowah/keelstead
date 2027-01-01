@@ -378,6 +378,7 @@ A refusal is one line with a code and a fixed sentence. It never contains a path
 | `busy` | Another change goes on, or too many files wait | Try later. The workflow tries for 10 minutes. |
 | `too_large` | Over a limit above | Send less |
 | `disk_full` | Not enough room on the server | Make room |
+| `site_limit` | The site has reached its [disk limit](BACKUP-RECOVERY.md#disk-limits) | Free some space of the site, or raise the limit in the dashboard |
 | `vendor_missing` | `composer.json` without the complete `vendor` | Run `composer install` before you send |
 | `archive_refused` | Another size or SHA-256 than announced, not a ZIP, no project folder, or something in it is not allowed | See the check in the dashboard |
 | `check_failed` | The check took too long | See the check in the dashboard |

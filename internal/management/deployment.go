@@ -27,15 +27,21 @@ type TimerIntent struct {
 	// number of days.
 	Schedule, Kind string `json:",omitempty"`
 	Keep           int    `json:",omitempty"`
+	// To is the saved destination of this schedule so far. Destination above is
+	// the sum of the settings of the next one.
+	To string `json:",omitempty"`
 }
 type Selection struct {
 	Daily   string       `json:"daily,omitempty"`
 	Timer   *TimerIntent `json:"timerIntent,omitempty"`
 	Archive string       `json:"archiveId,omitempty"`
-	Name    string       `json:"name,omitempty"`
-	Kind    string       `json:"kind,omitempty"`
-	Mode    string       `json:"mode,omitempty"`
-	Value   *string      `json:"value,omitempty"`
+	// To is the destination of a copy outside this server: the ID of a saved one,
+	// or FileDestination, which an empty one also means.
+	To    string  `json:"destinationId,omitempty"`
+	Name  string  `json:"name,omitempty"`
+	Kind  string  `json:"kind,omitempty"`
+	Mode  string  `json:"mode,omitempty"`
+	Value *string `json:"value,omitempty"`
 	// Several variables to save at once, instead of Name, Kind, Mode and Value.
 	// A submission has only their number. The review holds them.
 	Variables   []NewVariable `json:"variables,omitempty"`
@@ -803,15 +809,17 @@ func ParseDeployment(action string, raw []byte) (in Confirmation, ok bool) {
 		} else {
 			ok = take("daily") && dailyTime(in.Daily)
 		}
-		ok = ok && take("mode") && (in.Mode == "local" || in.Mode == "offsite")
+		ok = ok && take("mode") && (in.Mode == "local" || in.Mode == "offsite") && (!take("destinationId") || in.Mode == "offsite" && validDestination(in.To))
 	case "site-unschedule", "host-unschedule":
 		ok = true
 	case "host-backup":
-		ok = take("mode") && (in.Mode == "local" || in.Mode == "offsite")
+		ok = take("mode") && (in.Mode == "local" || in.Mode == "offsite") && (!take("destinationId") || in.Mode == "offsite" && validDestination(in.To))
 	case "site-backup-offsite":
-		ok = true
-	case "site-verify", "host-verify", "site-push", "host-push":
+		ok = !take("destinationId") || validDestination(in.To)
+	case "site-verify", "host-verify":
 		ok = take("archiveId") && backup.ValidID(in.Archive)
+	case "site-push", "host-push":
+		ok = take("archiveId") && backup.ValidID(in.Archive) && (!take("destinationId") || validDestination(in.To))
 	case "stage-expire-7", "stage-expire-14", "stage-expire-30", "stage-expire-off":
 		ok = true
 	case "stage-copy-uploads":

@@ -256,7 +256,7 @@ func parseAction(r *http.Request, q *Request) (refused SetupError) {
 		}
 		return
 	}
-	if parseDisk(r, q) || parseTools(r, q) || parsePanel(r, q) {
+	if parseDisk(r, q) || parseTools(r, q) || parsePanel(r, q) || parseStorage(r, q) {
 		return SetupError{}
 	}
 	if mine, refused := parseFiles(r, q); mine {

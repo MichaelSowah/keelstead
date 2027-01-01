@@ -94,9 +94,28 @@ func TestScheduleArgs(t *testing.T) {
 func TestShowSchedule(t *testing.T) {
 	var out strings.Builder
 	showSchedule(&out, "id", management.ScheduleSettings{Frequency: management.Weekly, Weekday: "Sunday", Time: "02:00", Retention: 30}, true)
-	for _, want := range []string{"Schedule: id\nWeekly: Sun 02:00 UTC\n", "Keep: 30 days", "newest two", "Off-site copies are not deleted", "missed"} {
+	for _, want := range []string{"Schedule: id\nWeekly: Sun 02:00 UTC\n", "Keep: 30 days", "newest two", "setting of the destination", "missed"} {
 		if !strings.Contains(out.String(), want) {
 			t.Error("missing", want, "in", out.String())
+		}
+	}
+}
+
+func TestOffsiteArg(t *testing.T) {
+	for _, c := range []struct {
+		args, rest string
+		offsite    bool
+		name       string
+	}{
+		{"create --offsite", "create", true, ""},
+		{"create --offsite=Hetzner", "create", true, "Hetzner"},
+		{"create --offsite=", "create --offsite=", false, ""},
+		{"create", "create", false, ""},
+		{"--offsite", "--offsite", false, ""},
+	} {
+		rest, offsite, name := offsiteArg(strings.Fields(c.args))
+		if strings.Join(rest, " ") != c.rest || offsite != c.offsite || name != c.name {
+			t.Error(c.args, rest, offsite, name)
 		}
 	}
 }

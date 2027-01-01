@@ -79,24 +79,31 @@ func backupCommand(args []string, in io.Reader, out, errs io.Writer, m host.Site
 	if len(args) > 0 && args[0] == "restore" {
 		return restoreCommand(args[1:], in, out, errs, m)
 	}
-	if len(args) == 2 && args[0] == "push" && backup.ValidID(args[1]) {
-		ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
-		defer stop()
-		return pushBackup(ctx, m, args[1], out, errs)
-	}
-	offsite := len(args) > 1 && args[len(args)-1] == "--offsite"
-	if offsite {
-		if args[0] != "schedule" && args[0] != "create" && args[0] != "run" {
+	if len(args) > 1 && args[0] == "push" && backup.ValidID(args[1]) {
+		name := ""
+		if len(args) == 3 {
+			name, _ = strings.CutPrefix(args[2], "--to=")
+		}
+		if len(args) > 3 || len(args) == 3 && (name == "" || name == args[2]) {
 			fmt.Fprintln(errs, usage)
 			return 2
 		}
-		args = args[:len(args)-1]
+		ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+		defer stop()
+		return pushBackup(ctx, m, args[1], name, out, errs)
+	}
+	args, offsite, to := offsiteArg(args)
+	if offsite {
+		if args[0] != "schedule" && args[0] != "create" && (args[0] != "run" || to != "") {
+			fmt.Fprintln(errs, usage)
+			return 2
+		}
 	}
 	if len(args) == 1 && args[0] == "create" {
-		return createBackup("", "", "", offsite, out, errs, m)
+		return createBackup("", "", "", offsite, to, out, errs, m)
 	}
 	if len(args) == 3 && args[0] == "run" && backup.ValidID(args[1]) && (args[2] == "host" || backup.ValidID(args[2])) {
-		return createBackup("", args[1], args[2], offsite, out, errs, m)
+		return createBackup("", args[1], args[2], offsite, "", out, errs, m)
 	}
 	if len(args) == 2 && args[0] == "unschedule" && backup.ValidID(args[1]) {
 		if err := m.UnscheduleBackup(args[1], errs); err != nil {
@@ -107,7 +114,7 @@ func backupCommand(args []string, in io.Reader, out, errs io.Writer, m host.Site
 	}
 	if len(args) > 1 && args[0] == "schedule" {
 		if domain, calendar, keep, ok := scheduleArgs(args[1:]); ok {
-			id, set, err := m.ScheduleBackup(domain, calendar, keep, offsite, errs)
+			id, set, err := m.ScheduleBackup(domain, calendar, keep, offsite, to, errs)
 			if err != nil {
 				return operationError(errs, err)
 			}
@@ -147,7 +154,24 @@ func backupCommand(args []string, in io.Reader, out, errs io.Writer, m host.Site
 	return 2
 }
 
-func createBackup(domain, server, scope string, offsite bool, out, errs io.Writer, m host.SiteManager) int {
+// offsiteArg takes --offsite or --offsite=NAME from the end.
+func offsiteArg(args []string) (rest []string, offsite bool, name string) {
+	if len(args) < 2 {
+		return args, false, ""
+	}
+	last := args[len(args)-1]
+	if name, offsite = strings.CutPrefix(last, "--offsite="); offsite {
+		offsite = name != ""
+	} else {
+		name, offsite = "", last == "--offsite"
+	}
+	if offsite {
+		args = args[:len(args)-1]
+	}
+	return args, offsite, name
+}
+
+func createBackup(domain, server, scope string, offsite bool, to string, out, errs io.Writer, m host.SiteManager) int {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	ctx, cancel := context.WithTimeout(ctx, 6*time.Hour)
@@ -173,19 +197,31 @@ func createBackup(domain, server, scope string, offsite bool, out, errs io.Write
 				fmt.Fprintln(out, "Fallback site backup:", site.ID, site.Scope, site.SHA256)
 				host.PrintKept(out, site.Kept, site.KeptMore)
 				if offsite {
-					pushBackup(ctx, m, site.ID, out, errs)
+					pushBackup(ctx, m, site.ID, to, out, errs)
 				}
 			}
 		}
+		cleanCopies(ctx, run, offsite, errs)
 		return operationError(errs, err)
 	}
 	fmt.Fprintf(out, "Backup: %s\nScope: %s\nCompleted: %s\nBytes: %d\nSHA256: %s\n", r.ID, r.Scope, r.Completed.Format(time.RFC3339), r.Size, r.SHA256)
 	host.PrintKept(out, r.Kept, r.KeptMore)
 	keepScheduled(ctx, run, out, errs)
+	code := 0
 	if offsite {
-		return pushBackup(ctx, m, r.ID, out, errs)
+		code = pushBackup(ctx, m, r.ID, to, out, errs)
 	}
-	return 0
+	cleanCopies(ctx, run, offsite, errs)
+	return code
+}
+
+func cleanCopies(ctx context.Context, run host.ScheduledRun, offsite bool, errs io.Writer) {
+	if !offsite {
+		return
+	}
+	if err := run.Clean(ctx); err != nil {
+		fmt.Fprintln(errs, "Old copies at the destination stay:", err)
+	}
 }
 
 // keepScheduled never fails the run, because its backup is complete.
@@ -250,14 +286,14 @@ func showSchedule(out io.Writer, id string, set management.ScheduleSettings, off
 	} else {
 		fmt.Fprintf(out, "Keep: %d days, at least the newest two. Only backups made by this schedule are deleted.\n", set.Retention)
 		if offsite {
-			fmt.Fprintln(out, "Off-site copies are not deleted. Set an expiry rule at your provider.")
+			fmt.Fprintln(out, "How long copies stay at a destination is a setting of the destination. Nothing is deleted at the one of offsite.json.")
 		}
 	}
 	fmt.Fprintln(out, "If a run was missed, it can start now.")
 }
 
-func pushBackup(ctx context.Context, m host.SiteManager, id string, out, errs io.Writer) int {
-	if err := m.PushBackup(ctx, id); err != nil {
+func pushBackup(ctx context.Context, m host.SiteManager, id, to string, out, errs io.Writer) int {
+	if err := m.PushBackup(ctx, id, to); err != nil {
 		return operationError(errs, fmt.Errorf("off-site copy incomplete, retry keelstead backup push %s: %w", id, err))
 	}
 	fmt.Fprintln(out, "Verified off-site archive and receipt:", id)

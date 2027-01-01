@@ -486,6 +486,18 @@ Subsequent runs verify the local key against an encrypted server ID. If the key 
 
 Keep [storage credentials](BACKUP-RECOVERY.md#off-site-storage) outside archives, application settings, service arguments and source control. Use a separate collection per host with read and create permissions. Enforce retention and prevent overwrite and deletion at the destination. Keep the age identity, protected key export and an independent record of archive IDs and checksums outside that collection. A writer with the public age recipient can produce new encrypted files. Matching a receipt from the same storage account alone cannot establish who created an archive.
 
+### Access to destinations
+
+**New in v0.8.1.** A [destination](BACKUP-RECOVERY.md#destinations) has an access key or a password at another provider.
+
+- It is encrypted in the inventory with the key of the server, like other secrets. It is never in a log, a job, the activity list or an answer of the dashboard.
+- Adding, changing and removing need the operator password, and the code while two-factor login is on. Only an administrator can do it. The answer never says which of the two was wrong.
+- The saved access is used again only for the same type, endpoint or address, server, port and user. For anything else it must be entered again.
+- HTTPS is required and certificates are checked. Redirects are refused, so the access never goes to another host.
+- An administrator may choose an address in the own network, such as a NAS. Keelstead connects to it as root's agent. So whoever is an administrator can learn whether something answers at such an address.
+- The public key for SFTP comes from the key of this server. It is the same after a recovery with that key.
+- With a period, the saved access can delete. Somebody who takes over the server can then delete the copies too. Choose **Always** and an access without this right, or a lock at the provider, if that matters to you.
+
 ### Recovery drill
 
 Keep the matching age identity on the operator machine. Place a verified, consistent SQLite snapshot in a private directory on an isolated machine, owned by the verifying user with mode `0600`. Use the key version from the manifest. For a retained v1 export, run on the operator machine

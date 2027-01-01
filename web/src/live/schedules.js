@@ -3,36 +3,40 @@
 import { reactive, watch } from 'vue'
 import { validID } from '../api'
 import { upgradeNote } from '../siteMessages'
+import { fileDestination, placeChoice } from '../storage'
 
 const needs = 35
-const offsite = 'Local + off-site'
+const local = 'Local'
 const states = { active: 'Active', attention: 'Needs attention', failed: 'Last run failed', disabled: 'Off' }
 
 // What the list of backups says about the schedule, for the form and the page.
-export function scheduleView({ schedule: x, scheduleStats: stats, scheduleUpgrade: command }) {
+export function scheduleView({ schedule: x, scheduleStats: stats, scheduleUpgrade: command, destinations = [] }) {
   const known = !!x?.settings?.frequency
+  const to = destinations.find((d) => d.id === (x?.destinationId || fileDestination))?.name || 'Off-site'
   return {
+    // A schedule can still name a place that is not there any more.
+    places: destinations, destinations: [...new Set([local, ...destinations.map((d) => d.name), ...(x?.offsite ? [to] : [])])],
     loading: false, readError: '', stats, locked: upgradeNote(command, needs), lockCommand: command || '',
     saved: known ? { frequency: x.settings.frequency, time: x.settings.time, minute: x.settings.minute, weekday: x.settings.weekday || 'Monday',
-      retention: x.settings.retention, destination: x.offsite ? offsite : 'Local', status: x.settings.enabled ? 'Enabled' : 'Disabled' } : null,
+      retention: x.settings.retention, destination: x.offsite ? to : local, status: x.settings.enabled ? 'Enabled' : 'Disabled' } : null,
     state: x ? states[x.health] : '', note: x?.healthText || '',
     next: x?.next || '', last: x?.last ? x.last.slice(0, 16).replace('T', ' ') + ' UTC' : ''
   }
 }
-export function scheduleChoice(form) {
+export function scheduleChoice(form, places) {
   const { frequency, time, minute, weekday, retention, destination, status } = form
   return { schedule: { frequency, ...(frequency === 'Hourly' ? { minute } : { time }), ...(frequency === 'Weekly' && { weekday }), retention, enabled: status === 'Enabled' },
-    mode: destination === 'Local' ? 'local' : 'offsite' }
+    ...placeChoice(places, destination) }
 }
 
 function model({ change, use, scope, target, prefix }) {
   const m = reactive({
-    loading: true, readError: '', scope, destinations: ['Local', offsite], saved: null, stats: null, locked: '', lockCommand: '',
+    loading: true, readError: '', scope, destinations: [local], places: [], saved: null, stats: null, locked: '', lockCommand: '',
     state: '', note: '', next: '', last: '', busy: false, error: '', done: '',
     reset() { if (!m.busy) use(m); m.error = m.done = '' },
     async save({ remove, password, ...form }) {
       if (m.busy) return
-      await change(target(), m, { action: prefix + (remove ? 'unschedule' : 'schedule'), selection: remove ? {} : scheduleChoice(form), password,
+      await change(target(), m, { action: prefix + (remove ? 'unschedule' : 'schedule'), selection: remove ? {} : scheduleChoice(form, m.places), password,
         done: remove ? 'Schedule removed.' : 'Schedule saved.' })
     }
   })

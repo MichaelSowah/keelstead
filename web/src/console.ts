@@ -766,6 +766,19 @@ export function useConsole(options: { allSites?: boolean; accepted?: (id: string
       throw error
     }
   }
+  // Destinations, limits and the details of the server. The form that asked says
+  // what is wrong. Only the end of the session closes the page.
+  async function storageRequest(path: string, signal: AbortSignal, body?: object) {
+    if (!session.value || !proof) throw new Failure(401)
+    try {
+      const result = await request<any>('server/' + path, signal, body && { proof, action: { body } })
+      signal.throwIfAborted()
+      return result
+    } catch (error) {
+      if (!signal.aborted && error instanceof Failure && [401, 403].includes(error.status) && !formAnswer(error, path)) lookupFailure(error)
+      throw error
+    }
+  }
   async function twoFactorRequest(step: 'enroll'|'confirm'|'off', signal: AbortSignal, body: object) {
     if (!session.value || !proof) throw new Failure(401)
     const path = 'two-factor/' + step
@@ -817,6 +830,6 @@ export function useConsole(options: { allSites?: boolean; accepted?: (id: string
       return await request('audit/export'+(step?'/'+step:''),signal,{proof,action:{body,key}})
     }catch(e){if(!signal.aborted)lookupFailure(e);throw e}
   }
-  return { account, accessChanged, firstAccount, emailLogin, email, claim, accountRequest, chooseAudit, refusedField, code, twoFactor, warning, refused, serverTime, twoFactorRequest, readTwoFactor, auditRequest, applicationRequest, filesRequest, diskRequest, ciRequest, toolRequest, backup, confirmBackup, lookupFailure, session, canLogin, password, expires, login, logout, menu, refresh, notice, busy,
+  return { account, accessChanged, firstAccount, emailLogin, email, claim, accountRequest, chooseAudit, refusedField, code, twoFactor, warning, refused, serverTime, twoFactorRequest, readTwoFactor, auditRequest, applicationRequest, filesRequest, diskRequest, ciRequest, toolRequest, storageRequest, backup, confirmBackup, lookupFailure, session, canLogin, password, expires, login, logout, menu, refresh, notice, busy,
     page, pageMigrations, moreSites, site, releases, recent, domains, databases, backupList, settings, staging, server, metricHistory, services, serverBackups, storage, audit, serverSettings, range, chooseRange, job, jobs, view, chooseView, pageJobs, jobCursors, jobSize, cursors, cooldown, now, paused, idle, used }
 }

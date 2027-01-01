@@ -193,7 +193,7 @@ async function run(browser,width,colorScheme){
   if(!group||group==='server'){
     await nav('server/security/firewall')
     await p.getByRole('switch',{name:'Firewall'}).click()
-    await see('Everything else closes.')
+    await see('Everything else closes, except ports of containers that you started yourself.')
     await see(/File transfer 2222/)
     await input('password','sample')
     await press('Turn on')

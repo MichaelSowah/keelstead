@@ -207,8 +207,8 @@ func ownAudit(all, own string) string {
 	return "(" + all + " OR target IN (SELECT value FROM json_each(" + own + ")))"
 }
 
-// personEvents are about an account and not about a site.
-var personEvents = regexp.MustCompile(`^(account|operator|sessions|two_factor)\.`)
+// personEvents are about an account or a destination and not about a site.
+var personEvents = regexp.MustCompile(`^(account|operator|sessions|two_factor|destination)\.`)
 
 // auditFilter asks for the events of one actor and one site or copy.
 type auditFilter struct{ actor, site string }

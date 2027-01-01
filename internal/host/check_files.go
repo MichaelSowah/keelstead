@@ -92,6 +92,9 @@ func (r *checkRun) unpack(ctx context.Context) error {
 		if err := roomFor(ctx, filepath.Dir(r.dir), need*copies); err != nil {
 			return nil, err
 		}
+		if err := r.room(ctx, p.Bytes); err != nil {
+			return nil, err
+		}
 		if draft, err = tree.Begin(r.m.host.treeRoot()); err != nil {
 			return nil, err
 		}
@@ -232,6 +235,9 @@ func (r *checkRun) reuse(ctx context.Context) error {
 		return err
 	}
 	if err = roomFor(ctx, filepath.Dir(r.dir), 2*(list.Bytes+int64(len(list.Entries))*fileCost)); err != nil {
+		return err
+	}
+	if err = r.room(ctx, list.Bytes); err != nil {
 		return err
 	}
 	draft, err := tree.Begin(root)

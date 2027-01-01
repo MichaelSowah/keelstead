@@ -92,7 +92,7 @@ func (l *scheduleLab) save(calendar string, keep int) {
 		kind = "weekly"
 	}
 	must(l.T, l.withInventory(true, func(db *inventory.Store, _ inventory.Server) (err error) {
-		l.row, err = db.SaveBackupSchedule(rowSite(l.r.Scope), kind, keep)
+		l.row, err = db.SaveBackupSchedule(rowSite(l.r.Scope), kind, keep, "")
 		return
 	}))
 }

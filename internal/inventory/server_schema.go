@@ -32,7 +32,9 @@ const diskAlert = "'00000000-0000-4000-8000-000000000080','disk',80,1,1"
 // destinations are the places for backups outside this server. settings has no
 // secret. A period deletes only what remote_copies lists. schedule_id is the
 // schedule that made the copy, or empty for a backup somebody sent by hand.
-// Copies go through leaving, so that a deletion cut off halfway can go on.
+// scope is the site in the backup, because each has its own newest two. upload
+// is the number of an upload in parts, so that one cut off by a crash can be
+// ended. Copies go through leaving, so that a deletion cut off halfway can go on.
 //
 // message_services is at most one email service and one Slack channel. Every
 // kind of event is reported unless it is in muted_events.
@@ -77,8 +79,10 @@ CREATE TABLE remote_copies(
  destination_id TEXT NOT NULL REFERENCES destinations(id),
  backup_id TEXT NOT NULL CHECK(length(backup_id) BETWEEN 1 AND 64),
  schedule_id TEXT NOT NULL DEFAULT '' CHECK(length(schedule_id) IN (0,36)),
+ scope TEXT NOT NULL DEFAULT 'host' CHECK(scope='host' OR length(scope)=36),
  size INTEGER NOT NULL CHECK(size>=0),
  state TEXT NOT NULL CHECK(state IN ('sending','kept','leaving')),
+ upload TEXT NOT NULL DEFAULT '' CHECK(length(upload)<=2048),
  sent_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
  PRIMARY KEY(destination_id,backup_id)
 ) STRICT;

@@ -405,6 +405,9 @@ func (d siteDisk) change(ctx context.Context, verb string, in management.DiskInp
 	default:
 		err = agent.Refusal("invalid")
 	}
+	if err == nil && slices.Contains([]string{management.DiskDelete, management.DiskEmpty, management.DiskFinish}, verb) {
+		d.spaceOld(d.site.ID)
+	}
 	return out, err
 }
 

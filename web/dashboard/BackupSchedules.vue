@@ -194,7 +194,7 @@ function send(e) {
             </p>
             </template>
             <p>Only backups of this schedule are deleted. The newest two that passed a check always stay.</p>
-            <p v-if="d.destination?.startsWith('Local + ')">
+            <p v-if="d.destination==='Off-site'">
               Copies there are not deleted. Set an expiry rule at your provider.
             </p>
             <p v-if="d.status === 'Enabled' && nextRun(d)">Next run {{ scheduleStamp(nextRun(d)) }}.</p>

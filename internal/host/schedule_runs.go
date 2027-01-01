@@ -4,6 +4,7 @@
 package host
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -16,6 +17,7 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/keelstead/keelstead/internal/backup"
+	"github.com/keelstead/keelstead/internal/destination"
 	"github.com/keelstead/keelstead/internal/inventory"
 	"github.com/keelstead/keelstead/internal/management"
 )
@@ -31,6 +33,17 @@ const (
 	skippedState  = "skipped"
 	retentionKind = "retention"
 )
+
+// copyProblems are sentences for the page. Every code of the package destination
+// has one.
+var copyProblems = func() map[string]string {
+	all := map[string]string{}
+	for _, code := range destination.Reasons() {
+		text := destination.Reason(code).Error()
+		all[code] = strings.ToUpper(text[:1]) + text[1:] + "."
+	}
+	return all
+}()
 
 // ScheduledRun is what a schedule does around its backup.
 type ScheduledRun struct {
@@ -89,6 +102,15 @@ func (e retainError) reason() string {
 		return keptDamaged
 	}
 	return notRetained
+}
+
+// Clean deletes the old copies at the destination of the schedule. It comes after
+// the transfer, whether that worked or not.
+func (r ScheduledRun) Clean(ctx context.Context) error {
+	if ready, err := r.ready(); err != nil || !ready {
+		return err
+	}
+	return r.m.cleanCopies(ctx, r.scope, time.Now())
 }
 
 // End names the runs that did not start because this one still ran, and forgets
@@ -162,7 +184,7 @@ func (m SiteManager) trimAttempts(scope string, now time.Time) error {
 		default:
 			continue
 		}
-		key := a.Kind + "/" + a.Scope
+		key := a.Kind + "/" + a.Scope + "/" + a.Destination
 		if seen[key]++; seen[key] <= limit {
 			continue
 		}
@@ -187,7 +209,8 @@ func backupAge(set management.ScheduleSettings) time.Duration {
 // scheduleRecord is what the attempts say about one schedule.
 type scheduleRecord struct {
 	last, retention, skipped *Attempt
-	copyFailed               bool
+	// copyFailed is the reason why the last copy did not arrive.
+	copyFailed string
 }
 
 func recordOf(history []Attempt, scope string) (r scheduleRecord) {
@@ -210,7 +233,9 @@ func recordOf(history []Attempt, scope string) (r scheduleRecord) {
 	}
 	for _, a := range history {
 		if a.Kind == "offsite" && a.Scope == r.last.Archive {
-			r.copyFailed = a.State == "failed"
+			if a.State == "failed" {
+				r.copyFailed = cmp.Or(a.Reason, "other")
+			}
 			break
 		}
 	}
@@ -234,12 +259,14 @@ func (r scheduleRecord) health(set management.ScheduleSettings, since, now time.
 			why = "Not saved: " + strings.Join(r.last.Skipped, ", ") + "."
 		}
 		return management.ScheduleFailed, strings.TrimSpace("The run on " + at(r.last) + " failed. " + why)
-	case r.copyFailed:
-		return management.ScheduleFailed, "The backup on " + at(r.last) + " is complete here, but its copy to the other place failed."
+	case r.copyFailed != "":
+		return management.ScheduleFailed, strings.TrimSpace("The backup on " + at(r.last) + " is complete here, but its copy to the other place failed. " + copyProblems[r.copyFailed])
 	case serviceFailed:
 		return management.ScheduleFailed, "The last run ended with an error."
 	case r.retention != nil && r.retention.Reason == keptDamaged:
 		return management.ScheduleAttention, "No old backup was deleted, because one of the newest two failed its check."
+	case r.retention != nil && r.retention.Destination != "":
+		return management.ScheduleAttention, strings.TrimSpace("Old copies at the other place could not be deleted on " + at(r.retention) + ". " + copyProblems[r.retention.Reason])
 	case r.retention != nil:
 		return management.ScheduleAttention, "Old backups could not be deleted on " + at(r.retention) + "."
 	case !since.IsZero() && now.Sub(since) > backupAge(set):

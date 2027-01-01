@@ -20,17 +20,17 @@ func TestBackupSchedules(t *testing.T) {
 			t.Fatal(got, err)
 		}
 	}
-	server, err := s.SaveBackupSchedule("", "hourly", 7)
+	server, err := s.SaveBackupSchedule("", "hourly", 7, "")
 	workerCheck(t, err)
-	first, err := s.SaveBackupSchedule(a.ID, "daily", 0)
+	first, err := s.SaveBackupSchedule(a.ID, "daily", 0, "")
 	workerCheck(t, err)
 	if server.ID == first.ID || !canonicalID(first.ID) || first.Keep != 0 {
 		t.Fatal(server, first)
 	}
 	// A change keeps the ID, and with it the backups.
-	changed, err := s.SaveBackupSchedule(a.ID, "weekly", 90)
+	changed, err := s.SaveBackupSchedule(a.ID, "weekly", 90, "")
 	workerCheck(t, err)
-	if changed != (BackupSchedule{first.ID, "weekly", 90}) {
+	if changed != (BackupSchedule{first.ID, "weekly", 90, ""}) {
 		t.Fatal(changed)
 	}
 	all, err := s.BackupSchedules()
@@ -41,7 +41,7 @@ func TestBackupSchedules(t *testing.T) {
 	// One that is made again owns nothing of the one before.
 	workerCheck(t, s.RemoveBackupSchedule(a.ID))
 	workerCheck(t, s.RemoveBackupSchedule(b.ID))
-	again, err := s.SaveBackupSchedule(a.ID, "daily", 7)
+	again, err := s.SaveBackupSchedule(a.ID, "daily", 7, "")
 	workerCheck(t, err)
 	if again.ID == first.ID {
 		t.Fatal("the old ID came back")
@@ -53,7 +53,7 @@ func TestBackupSchedules(t *testing.T) {
 		site, kind string
 		keep       int
 	}{{a.ID, "monthly", 0}, {a.ID, "daily", 1}, {uuid.NewString(), "daily", 7}} {
-		if _, err := s.SaveBackupSchedule(bad.site, bad.kind, bad.keep); err == nil {
+		if _, err := s.SaveBackupSchedule(bad.site, bad.kind, bad.keep, ""); err == nil {
 			t.Error("saved", bad)
 		}
 	}
@@ -68,7 +68,7 @@ func TestBackupSchedulesBefore35(t *testing.T) {
 		t.Fatal(got, err)
 	}
 	workerCheck(t, s.RemoveBackupSchedule(a.ID))
-	if _, err := s.SaveBackupSchedule(a.ID, "daily", 0); err == nil || !strings.Contains(err.Error(), "--to=35") {
+	if _, err := s.SaveBackupSchedule(a.ID, "daily", 0, ""); err == nil || !strings.Contains(err.Error(), "--to=35") {
 		t.Fatal(err)
 	}
 }

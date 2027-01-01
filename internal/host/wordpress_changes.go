@@ -505,6 +505,9 @@ func (r *checkRun) copyVersion(ctx context.Context, draft *tree.Draft, now wordp
 	if err = roomFor(ctx, filepath.Dir(r.dir), base.Bytes+int64(len(base.Entries))*fileCost); err != nil {
 		return err
 	}
+	if err = r.room(ctx, base.Bytes); err != nil {
+		return err
+	}
 	collect := now.Mode == wordpress.Standard && r.rec.Mode == wordpress.Managed
 	core, gone := false, []string{}
 	for i := range list {

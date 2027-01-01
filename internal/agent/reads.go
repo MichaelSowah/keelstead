@@ -87,7 +87,7 @@ func (a *authenticator) read(ctx context.Context, r management.Request) (managem
 	// The catalogue validates its own scope, keep count and cursor.
 	history := r.Action == "server_history"
 	accounts := r.Action == management.AccountRead || r.Action == management.TeamRead || r.Action == management.TeamResources
-	bare := accounts || r.Action == "access" || r.Action == "credentials" || r.Action == "recent_releases" || r.Action == "server" || r.Action == "services" || r.Action == "server_backups" || r.Action == "storage" || r.Action == "audit" || r.Action == "server_settings" || r.Action == management.CIKeysRead || r.Action == management.CloudflareRead || r.Action == management.FirewallRead || r.Action == management.PanelRead || history
+	bare := accounts || r.Action == "access" || r.Action == "credentials" || r.Action == "recent_releases" || r.Action == "server" || r.Action == "services" || r.Action == "server_backups" || r.Action == "storage" || r.Action == "audit" || r.Action == "server_settings" || r.Action == management.CIKeysRead || r.Action == management.CloudflareRead || r.Action == management.FirewallRead || r.Action == management.PanelRead || management.StorageRead(r.Action) || history
 	logs := r.Action == "logs"
 	if len(r.Password) != 0 || !catalogue && (!list && !logs && r.Cursor != "" || (list || bare) && r.Target != "" ||
 		(r.Action != "staging" && r.Action != "processes" && r.Action != "settings" && r.Action != "audit" && (r.Action == "jobs" || history || logs || r.Action == "cron_runs") != (r.View != "")) ||
@@ -264,6 +264,8 @@ func (a *authenticator) read(ctx context.Context, r management.Request) (managem
 			list.Items = []management.SavedCredential{}
 		}
 		res.Registries = &list
+	case management.DestinationsRead, management.DiskLimitsRead:
+		res, err = a.storageRead(ctx, actor, r)
 	case "server_settings":
 		var settings management.ServerSettings
 		settings, err = reader.ManagementServerSettings(ctx)
@@ -578,7 +580,7 @@ func (q *Queue) managementJob(ctx context.Context, reader managementReader, v vi
 				}
 			case "access_exists", "token_refused", "pending_approval", "rate_limited", "github_unreachable", "prepared_changed":
 				out.ResultCode = reason
-			case "ready_to_continue", "transfer_failed", "verification_failed", "backup_failed", "partial_backup", "database_incomplete", "retirement_pending", "domain_taken", "stale_plan", "image_pull_failed", "readiness_failed", "capacity", "storage", "start_failed", "settings_limit", "drain_pending", "worker_drain_pending", "network_capacity", "definition_missing", "php_missing", "artisan_missing", "image_unverified", "managed_setting", "setting_conflict", "draft_expired", "port_reserved", "port_range_overlap", "unavailable", "files_changing",
+			case "ready_to_continue", CopyFailed, "transfer_failed", "verification_failed", "backup_failed", "partial_backup", "database_incomplete", "retirement_pending", "domain_taken", "stale_plan", "image_pull_failed", "readiness_failed", "capacity", "storage", "start_failed", "settings_limit", "drain_pending", "worker_drain_pending", "network_capacity", "definition_missing", "php_missing", "artisan_missing", "image_unverified", "managed_setting", "setting_conflict", "draft_expired", "port_reserved", "port_range_overlap", "unavailable", "files_changing",
 				"migration_failed", "migration_target", "database_not_empty", "switch_failed", "schedule_failed", "setup_interrupted", "setup_upgrade", "site_stopped", "candidate_pending", "removal_pending", "pdo_pgsql_missing", "php_unsupported",
 				"publish_failed", "https_failed", "dns_missing", "dns_unavailable", "settings_pending", "setup_pending",
 				"restart_failed", "checks_failed", "upgrade_required", "deployment_required", "user_incomplete", "user_limit", "name_taken", "name_reserved", "database_upgrade", "engine_missing", "mysql_driver_missing",

@@ -19,6 +19,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/keelstead/keelstead/internal/backup"
 	"github.com/keelstead/keelstead/internal/database"
+	"github.com/keelstead/keelstead/internal/destination"
 	"github.com/keelstead/keelstead/internal/inventory"
 	"github.com/keelstead/keelstead/internal/management"
 	"github.com/keelstead/keelstead/internal/site"
@@ -40,10 +41,13 @@ type Attempt struct {
 	Reason string `json:",omitempty"`
 	// Blame is the site, with its kept folder or its uploads, that had more than
 	// there was room for.
-	Blame                           string `json:",omitempty"`
-	RequestID                       string `json:",omitempty"`
-	RetryOf                         string `json:",omitempty"`
-	Schedule                        string `json:",omitempty"`
+	Blame     string `json:",omitempty"`
+	RequestID string `json:",omitempty"`
+	RetryOf   string `json:",omitempty"`
+	Schedule  string `json:",omitempty"`
+	// Destination is the saved one that a copy goes to, and empty for the one of
+	// offsite.json.
+	Destination                     string `json:",omitempty"`
 	ID, Kind, Scope, State, Archive string
 	Started, Finished               time.Time
 	Skipped                         []string
@@ -88,11 +92,14 @@ func (m SiteManager) trackAttempt(a Attempt, run func() (Receipt, error)) (r Rec
 	a.Archive = r.ID
 	if err != nil {
 		a.State = "failed"
+		var copied destination.Reason
 		switch {
 		case storageError(err):
 			a.Reason = "storage"
 		case errors.Is(err, errStaleBinding), errors.Is(err, site.ErrMissing):
 			a.Reason = "stale_target"
+		case errors.As(err, &copied):
+			a.Reason = string(copied)
 		default:
 			a.Reason = "other"
 		}
@@ -100,7 +107,7 @@ func (m SiteManager) trackAttempt(a Attempt, run func() (Receipt, error)) (r Rec
 		if errors.As(err, &kept) {
 			a.Reason = kept.reason()
 		}
-		if !errors.Is(err, database.ErrDumpCleanup) && (errors.Is(err, errYield) || errors.Is(err, context.Canceled)) {
+		if copied == "" && !errors.Is(err, database.ErrDumpCleanup) && (errors.Is(err, errYield) || errors.Is(err, context.Canceled)) {
 			a.State, a.Reason = "cancelled", "cancelled"
 		}
 		var b *backup.Blame
@@ -164,7 +171,9 @@ func (m SiteManager) BackupHistory() ([]Attempt, error) {
 		switch a.Reason {
 		case "", "storage", "stale_target", "cancelled", "other", stillRunning, keptDamaged, notRetained:
 		default:
-			a.Reason = "other"
+			if !slices.Contains(copyReasons, a.Reason) {
+				a.Reason = "other"
+			}
 		}
 
 		history = append(history, a)

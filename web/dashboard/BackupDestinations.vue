@@ -130,7 +130,7 @@ async function submit(e){
           <td data-label="Address">{{r.Address||'—'}}</td><td data-label="Keep copies">{{r.keep||'—'}}</td>
           <td data-label="Last copy">{{r.last?localTime(r.last):'Never'}}</td><td data-label="Status">{{r.Status}}</td>
           <td class="actions"><div class="row wrap">
-            <UButton v-for="op in ['Edit','Test','Back up now','Remove']" class="link" variant="link" :disabled="disabled||op==='Remove'&&!!model.inUse(r.Name)" @click="open(op,r)">{{op}}</UButton>
+            <UButton v-for="op in ['Edit','Test','Back up now','Remove']" class="link" variant="link" :disabled="disabled||r.fixed&&['Edit','Remove'].includes(op)||op==='Remove'&&!!model.inUse(r.Name)" :title="r.fixed&&['Edit','Remove'].includes(op)?'Change /etc/keelstead/offsite.json on the server.':undefined" @click="open(op,r)">{{op}}</UButton>
           </div><small v-if="model?.inUse(r.Name)">Schedules · {{model.inUse(r.Name)}}</small></td>
         </tr></tbody>
       </table>

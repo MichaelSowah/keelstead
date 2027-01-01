@@ -14,6 +14,7 @@ import { folderName, folderProblem, folderReview, upgradeCommand } from '../fold
 import { typeIndex } from '../../dashboard/data.js'
 import { needs } from '../update'
 import { siteMessages } from '../siteMessages'
+import { onlyHere, placeChoice } from '../storage'
 import { errors } from './refusals.js'
 import { codeRows } from '../files'
 import { retireText } from '../keptFiles'
@@ -132,7 +133,11 @@ const verifyOnly = archive && verb.endsWith('-verify')
 // Only the server knows what a review asks for.
 const asks = computed(() => review.value ? needs(review.value.requires) : null)
 const editable = runtimeEdit || chooseOrigin || ['stage-prepare', 'launch', 'memory', 'approve-origin', 'approve-repository', 'activate'].includes(action)
-const transferNote = 'The server sends the encrypted archive and an unencrypted metadata receipt to the configured destination. It reads both back to verify them. Local sets remain available if sending fails.'
+// Where a copy goes. Only a backup can also stay here.
+const remotes = archive && !verifyOnly ? (model.places || []).map((d) => d.name) : []
+const choosable = verb === 'host-backup' ? [onlyHere, ...remotes] : remotes
+const place = ref(verb === 'host-backup' && !model.offsite ? onlyHere : remotes[0] || '')
+const transferNote = 'The server sends the encrypted archive and an unencrypted metadata receipt to the destination. It reads both back to verify them. Local sets remain available if sending fails.'
 const stops = site.type === 3 && !!site.ops?.docker?.stopFirst
 const advice = {
   'copy-uploads':'Stop production in Keelstead before copying. It stays stopped until you start it again. Keelstead blocks managed writers. A host administrator can still change files directly. A detected change stops the copy. Database masking does not sanitize uploaded files.',
@@ -166,7 +171,10 @@ const advice = {
 }
 const input = computed(() => {
   const f=fields.value
-  if (archive) return archive.archiveId ? {archiveId:archive.archiveId} : verb==='host-backup' ? {mode:model.offsite?'offsite':'local'} : {}
+  if (archive) {
+    const { mode, ...to } = verifyOnly ? {} : placeChoice(model.places, place.value)
+    return { ...(archive.archiveId && { archiveId: archive.archiveId }), ...(verb === 'host-backup' && { mode }), ...to }
+  }
   switch (action) {
     case 'worker-scale':return {group:f.group,replicas:Number(f.replicas)}
     case 'worker-disable':return {group:f.group}
@@ -397,7 +405,10 @@ onUnmounted(() => { password.value = ''; controller.abort() })
     <p v-if="policy && !manual" class="caution">Turning the dashboard off, resetting your password or revoking access stops the timer. A failed or cancelled change stops the previous timer too. Deployments and promotion keep the same deadline.</p>
     <p v-if="stage && !retiring">Private staging · {{ site.name }}. Changes here do not update production settings.</p>
     <p :class="{ caution: ['approve-repository', 'stop'].includes(action) }">{{ advice[action] }}</p>
-    <p v-if="archive && !verifyOnly && (verb!=='host-backup' || model.offsite)" class="caution">{{ transferNote }} {{ verb==='host-backup' ? 'This includes any fallback sets.' : '' }}</p>
+    <p v-if="archive && !verifyOnly && (verb!=='host-backup' || place!==onlyHere)" class="caution">{{ transferNote }} {{ verb==='host-backup' ? 'This includes any fallback sets.' : '' }}</p>
+    <label v-if="choosable.length && !review">Destination
+      <USelect v-model="place" aria-label="Destination" class="ksSelect" :items="choosable" :ui="{ content: 'ksChoices' }"/>
+    </label>
     <template v-if="!review && !listed">
       <RuntimeFields v-if="runtimeEdit" :verb="verb" :fields="fields" :runtime="runtime"/>
       <small v-if="invalidRuntime" role="status">{{ invalidRuntime }}</small>
