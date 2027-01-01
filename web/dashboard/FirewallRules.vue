@@ -35,7 +35,7 @@ async function save(e){
         <template v-if="action==='Turn on'">
           <strong>These stay open:</strong>
           <p>Web 80 and 443 · SSH {{model.ssh}}<template v-if="model.transfer"> · File transfer {{model.transfer}}</template></p>
-          <p>Everything else closes.</p>
+          <p>Everything else closes, except ports of containers that you started yourself.</p>
           <div v-for="item in model.listeners" class="between wrap">
             <span>{{item.name}} · {{item.port}}</span>
             <label class="inlineChoice"><input type="checkbox" v-model="allowed" :value="item.port"/> Allow</label>

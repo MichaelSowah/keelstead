@@ -20,6 +20,7 @@ async function submit(payload, failed, manual = false) {
     :key="curr.id"
     :model="curr.ci" :type="curr.type"
     :sample="!s.live"
+    :address-locked="s.rights?.server===false"
     :switch-first="s.ci.focus"
     :generate="s.ci.generate"
     @close="go('Deployments', curr)"

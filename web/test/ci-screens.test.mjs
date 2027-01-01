@@ -138,3 +138,11 @@ test('a static site says which files a push removes', async () => {
   assert((await setup({ outputFolder: 'dist' })).includes(text))
   assert(!(await setup({})).includes(text))
 })
+
+test('only an administrator changes the address, which every site shows', async () => {
+  const fields = (html) => html.match(/<input id="ci(Host|Port)"[^>]*>/g).map((x) => / disabled/.test(x))
+  assert.deepEqual(fields(await setup()), [false, false])
+  const html = await page('/dashboard/CiSetup.vue', { model, generate: async () => null, addressLocked: true })
+  assert.deepEqual(fields(html), [true, true])
+  assert.match(html, /<small>Your role cannot do this\.<\/small>/)
+})
