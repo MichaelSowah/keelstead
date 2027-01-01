@@ -1,7 +1,16 @@
 import {reactive} from 'vue'
 import {pause,refused} from './notifications.js'
 export function panelAccess(validDomain){
+  const key='keelstead-review-panel-suggestion-dismissed'
+  let dismissed=false
+  try{dismissed=localStorage.getItem(key)==='1'}catch{ /* Storage unavailable. */ }
   const m=reactive({
+    dismissed,
+    get suggest(){return !this.on && !this.domain && !this.dismissed},
+    dismiss(){
+      m.dismissed=true
+      try{localStorage.setItem(key,'1')}catch{ /* Keep dismissed for this page. */ }
+    },
     command:'ssh -N -L 9443:127.0.0.1:9443 operator@server.example.com',
     on:false,domain:'',basic:false,networks:[],timeout:30,myAddress:'192.0.2.42',
     async save(action,fields){

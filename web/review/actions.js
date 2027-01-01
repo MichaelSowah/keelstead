@@ -38,6 +38,13 @@ export function reviewActions(ctx) {
   s.access=sampleAccess(s)
   s.notifications=notifications(s)
   s.panelAccess=panelAccess(validDomain)
+  s.endPanelStep = () => {
+    s.panelStep = false
+    if (location.hash === '#/panel-domain') {
+      history.replaceState(null, '', '#/sites')
+      route()
+    } else flow.create()
+  }
   s.accounts=sampleAccounts(s,{logout,record,go})
   s.legacyAccount=location.hash.startsWith('#/sign-in/legacy')
   s.runtime=reviewRuntime(s,activate)
@@ -74,6 +81,7 @@ export function reviewActions(ctx) {
     flow.variable = null
     flow.database = null
     const [, area, id, sub] = location.hash.split('/')
+    s.panelStep = area === 'panel-domain' && !s.login && s.rights?.server !== false
     s.accountOpen=area==='account'
     if (area === 'sign-in' || area === 'create-account') {
       flow.page = ''
@@ -260,7 +268,7 @@ export function reviewActions(ctx) {
     leaveAuth()
     expiry()
     route()
-    if (name) flow.create()
+    if (name) s.panelStep = true
   }
   let tick
   function cooldown(seconds) {
