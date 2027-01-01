@@ -6,9 +6,11 @@ package main
 import (
 	"bytes"
 	"context"
+	"database/sql"
 	"errors"
 	"io"
 	"os"
+	"regexp"
 	"slices"
 	"strings"
 	"testing"
@@ -109,6 +111,41 @@ func TestRemovalReport(t *testing.T) {
 	}
 }
 
+// The code comes only while there is no account, and needs no terminal.
+func TestSetupCodeCommand(t *testing.T) {
+	path := t.TempDir() + "/queue.db"
+	q, err := agent.Open(path, make([]byte, 32), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer q.Close()
+	run := func() (int, string, string) {
+		var out, errs bytes.Buffer
+		status := operatorWith([]string{"operator", "setup-code"}, &out, &errs, prompts{}, func() (*agent.Admin, func(), error) {
+			a, err := agent.OpenAdmin(path)
+			return a, func() { a.Close() }, err
+		})
+		return status, out.String(), errs.String()
+	}
+	status, first, _ := run()
+	if status != 0 || !regexp.MustCompile(`^Setup code [A-Z2-9]{4}-[A-Z2-9]{4}-[A-Z2-9]{4} \(valid for 30 minutes`).MatchString(first) {
+		t.Fatal(status, first)
+	}
+	if _, next, _ := run(); next == first {
+		t.Fatal("the same code again")
+	}
+	db, err := sql.Open("sqlite", path)
+	if err == nil {
+		_, err = db.Exec("INSERT INTO accounts(id,role,all_sites,salt,verifier) VALUES('fixture','administrator',1,zeroblob(16),zeroblob(32))")
+	}
+	if err = errors.Join(err, db.Close()); err != nil {
+		t.Fatal(err)
+	}
+	if status, out, errs := run(); status == 0 || out != "" || !strings.Contains(errs, "there is an account already") {
+		t.Fatal(status, out, errs)
+	}
+}
+
 // An email comes last and only where a command is about one person.
 func TestOperatorAction(t *testing.T) {
 	for _, tc := range []struct {
@@ -121,6 +158,8 @@ func TestOperatorAction(t *testing.T) {
 		{"operator reset a@example.com", "operator reset", "a@example.com", true},
 		{"operator revoke a@example.com", "operator revoke", "a@example.com", true},
 		{"operator two-factor --remove a@example.com", removeTwoFactor, "a@example.com", true},
+		{"operator setup-code", "operator setup-code", "", true},
+		{"operator setup-code a@example.com", "", "", false},
 		{"audit export", "audit export", "", true},
 		{"operator list a@example.com", "", "", false},
 		{"audit export a@example.com", "", "", false},

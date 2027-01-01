@@ -42,13 +42,14 @@ func (m SiteManager) ManagementKeptAccess(ctx context.Context) ([]management.Kep
 			return &out[len(out)-1]
 		}
 		for _, k := range keys {
-			if k.State != inventory.KeyRemoved {
+			if k.State == inventory.KeyActive || k.State == inventory.KeyWaiting {
 				to := of(k.SiteID)
 				to.CIKeys = append(to.CIKeys, cmp.Or(k.Name, sshkeys.Display(k.Fingerprint)))
 			}
 		}
 		for _, a := range accounts {
-			if to := of(a.Site); a.On {
+			if a.On {
+				to := of(a.Site)
 				to.SFTP = append(to.SFTP, a.Name)
 			}
 		}
