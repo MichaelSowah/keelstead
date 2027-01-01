@@ -16,6 +16,9 @@ import (
 type BackupSchedule struct {
 	ID, Kind string
 	Keep     int
+	// Destination is the saved one its copies go to. It is empty for a schedule
+	// without copies, and for one that uses offsite.json.
+	Destination string
 }
 
 // BackupSchedule returns the schedule of a site, or of the whole server for an
@@ -24,11 +27,23 @@ func (s *Store) BackupSchedule(site string) (out BackupSchedule, err error) {
 	if ready, e := s.ProtectionReady(); e != nil || !ready {
 		return out, e
 	}
-	err = s.db.QueryRow("SELECT id,kind,coalesce(keep_days,0) FROM backup_schedules WHERE coalesce(site_id,'')=?", site).Scan(&out.ID, &out.Kind, &out.Keep)
+	columns, e := s.scheduleColumns()
+	if e != nil {
+		return out, e
+	}
+	err = s.db.QueryRow("SELECT "+columns+" FROM backup_schedules b WHERE coalesce(site_id,'')=?", site).Scan(&out.ID, &out.Kind, &out.Keep, &out.Destination)
 	if errors.Is(err, sql.ErrNoRows) {
 		return BackupSchedule{}, nil
 	}
 	return out, err
+}
+
+func (s *Store) scheduleColumns() (string, error) {
+	ready, err := s.ServerReady()
+	if ready {
+		return "id,kind,coalesce(keep_days,0),coalesce((SELECT destination_id FROM schedule_destinations WHERE schedule_id=b.id),'')", err
+	}
+	return "id,kind,coalesce(keep_days,0),''", err
 }
 
 // BackupSchedules returns every schedule by its site. The one of the whole
@@ -38,7 +53,11 @@ func (s *Store) BackupSchedules() (map[string]BackupSchedule, error) {
 	if ready, err := s.ProtectionReady(); err != nil || !ready {
 		return out, err
 	}
-	rows, err := s.db.Query("SELECT coalesce(site_id,''),id,kind,coalesce(keep_days,0) FROM backup_schedules")
+	columns, err := s.scheduleColumns()
+	if err != nil {
+		return nil, err
+	}
+	rows, err := s.db.Query("SELECT coalesce(site_id,'')," + columns + " FROM backup_schedules b")
 	if err != nil {
 		return nil, err
 	}
@@ -46,7 +65,7 @@ func (s *Store) BackupSchedules() (map[string]BackupSchedule, error) {
 	for rows.Next() {
 		var site string
 		var b BackupSchedule
-		if err = rows.Scan(&site, &b.ID, &b.Kind, &b.Keep); err != nil {
+		if err = rows.Scan(&site, &b.ID, &b.Kind, &b.Keep, &b.Destination); err != nil {
 			return nil, err
 		}
 		out[site] = b
@@ -56,14 +75,35 @@ func (s *Store) BackupSchedules() (map[string]BackupSchedule, error) {
 
 // SaveBackupSchedule keeps the ID of a schedule that is there already, so the
 // backups it made still belong to it. A new one gets a new ID and owns none.
-func (s *Store) SaveBackupSchedule(site, kind string, keep int) (BackupSchedule, error) {
+func (s *Store) SaveBackupSchedule(site, kind string, keep int, destination string) (BackupSchedule, error) {
 	if ready, err := s.ProtectionReady(); err != nil {
 		return BackupSchedule{}, err
 	} else if !ready {
 		return BackupSchedule{}, s.TooOld(ErrProtectionSchema)
 	}
-	_, err := s.db.Exec(`INSERT INTO backup_schedules(id,site_id,kind,keep_days) VALUES(?1,nullif(?2,''),?3,nullif(?4,0))
+	ready, err := s.ServerReady()
+	if err != nil {
+		return BackupSchedule{}, err
+	}
+	if !ready && destination != "" {
+		return BackupSchedule{}, s.TooOld(ErrServerSchema)
+	}
+	tx, err := s.db.Begin()
+	if err != nil {
+		return BackupSchedule{}, err
+	}
+	defer tx.Rollback()
+	_, err = tx.Exec(`INSERT INTO backup_schedules(id,site_id,kind,keep_days) VALUES(?1,nullif(?2,''),?3,nullif(?4,0))
  ON CONFLICT(coalesce(site_id,'')) DO UPDATE SET kind=excluded.kind,keep_days=excluded.keep_days,changed_at=CURRENT_TIMESTAMP`, uuid.NewString(), site, kind, keep)
+	if err == nil && ready {
+		_, err = tx.Exec("DELETE FROM schedule_destinations WHERE schedule_id=(SELECT id FROM backup_schedules WHERE coalesce(site_id,'')=?)", site)
+	}
+	if err == nil && destination != "" {
+		_, err = tx.Exec("INSERT INTO schedule_destinations SELECT id,? FROM backup_schedules WHERE coalesce(site_id,'')=?", destination, site)
+	}
+	if err == nil {
+		err = tx.Commit()
+	}
 	if err != nil {
 		return BackupSchedule{}, err
 	}
