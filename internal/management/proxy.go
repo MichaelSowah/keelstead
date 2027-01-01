@@ -5,6 +5,7 @@ package management
 
 import (
 	"encoding/json"
+	"net/netip"
 	"reflect"
 	"slices"
 
@@ -57,8 +58,11 @@ const maxUpstream = 300
 // what this server uses itself.
 func (s Setup) validProxy() SetupError {
 	rest := s
-	rest.Type, rest.Access, rest.Domain, rest.Health, rest.Upstream, rest.KeepHost, rest.Follow, rest.Daily = "", "", "", "", "", nil, false, ""
+	rest.Type, rest.Access, rest.Domain, rest.Health, rest.Upstream, rest.Shown, rest.KeepHost, rest.Follow, rest.Daily = "", "", "", "", "", "", nil, false, ""
 	if !reflect.DeepEqual(rest, Setup{}) || s.Spec().Validate() != nil || !s.validAddress() || s.Daily != "" && !dailyTime(s.Daily) {
+		return badSetup
+	}
+	if _, err := netip.ParseAddrPort(s.Shown); s.Shown != "" && err != nil {
 		return badSetup
 	}
 	if s.Upstream == "" || len(s.Upstream) > maxUpstream {

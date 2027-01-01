@@ -22,9 +22,10 @@ func proxyForm(change map[string]any) []byte {
 
 func TestProxySetupForm(t *testing.T) {
 	for name, change := range map[string]map[string]any{
-		"public":   nil,
-		"private":  {"access": "private", "domain": "without", "address": "site-3f9a1c20.localhost", "dailyBackup": "02:00"},
-		"a choice": {"keepHost": false, "follow": true, "upstream": "https://api.example.com"},
+		"public":     nil,
+		"private":    {"access": "private", "domain": "without", "address": "site-3f9a1c20.localhost", "dailyBackup": "02:00"},
+		"a choice":   {"keepHost": false, "follow": true, "upstream": "https://api.example.com"},
+		"an address": {"upstream": "https://api.example.com", "upstreamAddress": "93.184.216.34:443"},
 	} {
 		in, ok := ParseDeployment("setup_preview", proxyForm(change))
 		if !ok || in.Setup.Upstream == "" || (in.Setup.KeepHost != nil) != (name == "a choice") {
@@ -38,6 +39,9 @@ func TestProxySetupForm(t *testing.T) {
 	for name, change := range map[string]map[string]any{
 		"no upstream":           {"upstream": "without"},
 		"an empty upstream":     {"upstream": ""},
+		"an empty address":      {"upstreamAddress": ""},
+		"a name as address":     {"upstreamAddress": "api.example.com:443"},
+		"an address, no port":   {"upstreamAddress": "93.184.216.34"},
 		"a long upstream":       {"upstream": "https://" + strings.Repeat("a", 300)},
 		"no health path":        {"healthPath": "without"},
 		"a health path outside": {"healthPath": "up"},
@@ -65,8 +69,8 @@ func TestProxySetupForm(t *testing.T) {
 	if e := SetupRefusal("setup_preview", proxyForm(map[string]any{"upstream": ""})); e != (SetupError{Code: "upstream_invalid", Field: "upstream"}) {
 		t.Error(e)
 	}
-	for _, field := range []string{"upstream", "follow", "keepHost"} {
-		if _, ok := ParseDeployment("setup_preview", setupForm(map[string]any{field: map[string]any{"upstream": "https://a.test", "follow": true, "keepHost": true}[field]})); ok {
+	for _, field := range []string{"upstream", "upstreamAddress", "follow", "keepHost"} {
+		if _, ok := ParseDeployment("setup_preview", setupForm(map[string]any{field: map[string]any{"upstream": "https://a.test", "upstreamAddress": "93.184.216.34:443", "follow": true, "keepHost": true}[field]})); ok {
 			t.Errorf("a PHP site with %s", field)
 		}
 	}

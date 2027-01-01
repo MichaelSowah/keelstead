@@ -111,7 +111,7 @@ export function setupRequest(f, given) {
   }
   const open = f.private ? { access: 'private', address: f.previewAddress.split(':')[0] } : { access: 'public', domain: f.domain }
   if (f.type === 4) return {
-    type: 'proxy', ...open, upstream: f.upstream.trim(), healthPath: f.health, follow: !!f.follow,
+    type: 'proxy', ...open, upstream: f.upstream.trim(), ...(given && { upstreamAddress: given }), healthPath: f.health, follow: !!f.follow,
     ...(f.customPreserve && { keepHost: !!f.preserve }), dailyBackup: f.daily ? '02:00' : ''
   }
   const laravel = isLaravel(f)

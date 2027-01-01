@@ -196,6 +196,19 @@ def forbidden(web):
     got = check(web, 'http://localhost:3000')[1]
     assert got['local'] and 'code' not in got, got
     ok('the check names a wrong certificate, a failing health page and a redirect')
+    # A name with two addresses, which DNS gives in another order each time.
+    names['twice.example.com'] = public(34, 35)
+    seen = {check(web, 'https://twice.example.com')[1]['address'] for _ in range(4) if names['twice.example.com'].reverse() is None}
+    assert len(seen) == 1, seen
+    form = {'type': 'proxy', 'domain': 'order.test', 'access': 'public', 'upstream': 'https://twice.example.com', 'healthPath': '/', 'follow': False, 'dailyBackup': ''}
+    for at in public(34, 35):
+        for _ in range(2):
+            names['twice.example.com'].reverse()
+            status, plan = web.call('POST', 'environments/setup/preview', {**form, 'upstreamAddress': at + ':443'})
+            assert status == 200 and plan['address'] == at + ':443', plan
+    status, plan = web.call('POST', 'environments/setup/preview', {**form, 'upstreamAddress': public(36)[0] + ':443'})
+    assert (status, plan['code'], plan['field']) == (409, 'upstream_address', 'upstream'), plan
+    ok('the address that the form showed is the one that is used, in whatever order DNS answers')
     # DNS says something else after the review.
     names['twice.example.com'] = public(34)
     form = {'type': 'proxy', 'domain': 'twice.test', 'access': 'public', 'upstream': 'https://twice.example.com', 'healthPath': '/', 'follow': False, 'dailyBackup': '02:00'}

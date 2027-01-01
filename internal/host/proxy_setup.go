@@ -5,6 +5,7 @@ package host
 
 import (
 	"context"
+	"slices"
 
 	"github.com/keelstead/keelstead/internal/agent"
 	"github.com/keelstead/keelstead/internal/inventory"
@@ -21,12 +22,22 @@ func (f plannedForm) forward(o site.Origin) site.Candidate {
 	return site.Candidate{Host: host}.Forwards(o, f.Health)
 }
 
-// reviewForward shows where a new proxy will send visitors. With a reviewed
-// plan, only the address of that plan counts, in whatever order DNS answers.
+// reviewForward shows where a new proxy will send visitors: to the address that
+// the form showed. Only a later try may take another one. With a reviewed plan,
+// only the address of that plan counts, in whatever order DNS answers.
 func (m SiteManager) reviewForward(ctx context.Context, db *inventory.Store, s site.Site, f plannedForm, p *management.DeploymentPlan, reviewed string, digest func(management.DeploymentPlan) string) error {
 	list, err := m.newUpstreams(ctx, db, s, f.Upstream)
 	if err != nil {
 		return site.InField(fieldUpstream, folderRefusal(err))
+	}
+	i := slices.IndexFunc(list, func(o site.Origin) bool { return sameAddress(o, f.Shown) })
+	switch {
+	case i >= 0:
+		list = first(list, list[i])
+	case f.Shown != "" && reviewed == "" && p.Action == "setup":
+		return site.InField(fieldUpstream, folderRefusal(site.OriginAddress))
+	default:
+		list = first(list, preferred(list, site.Origin{}))
 	}
 	if f.Follow && !list[0].CanFollow() {
 		return folderRefusal(site.OriginFollow)

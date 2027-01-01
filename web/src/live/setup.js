@@ -189,7 +189,7 @@ export function siteSetup({ s, c, go }) {
         // The form was filled in without the port and the folders of the image.
         if (f.type === 3 && !read) throw Object.assign(new Failure(409, 'image_read'), { told: 'The image was read just now. Check its port and kept folders, then create the site.' })
         const names = suppliedNames(f).filter((name) => !startsItself(f.type) || !givenNames(f.type).includes(name))
-        const selection = setupRequest(f, found.digest)
+        const selection = setupRequest(f, proxy ? approvedAddress : found.digest)
         if (newWordPress) selection.wordpress.password = adminPassword
         const set = selection.commandSet
         const texts = set ? [...(set.fileCommands || []), set.migration, ...set.commands].filter(Boolean).map((x) => x.text) : []
@@ -216,6 +216,8 @@ export function siteSetup({ s, c, go }) {
           f.previewAddress = await reserveAddress(c.applicationRequest, signal).catch(() => '')
           throw new Failure(e.status, 'address_expired')
         }
+        // DNS has other addresses now, so the form looks again and shows one.
+        if (e.code === 'upstream_address') upstream.again()
         // These files of WordPress are of no use any more.
         if (newWordPress && ['prepared_changed', 'files_missing', 'not_found'].includes(e.code)) fetched = undefined
         throw e

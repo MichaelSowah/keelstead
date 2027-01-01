@@ -50,6 +50,7 @@ async function openConsole(t, f, { schema = 39, mysql } = {}) {
     async filesRequest(action, id, signal, body) { server.checks.push({ action, id, body }); return server.check.shift() },
     async applicationRequest(action, id, signal, body, key) {
       if (action === 'images/lookup') { server.lookups++; if (!server.image) throw new Failure(503, 'unavailable'); return server.image }
+      if (action === 'upstream/check') { server.looked = (server.looked || 0) + 1; return target(server.found) }
       server.sent.push({ action, id, body: structuredClone(body), key })
       const fail = server.fail?.(action, body, key)
       if (fail) throw fail
@@ -167,9 +168,21 @@ test('a proxy is created only for the address that was shown', async (t) => {
   assert.equal(x.server.sent.length, 1)
   await x.setup.create(x.f, 'operator', '', { approvedAddress: '192.0.2.11:443' })
   assert.equal(x.setup.problem, '')
-  assert.deepEqual(x.server.sent[1].body, { type: 'proxy', access: 'public', domain: 'shop.example', upstream: 'https://origin.example', healthPath: '/', follow: false, dailyBackup: '02:00' })
+  assert.deepEqual(x.server.sent[1].body, { type: 'proxy', access: 'public', domain: 'shop.example', upstream: 'https://origin.example', upstreamAddress: '192.0.2.11:443', healthPath: '/', follow: false, dailyBackup: '02:00' })
   assert.deepEqual(x.server.sent.map((q) => q.action), ['setup', 'setup', 'reauth', 'setup'])
   assert.equal(x.server.lookups, 0)
+})
+
+test('a proxy whose address left DNS looks again and shows the new one', async (t) => {
+  const x = await openConsole(t, form('Reverse proxy', { upstream: 'https://origin.example' }))
+  const shown = () => x.setup.upstream.check('https://origin.example', '/')
+  await until(() => shown()?.address === '192.0.2.10:443', 'no address')
+  Object.assign(x.server, { found: { address: '192.0.2.12:443' }, fail: () => Object.assign(new Failure(409, 'upstream_address'), { field: 'upstream' }) })
+  await x.setup.create(x.f, 'operator', '', { approvedAddress: '192.0.2.10:443' })
+  assert.match(x.setup.problem, /another address now/)
+  assert.equal(x.setup.field, 'upstream')
+  await until(() => shown()?.address === '192.0.2.12:443', 'the old address stayed')
+  assert.equal(x.server.looked, 2)
 })
 
 test('an older inventory says which upgrade these types need', async (t) => {

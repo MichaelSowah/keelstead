@@ -93,6 +93,55 @@ func TestProxySetup(t *testing.T) {
 	}
 }
 
+// DNS gives the addresses of one name in any order.
+func TestProxySetupKeepsTheShownAddress(t *testing.T) {
+	l := newProxyLab(t)
+	const one, two, three = "93.184.216.34", "93.184.216.35", "93.184.216.36"
+	look := func(answers ...string) string {
+		t.Helper()
+		l.names["example.com"] = answers
+		got, err := l.CheckUpstream(t.Context(), management.UpstreamInput{Upstream: "https://example.com"})
+		must(t, err)
+		return got.Address
+	}
+	if a, b := look(one, two), look(two, one); a != b {
+		t.Fatalf("the form shows %s and then %s", a, b)
+	}
+
+	// The form sends the address that it showed, whatever DNS says first now,
+	// and the job keeps to it.
+	for domain, shown := range map[string]string{"a.example.org": one, "b.example.org": two} {
+		form := l.form(domain, "https://example.com")
+		form.Shown = shown + ":443"
+		l.names["example.com"] = []string{three, two, one}
+		p, out := l.setup(uuid.NewString(), "setup", form, func() { l.names["example.com"] = []string{one, two, three} })
+		if out.State != agent.Success || p.Address != form.Shown || l.site(domain).Active.Origin.Address != form.Shown {
+			t.Fatal(domain, out, p.Address, l.site(domain).Active.Origin)
+		}
+	}
+
+	// It is not replaced by another one when DNS has left it.
+	form := l.form("c.example.org", "https://example.com")
+	form.Shown, form.Environment = three+":443", uuid.NewString()
+	l.names["example.com"] = []string{one, two}
+	_, _, err := l.ManagementDeployment(t.Context(), form.Environment, "setup", management.Selection{Draft: uuid.NewString(), Setup: form})
+	if !errors.Is(err, agent.Refusal(site.OriginAddress)) || site.RefusedField(err) != "upstream" {
+		t.Fatal(err, site.RefusedField(err))
+	}
+
+	// A later try may take another one, and its review says which.
+	id, form := uuid.NewString(), l.form("d.example.org", "https://example.com")
+	form.Health, form.Shown = "/missing", two+":443"
+	if _, out := l.setup(id, "setup", form, nil); out.State != agent.Failed || out.Info != "upstream_status" {
+		t.Fatal(out)
+	}
+	l.names["example.com"] = []string{three, one}
+	p, out := l.setup(id, "setup-continue", &management.Setup{Health: "/up"}, func() { l.names["example.com"] = []string{one, three} })
+	if out.State != agent.Success || p.Address != one+":443" || l.site("d.example.org").Active.Origin.Address != p.Address {
+		t.Fatal(out, p.Address)
+	}
+}
+
 func TestProxySetupRefusals(t *testing.T) {
 	l := newProxyLab(t)
 	review := func(form *management.Setup, code site.OriginError, field string) {

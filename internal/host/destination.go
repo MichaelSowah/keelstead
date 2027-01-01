@@ -210,13 +210,13 @@ func (m SiteManager) upstreams(ctx context.Context, db *inventory.Store, domain,
 	return list, nil
 }
 
-// preferred is the address in use if DNS still gives it, and the first one
-// otherwise. The order of the answers means nothing.
+// preferred is the address in use if DNS still gives it, and otherwise always
+// the same one. The order of the answers means nothing, and DNS changes it.
 func preferred(list []site.Origin, now site.Origin) site.Origin {
 	if slices.Contains(list, now) {
 		return now
 	}
-	return list[0]
+	return slices.MinFunc(list, func(a, b site.Origin) int { return strings.Compare(a.Address, b.Address) })
 }
 
 // checkUse checks the destination of one version before it is used. A version
