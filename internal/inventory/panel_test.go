@@ -31,13 +31,6 @@ func TestPanelAddress(t *testing.T) {
 		t.Fatal(err)
 	}
 	workerCheck(t, s.UpgradeServerSchema(ctx, uuid.NewString()))
-	if s.SavePanel(ctx, key, Panel{Domain: panelName}, nil) == nil {
-		t.Fatal("protected an address that is not on")
-	}
-	workerCheck(t, s.OpenPanel(ctx, panelName))
-	if err := s.OpenPanel(ctx, panelName); !errors.Is(err, site.ErrConflict) {
-		t.Fatal(err)
-	}
 	saved := func(want Panel, hash string) {
 		t.Helper()
 		got, err := s.Panel(ctx)
@@ -49,30 +42,35 @@ func TestPanelAddress(t *testing.T) {
 			t.Fatal(len(secret), err)
 		}
 	}
-	saved(Panel{Domain: panelName, Networks: []string{}}, "")
-	p := Panel{Domain: panelName, Username: "team", Networks: []string{"203.0.113.0/24", "2001:db8::/32"}}
+	// The protection can be there first.
+	p := Panel{Username: "team", Networks: []string{"203.0.113.0/24", "2001:db8::/32"}}
 	if s.SavePanel(ctx, key, p, nil) == nil {
 		t.Fatal("a name without a password")
 	}
-	saved(Panel{Domain: panelName, Networks: []string{}}, "")
+	saved(Panel{}, "")
 	workerCheck(t, s.SavePanel(ctx, key, p, []byte("the-hash")))
 	saved(p, "the-hash")
 	if bytes.Contains(fmt.Appendf(nil, "%s", inventoryRows(t, s.db).tables), []byte("the-hash")) {
 		t.Fatal("not sealed")
 	}
+	p.Domain = panelName
+	workerCheck(t, s.OpenPanel(ctx, panelName))
+	saved(p, "the-hash")
+	if err := s.OpenPanel(ctx, "other.example.com"); !errors.Is(err, ErrPanelOn) {
+		t.Fatal(err)
+	}
 	// The name can change without the password, and the networks alone.
 	p.Username, p.Networks = "crew", []string{}
 	workerCheck(t, s.SavePanel(ctx, key, p, nil))
 	saved(p, "the-hash")
+	for range 2 {
+		workerCheck(t, s.ClosePanel(ctx))
+		p.Domain = ""
+		saved(p, "the-hash")
+	}
 	p.Username = ""
 	workerCheck(t, s.SavePanel(ctx, key, p, nil))
 	saved(p, "")
-	p.Username = "team"
-	workerCheck(t, s.SavePanel(ctx, key, p, []byte("another")))
-	for range 2 {
-		workerCheck(t, s.ClosePanel(ctx))
-		saved(Panel{}, "")
-	}
 	workerCheck(t, s.OpenPanel(ctx, "other.example.com"))
 }
 
@@ -81,7 +79,6 @@ func TestPanelKeepsItsNames(t *testing.T) {
 	ctx := t.Context()
 	s, item, _ := runningShop(t)
 	toNewest(t, s)
-	r := rows{t, s}
 	workerCheck(t, s.OpenPanel(ctx, panelName))
 	for name, want := range map[string]bool{panelName: true, "PANEL.example.com": true, panelPreview: true, "copy-" + item.ID + "." + panelName: true,
 		"shop." + panelName: false, "site-3f9a1c20.example.com": false, "example.com": false} {
@@ -112,9 +109,6 @@ func TestPanelKeepsItsNames(t *testing.T) {
 	workerCheck(t, s.ClosePanel(ctx))
 	if _, err := s.Register(item.ServerID, site.Spec{Type: "static", Domain: panelName, Health: "/"}); err != nil {
 		t.Error("the name is not free again", err)
-	}
-	if r.count("panel_address") != 0 {
-		t.Error("still there")
 	}
 }
 

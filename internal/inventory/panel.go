@@ -22,9 +22,12 @@ type Panel struct {
 	Networks []string
 }
 
-var PanelUpgrade = errors.New("a public address for the dashboard needs inventory 40")
+var (
+	PanelUpgrade = errors.New("a public address for the dashboard needs inventory 40")
+	ErrPanelOn   = errors.New("the dashboard has a public address already")
+)
 
-// Panel returns nothing while only the tunnel leads to the dashboard.
+// Panel has no domain while only the tunnel leads to the dashboard.
 func (s *Store) Panel(ctx context.Context) (p Panel, err error) {
 	err = s.serverTable(ctx, "SELECT domain,username,networks FROM panel_address", func(r *sql.Rows) error {
 		var networks []byte
@@ -57,7 +60,15 @@ func (s *Store) OpenPanel(ctx context.Context, domain string) error {
 		if taken {
 			return site.ErrConflict
 		}
-		return change(tx, "INSERT INTO panel_address(singleton,domain) VALUES(1,?)", domain)
+		done, err := tx.Exec(`INSERT INTO panel_address(singleton,domain) VALUES(1,?)
+ ON CONFLICT(singleton) DO UPDATE SET domain=excluded.domain,changed_at=CURRENT_TIMESTAMP WHERE domain=''`, domain)
+		if err != nil {
+			return err
+		}
+		if n, err := done.RowsAffected(); err != nil || n != 1 {
+			return errors.Join(ErrPanelOn, err)
+		}
+		return nil
 	})
 }
 
@@ -102,18 +113,19 @@ func panelTakes(q rowReader, name string) (bool, error) {
 	if errors.Is(err, sql.ErrNoRows) {
 		return false, nil
 	}
-	return err == nil && (strings.EqualFold(name, domain) || previewBelow(name, domain)), err
+	return err == nil && domain != "" && (strings.EqualFold(name, domain) || previewBelow(name, domain)), err
 }
 
-// SavePanel changes the protection. Without a new hash the saved password stays,
-// and without a name both go.
+// SavePanel changes the protection, also before there is an address. Without a new
+// hash the saved password stays, and without a name both go.
 func (s *Store) SavePanel(ctx context.Context, key []byte, p Panel, hash []byte) error {
 	networks, err := json.Marshal(append([]string{}, p.Networks...))
 	if err != nil {
 		return err
 	}
 	return s.changePanel(ctx, func(tx *sql.Tx) error {
-		if err := change(tx, "UPDATE panel_address SET username=?,networks=?,changed_at=CURRENT_TIMESTAMP WHERE domain=?", p.Username, string(networks), p.Domain); err != nil {
+		if _, err := tx.Exec(`INSERT INTO panel_address(singleton,username,networks) VALUES(1,?,?)
+ ON CONFLICT(singleton) DO UPDATE SET username=excluded.username,networks=excluded.networks,changed_at=CURRENT_TIMESTAMP`, p.Username, string(networks)); err != nil {
 			return err
 		}
 		at := PanelScope()
@@ -139,7 +151,10 @@ func (s *Store) SavePanel(ctx context.Context, key []byte, p Panel, hash []byte)
 	})
 }
 
-// ClosePanel frees the name and forgets the protection.
+// ClosePanel frees the name. The protection stays for the next time.
 func (s *Store) ClosePanel(ctx context.Context) error {
-	return s.changePanel(ctx, func(tx *sql.Tx) error { return suspendServer(tx, ServerSchemaVersion) })
+	return s.changePanel(ctx, func(tx *sql.Tx) error {
+		_, err := tx.Exec("UPDATE panel_address SET domain='',changed_at=CURRENT_TIMESTAMP WHERE domain<>''")
+		return err
+	})
 }

@@ -47,6 +47,9 @@ func panelPath(policy string) string {
 	return filepath.Join(filepath.Dir(policy), "panel.state")
 }
 
+// PublicPanel reads the state of the public address.
+func (c Caddy) PublicPanel() Panel { return readPanel(c.panelPath()) }
+
 func readPanel(path string) Panel {
 	broken := Panel{Pending: true}
 	if path == "" {
