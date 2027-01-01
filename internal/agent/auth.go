@@ -45,7 +45,7 @@ type authenticator struct {
 	authority  func() string
 	now        func() time.Time
 	hash       hasher
-	hashing    sync.Mutex
+	hashing    turns
 	mu         sync.Mutex
 	challenges []challenge
 	reviews    map[[32]byte]reviewedAction
@@ -72,6 +72,7 @@ type authenticator struct {
 	tested map[[32]byte]*messageTest
 	tests  []time.Time
 	tools  toolState
+	door   door
 }
 
 func (q *Queue) Management(authority func() string) management.Handler {
@@ -131,21 +132,34 @@ func (a *authenticator) handle(ctx context.Context, r management.Request) manage
 		res.ID = id
 		return res
 	}
-	host := a.authority()
-	read := management.FilesRead(r.Action) || r.Action == "credentials" || management.CatalogueRead(r.Action) || management.RoutingRead(r.Action) || r.Action == management.ProtectionRead || r.Action == management.CacheRead || r.Action == management.CloudflareRead || r.Action == management.FirewallRead || r.Action == "rollback_preview" || r.Action == "commands" || r.Action == "folders" || management.CronRead(r.Action) || management.CIRead(r.Action) || r.Action == management.SFTPRead || management.MessageRead(r.Action) || r.Action == "environments" || r.Action == "environment" || r.Action == "release" || r.Action == "sources" || r.Action == "candidate" || r.Action == "ci" || r.Action == "releases" || r.Action == "recent_releases" || r.Action == "domains" || r.Action == "databases" || r.Action == "backups" || r.Action == "settings" || r.Action == "processes" || r.Action == "staging" || r.Action == "server" || r.Action == "server_history" || r.Action == "services" || r.Action == "server_backups" || r.Action == "storage" || r.Action == "audit" || r.Action == "server_settings" || r.Action == "logs" || r.Action == "job" || r.Action == "jobs" || r.Action == "activity" || r.Action == management.AccountRead || r.Action == management.TeamRead || r.Action == management.TeamResources
-	if host == "" || r.Host != host || ((!read && r.Action != "session" && r.Action != "invalid" || r.Origin != "") && r.Origin != "https://"+host) {
+	if r.Action == management.PanelCheck {
+		res, err := a.panelCheck(ctx, r)
+		if err != nil {
+			res = a.deny(ctx, "unavailable")
+		}
+		res.ID = id
+		return res
+	}
+	refused, err := a.enter(ctx, &r)
+	if err != nil {
+		res := a.deny(ctx, "unavailable")
+		res.ID = id
+		return res
+	}
+	host := r.Host
+	read := management.FilesRead(r.Action) || r.Action == "credentials" || management.CatalogueRead(r.Action) || management.RoutingRead(r.Action) || r.Action == management.ProtectionRead || r.Action == management.CacheRead || r.Action == management.CloudflareRead || r.Action == management.FirewallRead || r.Action == management.PanelRead || r.Action == "rollback_preview" || r.Action == "commands" || r.Action == "folders" || management.CronRead(r.Action) || management.CIRead(r.Action) || r.Action == management.SFTPRead || management.MessageRead(r.Action) || r.Action == "environments" || r.Action == "environment" || r.Action == "release" || r.Action == "sources" || r.Action == "candidate" || r.Action == "ci" || r.Action == "releases" || r.Action == "recent_releases" || r.Action == "domains" || r.Action == "databases" || r.Action == "backups" || r.Action == "settings" || r.Action == "processes" || r.Action == "staging" || r.Action == "server" || r.Action == "server_history" || r.Action == "services" || r.Action == "server_backups" || r.Action == "storage" || r.Action == "audit" || r.Action == "server_settings" || r.Action == "logs" || r.Action == "job" || r.Action == "jobs" || r.Action == "activity" || r.Action == management.AccountRead || r.Action == management.TeamRead || r.Action == management.TeamResources
+	if refused != "" || ((!read && r.Action != "session" && r.Action != "invalid" || r.Origin != "") && r.Origin != "https://"+host) {
 		res := a.deny(ctx, "origin")
 		res.ID = id
 		return res
 	}
 	var res management.Response
-	var err error
 	deploy := r.Action == "env-set_lookup" || r.Action == "env-set_cancel" || management.DeploymentAction(strings.TrimSuffix(r.Action, "_preview"))
-	action := management.ToolAction(r.Action) || r.Action == management.Disk || management.FilesAction(r.Action) || r.Action == "export_preview" || r.Action == "export_start" || r.Action == "export_page" || r.Action == "job_cancel" || r.Action == "reauth" || r.Action == "image_lookup" || r.Action == management.UpstreamCheckAction || r.Action == management.RoutingSaveAction || management.LogAction(r.Action) || management.DirectCronAction(r.Action) || management.DirectCIAction(r.Action) || management.DirectSFTPAction(r.Action) || management.MessageAction(r.Action) || r.Action == "preview_open" || r.Action == "preview_address" || r.Action == management.WordPressLogin || deploy || management.AccountAction(r.Action) || r.Action == "register" || r.Action == "register_preview" || r.Action == "rollback" || r.Action == "rollback_preview"
+	action := management.ToolAction(r.Action) || management.PanelAction(r.Action) || r.Action == management.Disk || management.FilesAction(r.Action) || r.Action == "export_preview" || r.Action == "export_start" || r.Action == "export_page" || r.Action == "job_cancel" || r.Action == "reauth" || r.Action == "image_lookup" || r.Action == management.UpstreamCheckAction || r.Action == management.RoutingSaveAction || management.LogAction(r.Action) || management.DirectCronAction(r.Action) || management.DirectCIAction(r.Action) || management.DirectSFTPAction(r.Action) || management.MessageAction(r.Action) || r.Action == "preview_open" || r.Action == "preview_address" || r.Action == management.WordPressLogin || deploy || management.AccountAction(r.Action) || r.Action == "register" || r.Action == "register_preview" || r.Action == "rollback" || r.Action == "rollback_preview"
 	if !action && (len(r.Body) != 0 || r.Action != "backup" && (r.Key != "" || r.Action != "release" && r.Action != "routing_version" && r.Revision != nil || !read && (r.Target != "" || r.Cursor != ""))) || r.Action != "cron_runs" && r.Action != "retention" && r.Action != "audit" && r.Action != "jobs" && r.Action != "server_history" && r.Action != "logs" && r.Action != "staging" && r.Action != "settings" && r.Action != "processes" && r.Action != management.Disk && r.View != "" {
 		r.Action = "invalid"
 	}
-	if len(r.Code) != 0 && r.Action != "login" && r.Action != "reauth" && r.Action != "two_factor_confirm" && r.Action != "two_factor_off" && !management.MessageAsksPassword(r.Action) && !management.MessageAsksCode(r.Action) && r.Action != management.FirewallChange && r.Action != management.ServiceRestart && !management.AccountAsksCode(r.Action) {
+	if len(r.Code) != 0 && r.Action != "login" && r.Action != "reauth" && r.Action != "two_factor_confirm" && r.Action != "two_factor_off" && !management.MessageAsksPassword(r.Action) && !management.MessageAsksCode(r.Action) && r.Action != management.FirewallChange && r.Action != management.ServiceRestart && !management.PanelAction(r.Action) && !management.AccountAsksCode(r.Action) {
 		r.Action = "invalid"
 	}
 	if r.Email != "" && r.Action != "login" {
@@ -193,6 +207,8 @@ func (a *authenticator) handle(ctx context.Context, r management.Request) manage
 		case management.MessagesRead, management.EmailTest, management.EmailSave, management.EmailRemove, management.SlackConnect, management.SlackRemove, management.SlackTest,
 			management.AlertSave, management.AlertRemove, management.EventSave, management.SiteCheckRead, management.SiteCheckSave:
 			res, err = a.messages(ctx, r, id)
+		case management.PanelOn, management.PanelOff, management.PanelSave:
+			res, err = a.panelNow(ctx, r, id)
 		case management.FirewallChange:
 			res, err = a.firewallNow(ctx, r, id)
 		case management.FirewallSettle:
@@ -211,7 +227,7 @@ func (a *authenticator) handle(ctx context.Context, r management.Request) manage
 			res, err = a.diskNow(ctx, r)
 		case management.UploadBegin, management.UploadPiece, management.UploadFinish, management.UploadCancel, management.CheckBegin, management.CheckStop, management.CommitsLookup, management.PHPInstall, management.WordPressLook, management.WordPressSearch:
 			res, err = a.filesNow(ctx, r)
-		case management.WordPressRead, "access", "files", "upload", "check", "credentials", "commands", "folders", "cron", "cron_runs", "catalogue", "host_catalogue", "retention", "backup_capacity", "environments", "environment", "release", "candidate", "ci", "sources", "releases", "recent_releases", "domains", "databases", "backups", "settings", "processes", "staging", "server", "server_history", "services", "server_backups", "storage", "audit", "server_settings", "logs", "job", "jobs", "activity", management.AccountRead, management.TeamRead, management.TeamResources, "routing", "routing_version", management.ProtectionRead, management.CacheRead, management.CloudflareRead, management.CIAccessRead, management.CIKeysRead, management.SFTPRead, management.FirewallRead:
+		case management.WordPressRead, "access", "files", "upload", "check", "credentials", "commands", "folders", "cron", "cron_runs", "catalogue", "host_catalogue", "retention", "backup_capacity", "environments", "environment", "release", "candidate", "ci", "sources", "releases", "recent_releases", "domains", "databases", "backups", "settings", "processes", "staging", "server", "server_history", "services", "server_backups", "storage", "audit", "server_settings", "logs", "job", "jobs", "activity", management.AccountRead, management.TeamRead, management.TeamResources, "routing", "routing_version", management.ProtectionRead, management.CacheRead, management.CloudflareRead, management.CIAccessRead, management.CIKeysRead, management.SFTPRead, management.FirewallRead, management.PanelRead:
 			res, err = a.read(ctx, r)
 		case "session":
 			res, err = a.session(ctx, r, false, id)
@@ -243,7 +259,7 @@ func (a *authenticator) handle(ctx context.Context, r management.Request) manage
 // asksCode says whether this request needs a code while two-factor login is
 // on. Confirming an action asks for one only if the action does.
 func asksCode(r management.Request) bool {
-	return r.Action == "login" || r.Action == "two_factor_off" || management.MessageAsksPassword(r.Action) || r.Action == management.FirewallChange || management.AccountAsksCode(r.Action) || r.Action == "reauth" && (len(r.Code) != 0 || management.CodeWhileOn(r.Verification.Operation))
+	return r.Action == "login" || r.Action == "two_factor_off" || management.MessageAsksPassword(r.Action) || r.Action == management.FirewallChange || management.PanelAsksPassword(r.Action) || management.AccountAsksCode(r.Action) || r.Action == "reauth" && (len(r.Code) != 0 || management.CodeWhileOn(r.Verification.Operation))
 }
 
 // signer is the account that a password is checked against. id is empty for an email
@@ -257,6 +273,8 @@ type signer struct {
 	// named says that the email came with the password. Then no answer may tell
 	// whether this email has an account, unless password and code are both right.
 	named bool
+	// outside replaces the count of the account at the public address.
+	outside *outsider
 }
 
 // signer finds the account. An empty code means that there is one to check.
@@ -308,7 +326,10 @@ func (a *authenticator) signer(ctx context.Context, r management.Request) (p sig
 
 // delay saves how long the next password has to wait. The rows of unknown emails
 // are of no use once the count starts again.
-func (p signer) delay(ctx context.Context, tx executor, failures, last, retry int64) error {
+func (p signer) delay(ctx context.Context, tx countReader, failures, last, retry int64) error {
+	if p.outside != nil {
+		return p.outside.delay(ctx, tx, p, failures > 0)
+	}
 	if p.unknown == nil {
 		ok, err := changed(tx.ExecContext(ctx, `UPDATE accounts SET failures=?,last_failure=?,retry=? WHERE id=? AND generation=? AND verifier=?
  AND EXISTS(SELECT 1 FROM active_accounts o WHERE o.id=accounts.id)`, failures, last, retry, p.id, p.generation, p.verifier))
@@ -329,16 +350,14 @@ func (p signer) delay(ctx context.Context, tx executor, failures, last, retry in
 // and for everything that asks for them again in a session.
 func (a *authenticator) login(ctx context.Context, r management.Request, id string) (management.Response, error) {
 	var empty management.Response
-	if r.Action == "login" && !a.consume(r.Challenge, r.Proof) {
+	if r.Action == "login" && !a.consumeAt(r) {
 		return a.deny(ctx, "csrf"), nil
 	}
 	if len(r.Password) == 0 || len(r.Password) > MaxPassword || len(r.Code) != 0 && !validCode(r.Code) {
 		return a.deny(ctx, "invalid"), nil
 	}
-	if !a.hashing.TryLock() {
-		res := a.deny(ctx, "busy")
-		res.Retry = 1
-		return res, nil
+	if res, err := a.queueUp(ctx, r); err != nil || res.Code != "" {
+		return res, err
 	}
 	defer a.hashing.Unlock()
 	who, refused, err := a.signer(ctx, r)
@@ -347,6 +366,9 @@ func (a *authenticator) login(ctx context.Context, r management.Request, id stri
 	}
 	if refused != "" {
 		return a.deny(ctx, refused), nil
+	}
+	if wait, err := a.outside(ctx, r, &who); err != nil || wait > 0 {
+		return a.throttled(ctx, wait), err
 	}
 	defer clear(who.verifier)
 	actor, generation, failures, last, retry := who.id, who.generation, who.failures, who.last, who.retry
@@ -404,7 +426,7 @@ func (a *authenticator) login(ctx context.Context, r management.Request, id stri
 		return empty, err
 	}
 	defer clear(got)
-	if a.authority() != r.Host {
+	if !a.serves(r.Host) {
 		return a.deny(ctx, "origin"), nil
 	}
 	now := a.now()
@@ -489,7 +511,8 @@ func (a *authenticator) login(ctx context.Context, r management.Request, id stri
 	case "reauth":
 		return a.authorize(ctx, tx, r, generation, coded, actor, id, now)
 	case management.AccountProfile, management.AccountPassword, management.TeamAdd, management.TeamChange, management.TeamPassword,
-		management.TeamDisable, management.TeamEnable, management.TeamFactorOff, management.TeamRemove, management.FirewallChange:
+		management.TeamDisable, management.TeamEnable, management.TeamFactorOff, management.TeamRemove, management.FirewallChange,
+		management.PanelOn, management.PanelSave:
 		return a.confirmed(ctx, tx, r, now)
 	case "two_factor_enroll":
 		return a.enroll(ctx, tx, r, generation, now)
@@ -503,7 +526,11 @@ func (a *authenticator) login(ctx context.Context, r management.Request, id stri
 		// What checkCode just moved from wrong to shown.
 		f.shown, f.shownAt = f.wrong, f.wrongAt
 	}
-	return a.openSession(ctx, tx, r, actor, id, now, f.warning())
+	res, err := a.openSession(ctx, tx, r, actor, id, now, f.warning())
+	if who.outside != nil && res.Code == "login_ok" {
+		res.Known = a.newBrowser(who)
+	}
+	return res, err
 }
 
 // openSession signs somebody in after everything was right, and ends the
@@ -545,7 +572,7 @@ func (a *authenticator) session(ctx context.Context, r management.Request, logou
 	}
 	if anonymous {
 		a.s.denied.addAt("anonymous", a.now())
-		res := a.issue()
+		res := a.issueAt(r.Host)
 		// The page has to show the fields before anyone signs in, and may not say
 		// whose they are.
 		if res.Setup, err = a.s.unclaimed(ctx); err != nil || res.Setup {
@@ -589,7 +616,7 @@ func (a *authenticator) session(ctx context.Context, r management.Request, logou
 		return empty, err
 	}
 	me.Rights = Rights(me.Role, me.AllSites)
-	return management.Response{Code: "authenticated", Proof: proof, Expiry: expiry, TwoFactor: f.on, Warning: f.warning(), Person: &me}, nil
+	return management.Response{Code: "authenticated", Proof: proof, Expiry: expiry, TwoFactor: f.on, Warning: f.warning(), Person: &me, Previews: a.previewsLead(ctx, r.Host)}, nil
 }
 
 // endSessionLocked forgets what the agent keeps in memory for one session.

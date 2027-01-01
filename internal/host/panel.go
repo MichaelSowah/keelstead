@@ -368,6 +368,17 @@ func (m SiteManager) PanelPreviews(ctx context.Context, domain string) bool {
 	return err == nil && points == "here"
 }
 
+// PreviewMoves reports whether a private site works under the public address too.
+// WordPress sends everybody to the one address in its settings.
+func (m SiteManager) PreviewMoves(ctx context.Context, id string) (moves bool) {
+	_ = m.inventoryContext(ctx, false, func(db *inventory.Store, _ inventory.Server) error {
+		s, err := db.ActiveEnvironment(ctx, id)
+		moves = err == nil && !ownWordPress(s)
+		return err
+	})
+	return moves
+}
+
 // ClosePublicPanel is keelstead api public --off. It works without the agent and
 // without the dashboard.
 func ClosePublicPanel(ctx context.Context) (string, error) {

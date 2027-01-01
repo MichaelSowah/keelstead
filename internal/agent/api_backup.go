@@ -75,7 +75,7 @@ func (a *authenticator) retryBackup(ctx context.Context, h backupHost, r managem
 		return management.Response{}, err
 	}
 	current, _, err := a.authenticated(ctx, digest(r.Session), false)
-	if errors.Is(err, sql.ErrNoRows) || err == nil && (current != actor || a.authority() != r.Host) {
+	if errors.Is(err, sql.ErrNoRows) || err == nil && (current != actor || !a.serves(r.Host)) {
 		return a.deny(ctx, "session"), nil
 	}
 	if err != nil {
@@ -142,7 +142,7 @@ func (a *authenticator) acceptBackup(ctx context.Context, r management.Request, 
 	defer tx.Rollback()
 	now := a.now().Unix()
 	generation, err := stillAllowed(ctx, tx, d, actor, now)
-	if errors.Is(err, sql.ErrNoRows) || a.authority() != r.Host {
+	if errors.Is(err, sql.ErrNoRows) || !a.serves(r.Host) {
 		return a.deny(ctx, "session"), nil
 	}
 	if err != nil {

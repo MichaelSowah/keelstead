@@ -210,7 +210,7 @@ func (a *authenticator) handleAction(ctx context.Context, r management.Request) 
 			return management.Response{}, e
 		}
 		current, _, err := a.authenticated(ctx, d, false)
-		if errors.Is(err, sql.ErrNoRows) || err == nil && (current != actor || a.authority() != r.Host) {
+		if errors.Is(err, sql.ErrNoRows) || err == nil && (current != actor || !a.serves(r.Host)) {
 			return a.deny(ctx, "session"), nil
 		}
 		if err != nil {
@@ -390,7 +390,7 @@ func (a *authenticator) acceptAction(ctx context.Context, r management.Request, 
 	defer tx.Rollback()
 	v.Accepted = a.now().Unix()
 	v.Generation, err = stillAllowed(ctx, tx, d, v.Actor, v.Accepted)
-	if errors.Is(err, sql.ErrNoRows) || a.authority() != r.Host {
+	if errors.Is(err, sql.ErrNoRows) || !a.serves(r.Host) {
 		return a.deny(ctx, "session"), nil
 	}
 	if err != nil {

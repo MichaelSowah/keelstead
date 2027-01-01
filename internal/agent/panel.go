@@ -22,6 +22,9 @@ type PanelHost interface {
 	ManagementPanel(context.Context) (management.Panel, error)
 	// PanelPreviews reports whether the names below the address lead here too.
 	PanelPreviews(ctx context.Context, domain string) bool
+	// PreviewMoves reports whether a private site also works under another name.
+	// WordPress knows only the one that it was given.
+	PreviewMoves(ctx context.Context, id string) bool
 }
 
 // EndPublicSessions signs everybody out who signed in at the public address. It
@@ -44,13 +47,4 @@ func EndPublicSessions(ctx context.Context, path, event string) error {
 		return err
 	}
 	return record(ctx, db, localActor, event, "")
-}
-
-// panelOf is the public address in the place where a session is saved. The tunnel
-// is empty there.
-func (a *authenticator) panelOf(host string) string {
-	if host == a.authority() {
-		return ""
-	}
-	return host
 }

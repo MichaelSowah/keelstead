@@ -181,7 +181,7 @@ func (a *authenticator) dashboardExport(ctx context.Context, r management.Reques
 	if e != nil {
 		return out, e
 	}
-	if current, _, e := a.authenticated(ctx, d, false); e != nil || actor != current || r.Host != a.authority() || w.Until <= a.now().Unix() {
+	if current, _, e := a.authenticated(ctx, d, false); e != nil || actor != current || !a.serves(r.Host) || w.Until <= a.now().Unix() {
 		return a.deny(ctx, "session"), nil
 	}
 	out.Code = "audit_chunk"

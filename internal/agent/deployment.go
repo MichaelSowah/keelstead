@@ -165,7 +165,7 @@ func (a *authenticator) handleDeployment(ctx context.Context, r management.Reque
 		}
 	}
 	current, _, e := a.authenticated(ctx, d, false)
-	if errors.Is(e, sql.ErrNoRows) || current != actor || a.authority() != r.Host {
+	if errors.Is(e, sql.ErrNoRows) || current != actor || !a.serves(r.Host) {
 		return a.deny(ctx, "session"), nil
 	}
 	if e != nil {

@@ -99,7 +99,7 @@ func TestNothingBeforeFirstAccount(t *testing.T) {
 		return nil, nil
 	}
 	for action := range rules {
-		if action == "session" || action == management.FirstAccount || action == "preview_check" {
+		if action == "session" || action == management.FirstAccount || action == "preview_check" || action == management.PanelCheck {
 			continue
 		}
 		name, _, _ := strings.Cut(action, ":")

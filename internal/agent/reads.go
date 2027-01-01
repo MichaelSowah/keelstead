@@ -87,7 +87,7 @@ func (a *authenticator) read(ctx context.Context, r management.Request) (managem
 	// The catalogue validates its own scope, keep count and cursor.
 	history := r.Action == "server_history"
 	accounts := r.Action == management.AccountRead || r.Action == management.TeamRead || r.Action == management.TeamResources
-	bare := accounts || r.Action == "access" || r.Action == "credentials" || r.Action == "recent_releases" || r.Action == "server" || r.Action == "services" || r.Action == "server_backups" || r.Action == "storage" || r.Action == "audit" || r.Action == "server_settings" || r.Action == management.CIKeysRead || r.Action == management.CloudflareRead || r.Action == management.FirewallRead || history
+	bare := accounts || r.Action == "access" || r.Action == "credentials" || r.Action == "recent_releases" || r.Action == "server" || r.Action == "services" || r.Action == "server_backups" || r.Action == "storage" || r.Action == "audit" || r.Action == "server_settings" || r.Action == management.CIKeysRead || r.Action == management.CloudflareRead || r.Action == management.FirewallRead || r.Action == management.PanelRead || history
 	logs := r.Action == "logs"
 	if len(r.Password) != 0 || !catalogue && (!list && !logs && r.Cursor != "" || (list || bare) && r.Target != "" ||
 		(r.Action != "staging" && r.Action != "processes" && r.Action != "settings" && r.Action != "audit" && (r.Action == "jobs" || history || logs || r.Action == "cron_runs") != (r.View != "")) ||
@@ -304,6 +304,8 @@ func (a *authenticator) read(ctx context.Context, r management.Request) (managem
 		res.Server = &facts
 	case management.FirewallRead:
 		res, err = a.firewallRead(ctx)
+	case management.PanelRead:
+		res, err = a.panelRead(ctx, r)
 	case "recent_releases":
 		var list management.RecentReleases
 		if v.administrator() {
@@ -364,7 +366,7 @@ func (a *authenticator) read(ctx context.Context, r management.Request) (managem
 	// Drop a result if the operator logged out, reset access or disabled
 	// management while Docker or the inventory was being inspected.
 	current, _, err := a.authenticated(ctx, d, false)
-	if errors.Is(err, sql.ErrNoRows) || err == nil && (current != actor || a.authority() != r.Host) {
+	if errors.Is(err, sql.ErrNoRows) || err == nil && (current != actor || !a.serves(r.Host)) {
 		return a.deny(ctx, "session"), nil
 	}
 	if err != nil {
