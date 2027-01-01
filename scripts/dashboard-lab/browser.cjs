@@ -76,7 +76,8 @@ async function run(engine) {
     if (capture) await p.screenshot({path:'/results/'+name+'-'+screen+'.png'})
     assert(!data.wide,screen+' overflow')
     assert(!data.empty,screen+' missing icons')
-    assert(data.names.length > 0,screen+' no icons')
+    // The step for the panel domain is a form without any.
+    assert(data.names.length > 0 || screen.startsWith('panel-step'),screen+' no icons')
     // Connect asks for the operator's own SSH login in place of its example.
     const login = await p.getByText('Replace the sample SSH login with yours.').count()
     assert.equal(await p.getByText(/sample|Design review|Preview only/i).count(),login,screen+' sample content')
