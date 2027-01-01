@@ -163,6 +163,30 @@ After an unexpected exit, only unstarted waiters return to the queue. A running 
 2. Inspect site status, routes, migration history and affected database records, or verify backup receipts as appropriate. Use `keelstead site reconcile` for interrupted site operations. Investigate any open candidate or ambiguous migration separately.
 3. Resolve the original request before issuing a replacement. Use direct CLI recovery under the same host lock when needed. Review waiting jobs and cancel stale ones. Acknowledge each resolved hold with `keelstead job ack "$id"`. Resume separately after an operator pause or host block.
 
+## Alerts
+
+**New in v0.8.1.** The agent looks every minute, and only while email or Slack is set up. It tells once when a problem begins, once when it is over, and once a day while it lasts.
+
+| Alert | It begins when | It is over when |
+|---|---|---|
+| A backup failed or is overdue | The last backup of a site or of the whole server failed or is incomplete, or a schedule that is on made none for more than its usual time | The next one succeeds |
+| A copy elsewhere failed | The last copy to a place outside this server failed | The next one arrives |
+| A site is down | Its health path fails, and again one and two minutes later | It answers again |
+| A deployment failed | A deployment from the dashboard or CI failed or stopped halfway | Told once |
+| A certificate ends in 14 days | The certificate of a public site ends in 14 days and was not renewed, or has expired | It is renewed |
+| A service stopped | Caddy, PostgreSQL, MySQL, Docker or the network protection is stopped for two minutes, or the dashboard failed | It runs again |
+| The disk is filling up, CPU, memory, load average | The value is at the threshold or above. CPU, memory and load need five minutes of it | The value is below 95 % of the threshold, for as long |
+| An account was added or changed | Somebody did it in the dashboard or the terminal | Told once |
+| Many wrong passwords | There were ten within ten minutes | There were fewer than ten in an hour |
+
+- **The check of a site** asks its health path on this server, as the overview does, and never through public DNS. It happens every five minutes unless you choose another interval. A site that is stopped, private, being changed or a staging copy is not checked.
+- **An operation in the terminal** that fails says so there, and sends nothing, except for backups.
+- **Everything that is new goes into one message** for each person. Fifty sites that fail together are one email.
+- **If a service does not take a message,** the agent tries again for an hour, with longer and longer waits. Then the dashboard shows the reason and the time until a message arrives. Email and Slack do not wait for each other.
+- **After a restart** the agent goes on where it was. In one case a message comes twice: the service took it, and the agent was killed before it could write that down. Keelstead sends it again, because an alert that is lost is worse. Both have the same message ID.
+- **A problem that is switched off, or whose site is stopped or removed,** ends without a message.
+- **Alerts are in `queue.db`,** so they are in no backup. The services and their keys are in the inventory. A restored server has them too and sends its own alerts.
+
 ## Holds after restore
 
 After a **single-site restore**, use the ordinary `keelstead job ack ID` after verifying the original effects and settling the linked operations. An imported site gets its own identity. Queued jobs keep their original targets and still undergo revision checks.
@@ -258,7 +282,7 @@ For dev.9 hosts, use the [candidate upgrade and rollback runbook](UPGRADE-v0.3.4
 
 ### Queue 8 on v0.8.1
 
-Queue 8 holds the [accounts of a team](SECURITY.md#accounts-and-roles). The first start of the new agent moves the queue from 7 or 6 to 8. It does not wait for an inventory upgrade.
+Queue 8 holds the [accounts of a team](SECURITY.md#accounts-and-roles) and the [alerts](#alerts) that were sent or still wait. The first start of the new agent moves the queue from 7 or 6 to 8. It does not wait for an inventory upgrade.
 
 - **One-way.** v0.7.1 and older refuse queue 8 and leave the file as it is. Returning needs the complete set from before the upgrade: programs, inventory, queue and settings.
 - The present account keeps its password, two-factor login, history, sessions and waiting jobs. It becomes the first administrator. Its name and email are empty until it has some.
