@@ -160,11 +160,11 @@ func (a *authenticator) storageNow(ctx context.Context, r management.Request, id
 		return res, err
 	}
 	// Checking the password takes a moment. The account may be another one since.
-	allow := func() error {
+	allow := func(ctx context.Context) error {
 		_, _, err := a.authenticated(ctx, d, false)
 		return err
 	}
-	if err = allow(); errors.Is(err, sql.ErrNoRows) {
+	if err = allow(ctx); errors.Is(err, sql.ErrNoRows) {
 		return a.deny(ctx, "session"), nil
 	}
 	if err != nil {
@@ -184,7 +184,9 @@ func (a *authenticator) storageNow(ctx context.Context, r management.Request, id
 		if !free {
 			return a.deny(ctx, "busy"), nil
 		}
-		go a.try(context.WithoutCancel(ctx), host, r.Action, actor, in.DestinationInput, allow)
+		// The request ends with this answer, before the test does.
+		later := context.WithoutCancel(ctx)
+		go a.try(later, host, r.Action, actor, in.DestinationInput, func() error { return allow(later) })
 		return management.Response{Code: management.DestinationTest, Trial: &task}, nil
 	case management.DestinationRemove:
 		err = host.ManagementDestinationRemove(ctx, in.ID)

@@ -47,11 +47,19 @@ func req(action string) management.Request {
 }
 func (l *authLab) check(r management.Request, code string) management.Response {
 	l.t.Helper()
-	res := l.handle(l.t.Context(), r)
+	res := l.answer(r)
 	if res.Code != code || res.ID == "" {
 		l.t.Fatalf("want %s got %s", code, res.Code)
 	}
 	return res
+}
+
+// answer ends the request with its answer, as the server does. What goes on
+// afterwards must not need it any more.
+func (l *authLab) answer(r management.Request) management.Response {
+	ctx, cancel := context.WithCancel(l.t.Context())
+	defer cancel()
+	return l.handle(ctx, r)
 }
 func (l *authLab) credentials() management.Request {
 	c := l.check(req("session"), "challenge")

@@ -595,7 +595,7 @@ func address(n int) string {
 func (l *panelLab) guess(address string) management.Response {
 	r := l.form(address)
 	r.Password = []byte("wrong password")
-	return l.handle(l.t.Context(), r)
+	return l.answer(r)
 }
 
 // ownerComesIn signs in the way the owner can while strangers try passwords.

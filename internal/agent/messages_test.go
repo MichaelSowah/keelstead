@@ -94,7 +94,7 @@ func (l *messageLab) send(action, body, password, want string) management.Respon
 	r.Body, r.Password = []byte(body), []byte(password)
 	// The runner takes the next test once the last one has ended.
 	for range 1000 {
-		if res := l.handle(l.t.Context(), r); want == "busy" || res.Code != "busy" {
+		if res := l.answer(r); want == "busy" || res.Code != "busy" {
 			if res.Code != want {
 				l.t.Fatalf("%s: want %s got %s", action, want, res.Code)
 			}

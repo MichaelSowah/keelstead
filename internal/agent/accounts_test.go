@@ -371,7 +371,7 @@ func (l *teamLab) try(email, password, code string) management.Response {
 	c := l.check(req("session"), "challenge")
 	r := req("login")
 	r.Challenge, r.Proof, r.Email, r.Password, r.Code = c.Challenge, c.Proof, email, []byte(password), []byte(code)
-	return l.handle(l.t.Context(), r)
+	return l.answer(r)
 }
 
 func TestLoginWithEmail(t *testing.T) {
