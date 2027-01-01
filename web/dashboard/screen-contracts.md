@@ -417,6 +417,9 @@ to exercise the other states. File contents stay on the computer.
 
 ## Panel access
 
+- PanelDomainStep appears for administrators after first account creation while s.panelStep is true. It takes model (s.panelAccess) and code (s.access.enabled). Turn on calls model.save('Turn on', {domain, password, code}) with the code only when required. It reads busy, step, error, on and domain. Skip (even while busy) and Continue emit skip and continue. Both call s.endPanelStep(). The preview also supports #/panel-domain directly.
+- ServerView shows the suggestion to administrators on Overview → Summary while s.panelAccess.suggest is true. Set panel domain opens Security → Panel access. Dismiss suggestion calls s.panelAccess.dismiss() for this browser.
+
 - PanelAccess reads panelAccess.command, domain, on, step, wildcard, expires, basic, user, networks, myAddress and timeout. It shows the number of enabled two-factor logins from the team. The address action sends Turn on with domain, password and any required code, or Turn off with any required code. Save carries basic, user and basicPassword when selected, networks, timeout and confirmation fields. Never return basicPassword. The review simulates certificate issuance and never opens a listener.
 
 ## Firewall, destinations and server settings

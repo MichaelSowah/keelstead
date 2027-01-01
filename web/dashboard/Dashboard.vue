@@ -22,6 +22,7 @@ import CiConfirm from './CiConfirm.vue'
 import CommandResults from './CommandResults.vue'
 import ProjectDialogs from './ProjectDialogs.vue'
 import AccessDialog from './AccessDialog.vue'
+import PanelDomainStep from './PanelDomainStep.vue'
 import AuthPage from './AuthPage.vue'
 import KeelsteadLogo from './KeelsteadLogo.vue'
 import NotConnected from './NotConnected.vue'
@@ -45,9 +46,15 @@ export default {
     SettingsPanels,
     DashboardDialogs,
     KeelsteadLogo,
-    CiDeployment, CiConfirm, ProjectDialogs, CommandResults, AccessDialog, AuthPage
+    CiDeployment, CiConfirm, ProjectDialogs, CommandResults, AccessDialog, AuthPage, PanelDomainStep
   },
   setup: provideDashboard,
+  computed: {
+    showPanelStep() {
+      const { s } = this
+      return !s.login && s.panelStep && s.rights?.server !== false
+    }
+  },
   data: () => ({ windows })
 }
 </script>
@@ -57,15 +64,15 @@ export default {
     <div
       class="root refined"
       :class="{
-        adminArea: !s.login && !s.accountOpen && s.rights?.server!==false && s.area === 'server',
+        adminArea: !s.login && !showPanelStep && !s.accountOpen && s.rights?.server!==false && s.area === 'server',
         compactRail: compactRail && s.area === 'server',
-        signedOut: s.login,
+        signedOut: s.login || showPanelStep,
         dark: s.mode
       }"
     >
-      <DashboardHeader v-if="!s.login" />
-      <FirewallBar v-if="!s.login" :model="s.tools"/>
-      <ServerRail v-if="!s.login && !s.accountOpen && s.rights?.server!==false" />
+      <DashboardHeader v-if="!s.login && !showPanelStep" />
+      <FirewallBar v-if="!s.login && !showPanelStep" :model="s.tools"/>
+      <ServerRail v-if="!s.login && !showPanelStep && !s.accountOpen && s.rights?.server!==false" />
       <main v-if="s.live && s.login && s.sessionView !== 'challenge'" class="sessionGate">
         <div class="authPanel">
           <div class="brand"><KeelsteadLogo /></div>
@@ -98,6 +105,13 @@ export default {
         @submit="login"
         @back="signInBack"
         @switch="switchAuth"
+      />
+      <PanelDomainStep
+        v-else-if="showPanelStep"
+        :model="s.panelAccess"
+        :code="s.access?.enabled"
+        @skip="s.endPanelStep()"
+        @continue="s.endPanelStep()"
       />
       <div v-else-if="s.accountOpen" class="workSpace">
         <main class="frame">
