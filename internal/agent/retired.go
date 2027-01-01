@@ -107,7 +107,7 @@ func retirementQueue(ctx context.Context, q inspect.Reader, v int, id string, hi
 	case factorSchemaVersion:
 		names = append(names, "operator", "second_factor")
 	case teamSchemaVersion:
-		names = append(names, "access", "accounts", "account_sites", "former_accounts", "unknown_logins", "finishing", "expiry_owners", "second_factor", "setup_code")
+		names = append(names, "access", "accounts", "account_sites", "former_accounts", "unknown_logins", "finishing", "expiry_owners", "second_factor", "setup_code", "sign_in_waits")
 		names = append(names, alertTableNames...)
 	}
 	for _, table := range names {

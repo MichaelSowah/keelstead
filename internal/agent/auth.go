@@ -522,8 +522,8 @@ func (a *authenticator) openSession(ctx context.Context, tx *sql.Tx, r managemen
 		}
 	}
 	var expiry int64
-	if err := tx.QueryRowContext(ctx, "INSERT INTO sessions VALUES(?,?,?,?,?,?) RETURNING seen+(SELECT idle_minutes*60 FROM access)",
-		d[:], actor, now.Unix(), now.Unix(), shownBrowser(r.Browser), shownAddress(r.Address)).Scan(&expiry); err != nil {
+	if err := tx.QueryRowContext(ctx, "INSERT INTO sessions VALUES(?,?,?,?,?,?,?) RETURNING seen+(SELECT idle_minutes*60 FROM access)",
+		d[:], actor, now.Unix(), now.Unix(), shownBrowser(r.Browser), shownAddress(r.Address), a.panelOf(r.Host)).Scan(&expiry); err != nil {
 		return empty, err
 	}
 	if err := record(ctx, tx, actor, "session.login", id); err != nil {

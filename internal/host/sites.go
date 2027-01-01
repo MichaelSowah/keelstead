@@ -160,6 +160,11 @@ func (m SiteManager) inventoryContext(ctx context.Context, write bool, fn func(*
 			return err
 		}
 	}
+	if write && ctx.Value(callerKey{}) != apiDisable && ctx.Value(purgeLockKey{}) == nil {
+		// Such an address already answers nobody, so a backup need not wait for
+		// Caddy. The agent tries again every minute.
+		_ = m.recoverPanel(ctx, s, h)
+	}
 	if guard == nil {
 		return fn(s, h)
 	}

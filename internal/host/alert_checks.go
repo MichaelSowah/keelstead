@@ -40,6 +40,8 @@ type alertFacts struct {
 	sites    []site.Site
 	plans    map[string]inventory.BackupSchedule
 	server   string
+	// panel is the public address of the dashboard, if it is on.
+	panel string
 }
 
 func (m SiteManager) alertFacts(ctx context.Context) (f alertFacts, err error) {
@@ -68,6 +70,11 @@ func (m SiteManager) alertFacts(ctx context.Context) (f alertFacts, err error) {
 		if f.plans, err = db.BackupSchedules(); err != nil {
 			return err
 		}
+		panel, err := db.Panel(ctx)
+		if err != nil {
+			return err
+		}
+		f.panel = panel.Domain
 		f.sites, err = db.Sites()
 		return err
 	})
@@ -422,6 +429,10 @@ func (m SiteManager) certificateFindings(ctx context.Context, f alertFacts, now 
 				all = append(all, named{s, name})
 			}
 		}
+	}
+	// The dashboard's own address belongs to no site.
+	if f.panel != "" {
+		all = append(all, named{site.Site{Mode: "public"}, f.panel})
 	}
 	list := make([]agent.Finding, len(all))
 	slots := make(chan struct{}, siteSlots)

@@ -114,7 +114,8 @@ func cloudflareSites(db *inventory.Store) (out []site.Site, err error) {
 	return out, err
 }
 
-// compareCloudflare asks once a day, and only while a site needs the answer.
+// compareCloudflare asks once a day, and only while a site or the public address
+// of the dashboard needs the answer.
 func (m SiteManager) compareCloudflare(ctx context.Context) error {
 	if seen, _, err := m.host.readPublished(); err == nil && time.Since(seen.Checked) < cloudflareEvery {
 		return nil
@@ -122,7 +123,11 @@ func (m SiteManager) compareCloudflare(ctx context.Context) error {
 	needed := false
 	if err := m.inventoryContext(ctx, false, func(db *inventory.Store, _ inventory.Server) error {
 		sites, err := cloudflareSites(db)
-		needed = len(sites) > 0
+		if err != nil {
+			return err
+		}
+		panel, err := db.Panel(ctx)
+		needed = len(sites) > 0 || panel.Domain != ""
 		return err
 	}); err != nil || !needed {
 		return err

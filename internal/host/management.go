@@ -316,6 +316,9 @@ func ToggleAPI(ctx context.Context, on bool) (string, error) {
 		revokeErr := disableAccess(ctx)
 		err := Sites().inventoryContext(asCaller(ctx, apiDisable), true, func(db *inventory.Store, h inventory.Server) error {
 			shutdown := errors.Join(apiSocket(ctx, false), disableRoutes(ctx, db, h, routing.System().Toggle))
+			if shutdown == nil {
+				shutdown = Sites().recoverPanel(ctx, db, h)
+			}
 			// Revoke under the writer too if a concurrent enable committed.
 			if revokeErr != nil || adminEnabled(ctx) {
 				revokeErr = disableAccess(ctx)

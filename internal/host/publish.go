@@ -191,7 +191,7 @@ func domainPoints(ctx context.Context, name string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	own, err := interfaceAddresses()
+	own, err := ownAddresses()
 	if err != nil {
 		return "", err
 	}
@@ -209,21 +209,6 @@ func publicAddresses(ctx context.Context, name string) ([]netip.Addr, error) {
 		return nil, err
 	}
 	return found, nil
-}
-
-func interfaceAddresses() (own []netip.Addr, err error) {
-	list, err := net.InterfaceAddrs()
-	if err != nil {
-		return nil, err
-	}
-	for _, a := range list {
-		if n, ok := a.(*net.IPNet); ok {
-			if ip, ok := netip.AddrFromSlice(n.IP); ok {
-				own = append(own, ip)
-			}
-		}
-	}
-	return own, nil
 }
 
 // pointsTo answers "here" only when every address is one of this server's. A
