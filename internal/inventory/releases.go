@@ -32,6 +32,8 @@ type Release struct {
 	Digest  string
 	Static  site.Static
 	Removed bool
+	// Request is the job of the agent's queue that published it, or empty.
+	Request string
 }
 
 // Releases lists the newest committed revisions of a site, newest first.
@@ -150,6 +152,10 @@ func (s *Store) releases(ctx context.Context, where string, args ...any) ([]Rele
 	if v >= SetupSchemaVersion {
 		label = "COALESCE((SELECT d.label FROM release_details d WHERE d.job_id=r.candidate_id),'')"
 	}
+	request := "''"
+	if v >= 23 {
+		request = "COALESCE(j.request_id,'')"
+	}
 	code, files := "'','','','',''", ""
 	if v >= FilesSchemaVersion {
 		code = "COALESCE(c.image,''),COALESCE(t.files,''),COALESCE(t.origin,''),COALESCE(t.revision,''),COALESCE(t.name,'')"
@@ -161,7 +167,7 @@ func (s *Store) releases(ctx context.Context, where string, args ...any) ([]Rele
  EXISTS(SELECT 1 FROM removed_files g WHERE g.site_id=r.site_id AND g.digest=a.digest)`
 		files += ` LEFT JOIN route_artifacts a ON a.job_id=r.candidate_id AND a.index_hash<>'' LEFT JOIN release_static w ON w.job_id=a.job_id`
 	}
-	rows, err := s.db.QueryContext(ctx, `SELECT r.site_id,r.revision,j.operation,r.mode,`+ci+`,`+folder+`,`+label+`,COALESCE(j.finished_at,j.started_at),`+code+`,`+static+`
+	rows, err := s.db.QueryContext(ctx, `SELECT r.site_id,r.revision,j.operation,r.mode,`+ci+`,`+folder+`,`+label+`,COALESCE(j.finished_at,j.started_at),`+code+`,`+static+`,`+request+`
  FROM route_changes r JOIN jobs j ON j.id=r.job_id`+files+` WHERE r.committed=1 AND `+where, args...)
 	if err != nil {
 		return nil, err
@@ -172,7 +178,7 @@ func (s *Store) releases(ctx context.Context, where string, args ...any) ([]Rele
 		var stamp string
 		if err = rows.Scan(&r.SiteID, &r.Revision, &r.Operation, &r.Mode, &r.CI, &r.Folder, &r.Label, &stamp,
 			&r.Image, &r.Tree.Files, &r.Tree.Origin, &r.Tree.Revision, &r.Tree.Name,
-			&r.Digest, &r.Static.Rule, &r.Static.Origin, &r.Static.Revision, &r.Static.Name, &r.Static.Folder, &r.Removed); err != nil {
+			&r.Digest, &r.Static.Rule, &r.Static.Origin, &r.Static.Revision, &r.Static.Name, &r.Static.Folder, &r.Removed, &r.Request); err != nil {
 			return nil, err
 		}
 		// SQLite CURRENT_TIMESTAMP is UTC without a zone.

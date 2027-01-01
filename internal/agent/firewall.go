@@ -74,7 +74,7 @@ func (a *authenticator) firewallNow(ctx context.Context, r management.Request, i
 	if err = host.ManagementFirewallCheck(ctx, in); err != nil {
 		return a.deny(ctx, planError(err)), nil
 	}
-	if res, err := a.login(ctx, r, id); err != nil || res.Code != "verified" {
+	if res, err := a.login(ctx, r, id); err != nil || res.Code != "confirmed" {
 		return res, err
 	}
 	return a.firewallWork(ctx, r, "firewall."+in.Action, id, func(ctx context.Context) error { return host.ManagementFirewallChange(ctx, in) })
@@ -139,15 +139,4 @@ func (a *authenticator) firewallWork(ctx context.Context, r management.Request, 
 	case <-time.After(wait):
 	}
 	return a.firewallRead(ctx)
-}
-
-// confirmed ends the check of password and code for one change that follows at
-// once in the same request.
-func (a *authenticator) confirmed(ctx context.Context, tx *sql.Tx, r management.Request, now time.Time) (management.Response, error) {
-	if _, err := liveSession(ctx, tx, digest(r.Session), now); errors.Is(err, sql.ErrNoRows) {
-		return a.deny(ctx, "session"), nil
-	} else if err != nil {
-		return management.Response{}, err
-	}
-	return management.Response{Code: "verified"}, tx.Commit()
 }

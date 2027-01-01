@@ -214,7 +214,7 @@ func TestCIJobRead(t *testing.T) {
 	if j.Source != "ci" || j.Operation != "update" || j.CanCancel || !j.BlocksLaterChanges {
 		t.Fatalf("%+v", j)
 	}
-	events, err := l.queue.store.auditEvents(t.Context(), everything, 100)
+	events, err := l.queue.store.auditEvents(t.Context(), everything, auditFilter{}, 100)
 	must(t, err)
 	at := slices.IndexFunc(events, func(e management.AuditEvent) bool { return e.Event == "update.accepted" })
 	if at < 0 || events[at].Actor != "ci" || events[at].Fingerprint == "" || events[at].Job != id || events[at].Target != r.Target {

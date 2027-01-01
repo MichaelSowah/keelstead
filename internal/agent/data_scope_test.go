@@ -175,7 +175,7 @@ func TestServerScopeIdentity(t *testing.T) {
 		}
 	}
 	row := historyRow{operation: "host-verify", server: h.Server, inventory: h.Inventory, environment: h.Server, domain: name}
-	if _, ok := row.target(); ok || row.summary(false).Scope != "server" {
+	if _, ok := row.target(); ok || row.summary(false, nil).Scope != "server" {
 		t.Fatal("customer lookup for server label")
 	}
 	a := l.add("host-verify", h)

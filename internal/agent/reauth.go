@@ -39,7 +39,7 @@ func (a *authenticator) reviewed(d [32]byte, target, op, plan string) {
 	if a.reviews[d].Verification != v {
 		a.forgetGrantLocked(d, a.now())
 	}
-	life := idleLife
+	life := reviewLife
 	if op == "stage-promote" {
 		life = 2 * time.Minute
 	}

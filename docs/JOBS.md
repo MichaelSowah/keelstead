@@ -297,6 +297,8 @@ Queue 8 holds the [accounts of a team](SECURITY.md#accounts-and-roles) and the [
 - All of it is one transaction. A kill leaves the old or the new layout complete.
 - If the agent finds an unknown layout, it changes nothing, writes the reason to its log and does not start. The sites stay online.
 - `keelstead queue export --to=5` refuses queue 8.
+- Each job and release shows who started it. A job from the terminal shows *Terminal*. The name stays after the account is removed.
+- If an account is changed, disabled or removed, its waiting jobs are cancelled. A running job finishes.
 
 ### Queue 7 on v0.4.3
 

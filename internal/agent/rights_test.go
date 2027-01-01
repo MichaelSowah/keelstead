@@ -187,7 +187,15 @@ type teamHost struct {
 	filesHost
 	owners map[string]string
 	checks map[string]string // The site of each check.
+	mail   bool
+	copy   string // Has a key, an SFTP account and a database login.
 }
+
+func (h *teamHost) ManagementKeptAccess(context.Context) ([]management.KeptAccess, error) {
+	return []management.KeptAccess{{EnvironmentID: h.copy, CIKeys: []string{"GitHub"}, SFTP: []string{"ama"}, DatabaseUsers: []string{"report"}}}, h.failure
+}
+
+func (h *teamHost) ManagementEmailReady(context.Context) (bool, error) { return h.mail, h.failure }
 
 func (h *teamHost) ManagementOwners(context.Context) (map[string]string, error) {
 	return maps.Clone(h.owners), h.failure
@@ -236,7 +244,7 @@ const firstEmail = "first@example.com"
 
 func newTeam(t *testing.T) *teamLab {
 	l := &teamLab{authLab: newAuth(t), own: uuid.NewString(), ownCopy: uuid.NewString(), foreign: uuid.NewString(), foreignCopy: uuid.NewString()}
-	l.host = &teamHost{readHost: &readHost{fake: &fake{}}, checks: map[string]string{},
+	l.host = &teamHost{readHost: &readHost{fake: &fake{}}, copy: l.ownCopy, checks: map[string]string{},
 		owners: map[string]string{l.own: l.own, l.ownCopy: l.own, l.foreign: l.foreign, l.foreignCopy: l.foreign}}
 	l.queue.host = l.host
 	l.first = person(t, l.s)
@@ -283,10 +291,11 @@ func (l *teamLab) ask(session, action, target string) management.Request {
 // The table of the plan once more, by hand: the lowest role that may use an action.
 // One with a preview stands here once.
 var plannedRoles = map[string]string{
-	"anybody": "session login preview_check",
+	"anybody": "session login preview_check first_account",
 	"viewer": `logout invalid_post two_factor_enroll two_factor_confirm two_factor_off reauth
+ account account_complete account_profile account_password account_notify session_end sessions_end
  environments recent_releases jobs environment releases release candidate ci activity job`,
-	"user": `logs logs_search logs_export logs_export_page logs_export_stop cron_runs sources files commands folders cron cache
+	"user": `server_settings logs logs_search logs_export logs_export_page logs_export_stop cron_runs sources files commands folders cron cache
  check upload upload_piece upload_finish upload_cancel upload_begin check_begin check_stop image_lookup job_cancel
  disk:read backups catalogue staging preview_open
  commits_lookup cron_run cron_stop cache_purge start stop restart update launch activate discard rollback
@@ -305,9 +314,10 @@ var plannedRoles = map[string]string{
  audit export_preview export_start export_page`,
 	"manager with all sites": "preview_address setup setup-continue",
 	"administrator": `retire approve-repository approve-origin stage-approve-repository stage-approve-origin source-save upstream_check
- server server_history services server_backups storage server_settings host_catalogue retention backup_capacity
+ server server_history services server_backups storage host_catalogue retention backup_capacity
  credentials credential-add credential-replace credential-remove access access-add access-replace access-remove cloudflare cloudflare-accept
  firewall firewall_change firewall_settle service_restart messages email_test email_save email_remove slack_connect slack_remove slack_test alert_save alert_remove alert_event
+ team team_resources team_add team_change team_password team_disable team_enable team_factor_off team_remove
  php_install ci_address register host-backup host-verify host-push host-schedule host-unschedule`,
 }
 

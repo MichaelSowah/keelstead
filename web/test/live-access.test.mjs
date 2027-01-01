@@ -33,7 +33,7 @@ function openConsole(t, on = false) {
   const s = reactive({ login: false, area: 'server', page: 'Settings', tab: '' })
   const now = ref(Date.now()), retry = ref(0)
   const c = {
-    twoFactor: ref(on), warning: ref(), refused: ref(''), serverTime: ref(''), notice: ref(''), now, cooldown: computed(() => retry.value), retry,
+    twoFactor: ref(on), warning: ref(), refused: ref(''), refusedField: ref(''), firstAccount: ref(false), emailLogin: ref(false), serverTime: ref(''), notice: ref(''), now, cooldown: computed(() => retry.value), retry,
     lookupFailure() {},
     async twoFactorRequest(step, signal, body) {
       api.sent.push([step, JSON.stringify(body)])

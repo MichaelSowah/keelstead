@@ -4,7 +4,9 @@
 import { reactive, ref, watch } from 'vue'
 import { Failure, codeWarning, refusalDetails } from '../api'
 import { listCredentials } from '../console'
+import { may } from '../rights'
 import { codeMessage, waitMessage } from '../../dashboard/access.js'
+import { entryProblem } from './accounts.js'
 import { clock, secretDialog } from './secrets.js'
 
 const writes = { add: 'credential-add', replace: 'credential-replace', remove: 'credential-remove' }
@@ -53,18 +55,21 @@ export function siteAccess({ s, c, changePassword }) {
   function signInProblem() {
     const code = c.refused.value, notice = c.notice.value
     if (!notice) return ''
+    const entry = (c.firstAccount.value || code.startsWith('setup_')) && entryProblem(code, c.refusedField.value)
+    if (entry) return entry
     if (code === 'code_used') return c.cooldown.value ? code : ''
     if (code === 'clock_wrong') return codeMessage(code, 0, clock(Date.parse(c.serverTime.value) || Date.now()))
     // The page asks for the code by itself.
     if (code === 'code_required') return ''
     if (code === 'code_throttled') return codeWarning + (c.cooldown.value ? ' ' + waitMessage(c.cooldown.value) : '')
-    if (code === 'login' && c.twoFactor.value) return code
+    if (code === 'login' && (c.twoFactor.value || c.emailLogin.value)) return code
     return notice
   }
 
   const tab = () => !s.login && s.area === 'server' && s.page === 'Settings' && s.tab === 'Integrations'
   watch(tab, (shown) => { if (shown) void load() }, { immediate: true })
   async function load() {
+    if (!may('server.manage')) return
     reading?.abort()
     const flight = reading = new AbortController()
     flow.loading = !flow.rows.length

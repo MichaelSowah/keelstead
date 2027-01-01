@@ -498,7 +498,11 @@ func TestWaitsPerAccount(t *testing.T) {
 	if got := l.try(l.email(a.id), testPassword, ""); got.Code != "login_ok" {
 		t.Fatal(got)
 	}
-	assertCount(t, l.s.db, 1, "accounts WHERE id=? AND failures=0", a.id)
+	// The sign-in does not start the count again, as it would not for an email that
+	// nobody has.
+	if got := l.try(l.email(a.id), "a wrong long password", ""); got.Code != "login" || got.Retry != 16 {
+		t.Fatal(got)
+	}
 }
 
 // Each person has their own second factor, and the key of one is of no use to

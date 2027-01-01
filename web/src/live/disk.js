@@ -2,6 +2,7 @@
 // server decides what can be read and changed. An id names one folder and path,
 // so a file has another one after it was moved or renamed.
 import { h, reactive, watch } from 'vue'
+import { may } from '../rights'
 import { Failure } from '../api'
 import { diskPage, diskPlaces, diskProblem, diskTasks, diskTrash, validItem, workingView } from '../disk'
 import { sleep } from './updates.js'
@@ -782,7 +783,7 @@ export function siteDisk({ s, c, curr, fsUI, editing, note, confirm, form, modal
   watch([() => s.login, () => s.area, () => s.page, () => s.sid, () => curr.value?.detailLoaded], () => {
     if (s.page !== page) fsUI.picking = false
     const site = curr.value
-    if (s.login || s.area !== 'site' || !site?.detailLoaded || site.id !== s.sid) return
+    if (s.login || s.area !== 'site' || !site?.detailLoaded || site.id !== s.sid || !may('files.change')) return
     if (s.page === page) void enter(site.id)
     // Domain settings must know if there is a folder to choose from.
     else if (s.page === 'Settings' && site.type !== 4 && m.site !== site.id) void start(site.id)

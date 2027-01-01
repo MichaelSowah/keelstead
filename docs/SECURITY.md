@@ -143,6 +143,7 @@ The [original Linux checks](milestones/v0.3.4-step-a.md) and [dev.2 recovery che
 - **The last active administrator stays.** That account cannot be removed, disabled or given another role.
 - **Wrong passwords make only this account wait.** An email without an account gets the same answers and the same waits, so nobody learns which emails exist.
 - **Removing somebody** keeps the name for the audit trail and frees the email. The days on which staging copies of that person end go to the administrator who removes the account.
+- **What stays after a removal.** CI keys, SFTP accounts and database logins belong to a site, not to a person. The page lists those of their sites before you remove somebody. Change the ones that the person knows.
 - **Root in the terminal** can always create, reset, sign out and list accounts. Accounts are in no backup.
 
 ### Alerts by email and Slack
@@ -158,6 +159,22 @@ The [original Linux checks](milestones/v0.3.4-step-a.md) and [dev.2 recovery che
 - **A server that is down cannot send.** Let a service outside watch it too.
 
 [When alerts are sent](JOBS.md#alerts) has the details.
+
+**What needs a password.** Every change of the team needs the password of the administrator who makes it, and the code while their two-factor login is on. For your own account, name, time zone and notifications need nothing more. A new email or password needs your present password. Where a code is needed too, the answer never says which of the two was wrong.
+
+**Sessions.** Account settings lists your own sessions with browser and last use. You can end one or all others. A new password ends the others too. A session ends after 30 minutes without use and always after 12 hours.
+
+**The audit trail** names who did something, also after the account is removed. You can filter it by person and site. A site manager sees and downloads only the entries of their own sites. Entries from before v0.8.1 have no name.
+
+### The first account
+
+**New in v0.8.1.** On a server without an account, `keelstead api enable` prints the address of the dashboard and a setup code. Open the address through the tunnel, then enter the code, your name, your email and a password. You are then signed in as administrator.
+
+- The code has 12 characters without look-alikes. It works once, for 30 minutes. Five wrong codes end it. `keelstead operator setup-code` prints a new one.
+- The server stores only a digest of the code.
+- Until the account exists, the dashboard answers this page and nothing else. If two people send the same code at once, one of them gets the account.
+
+The account from v0.7.1 signs in with its password as before. The dashboard then asks for a name and an email. After that, sign in with the email.
 
 ### Two-factor login
 

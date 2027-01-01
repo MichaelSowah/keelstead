@@ -1,9 +1,11 @@
 // The installed console's data source: the management API through the console's
 // session, CSRF, throttling and cross-tab sign-out. It supplies only facts the API
 // returns. Actions it does not provide report that they are not connected yet.
+import { denied } from '../../dashboard/team.js'
 import { reactive, toRaw, watch, nextTick, provide } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { useConsole } from '../console'
+import { personLabel, personName } from '../accounts'
 import { Failure, historyRanges, request, validFound, validSummary } from '../api'
 import { environment } from '../useBackup'
 import { readSources, readRelease } from '../deployments'
@@ -11,7 +13,7 @@ import { finished } from '../backups'
 import { keptFolders, keptLines } from '../keptFiles'
 import { openLogin, openSite } from '../preview'
 import { wordpressPage } from './wordpress.js'
-import { actionNames, auditAction, human, jobLabel, jobName, jobResult, jobTarget, releaseTitle, schedulerDrainAdvice, sourceName, statusLabel, utc, waitReasons } from '../presentation'
+import { actionNames, auditAction, auditOutcome, human, jobLabel, jobName, jobResult, jobTarget, releaseTitle, schedulerDrainAdvice, sourceName, statusLabel, utc, waitReasons } from '../presentation'
 import { filesText, folderControl, folderName, folderPlace, folderProblem, releaseFolder } from '../folders'
 import { engines as engineLabels } from '../../dashboard/database.js'
 import { asText, codeLabel, codeView } from '../files'
@@ -24,6 +26,8 @@ import { serverTools } from './firewall.js'
 import { databaseFrom, variablesFrom } from './records.js'
 import { siteAccess } from './access.js'
 import { siteNotifications } from './notifications.js'
+import { auditPeople, siteAccounts } from './accounts.js'
+import { auditActors } from './auditActors.js'
 import { createSignIn } from './signIn.js'
 import { siteData } from './data.js'
 import { siteDisk } from './disk.js'
@@ -61,6 +65,7 @@ const cutoverNotes = {
   not_eligible: 'This copy cannot be cut over: staging copies and sites without a release stay private.'
 }
 const typeOf = site => Object.keys(typeIndex).find(key => typeIndex[key] === site.type) || ''
+const publishers = { ci: 'CI', keelstead: 'Keelstead', terminal: 'Terminal' }
 function releaseFrom(r, domain, type) {
   return {
     rev: r.revision,
@@ -70,6 +75,8 @@ function releaseFrom(r, domain, type) {
     ...(r.source === 'ci' && { ci: { commit: asText(r.code?.revision, 7) } }),
     publishedAt: r.publishedAt,
     title: releaseTitle(r),
+    actor: r.person ? personName(r.person) : publishers[r.source] || 'Operator',
+    removed: !!r.person?.removed,
     age: minutesSince(r.publishedAt),
     live: r.live,
     facts: [
@@ -77,7 +84,8 @@ function releaseFrom(r, domain, type) {
       ['Revision', 'r' + r.revision],
       ...(r.label ? [['Label', r.label]] : []),
       ['Published by', actionNames[r.action]],
-      ['Source', { ci: 'CI', keelstead: 'Keelstead' }[r.source] || 'Operator'],
+      ...(r.person ? [['Actor', personLabel(r.person)]] : []),
+      ['Source', r.person ? 'Dashboard' : publishers[r.source] || 'Operator'],
       ['Visibility', r.visibility === 'public' ? 'Public' : 'Private'],
       ...(r.code ? [['Files', codeLabel(r.code)]] : []),
       // A proxy's record does not say whether it had files.
@@ -148,28 +156,29 @@ function settingsInto(site, x) {
     ]
   site.vars = variablesFrom(x)
 }
-// Audit trail: fixed codes become words; the operator's ID never arrives.
-const auditActors = { ci: 'CI', operator: 'Operator', server: 'Server CLI', anonymous: 'Not signed in' }
+// Audit trail: fixed codes become words. A person is named as in the filter.
+const otherActors = { ...auditActors, server: auditActors.terminal, operator: 'Operator' }
 const auditTime = (t) => {
   const d = new Date(t)
   return d.getUTCDate() + ' ' + d.toLocaleString('en-GB', { month: 'short', timeZone: 'UTC' }) + ' ' + d.toISOString().slice(11, 16)
 }
-function auditFrom(e, domains) {
+function auditFrom(e, domains, people) {
   const action = auditAction(e)
-  const target = e.target ? domains[e.target] || 'Site ' + e.target.slice(0, 8) : '—'
+  const target = e.target ? domains[e.target] || 'Site ' + e.target.slice(0, 8) : e.about ? personLabel(e.about) : '—'
+  const actor = e.person ? people.find((p) => p.id === e.person.id)?.label || personLabel(e.person) : otherActors[e.actor]
   const facts = [
     ['Event', action],
     ['Target', target],
-    ['Actor', auditActors[e.actor]],
+    ['Actor', actor],
     ['Time (UTC)', e.time.slice(0, 16).replace('T', ' ')],
-    ['Outcome', human(e.outcome)]
+    ['Outcome', auditOutcome(e)]
   ]
   if (e.revision) facts.push(['Revision', 'r' + e.revision])
   if (e.fingerprint) facts.push(['Key', e.fingerprint])
   if (e.backup) facts.push(['Backup', e.backup])
   if (e.account) facts.push(['SFTP account', e.account])
   if (e.job) facts.push(['Job ID', e.job])
-  return { action, target, actor: auditActors[e.actor], time: auditTime(e.time), facts }
+  return { action, target, actor, time: auditTime(e.time), facts }
 }
 
 // Storage & backups: whole-server recovery points share the site mapping.
@@ -445,7 +454,7 @@ const s = reactive({
   logOlder: false,
   limit: '100',
   day: 'Today',
-  role: 'Operator',
+  role: '',
   alerts: true,
   page: 'Sites',
   sid: 0,
@@ -453,8 +462,8 @@ const s = reactive({
   services: [],
   engines: [],
   firewall: [],
-  // The dashboard has one built-in operator: password sign-in, no email.
-  roles: [{ Name: 'Operator', Email: 'Not used', Zone: 'UTC', Role: 'Administrator', Sites: 'All sites', Status: 'Active' }],
+  // Who has an account. See accounts.js.
+  roles: [],
   schedules: [],
   destinations: [],
   retired: [],
@@ -508,7 +517,7 @@ const aliases = {
   Databases: 'Database'
 }
 
-function liveActions({ s, curr, cli, active, tabs, serverNav, serverTabs, open, dismiss, note, jump, centerActiveTab, confirm, modal, validDomain, exists, fsUI, form, editing, inlineAt, unsaved, openFile, leaveFile }) {
+function liveActions({ s, curr, cli, active, tabs, serverNav, serverTabs, open, dismiss, note, jump, centerActiveTab, confirm, modal, validDomain, exists, fsUI, form, editing, inlineAt, unsaved, openFile, leaveFile, auditFilter }) {
   const router = useRouter()
   const route = useRoute()
   const c = useConsole({ allSites: true, accepted: (id, jobId, revision) => follow(id, jobId, revision) })
@@ -528,7 +537,8 @@ function liveActions({ s, curr, cli, active, tabs, serverNav, serverTabs, open, 
   sitePhp({ s, c, curr, go: (...args) => go(...args), ...ops })
   stagingFiles({ s, go: (...args) => go(...args), deployment: (...args) => deployment(...args) })
   serverTools({ s, c })
-  const access = siteAccess({ s, c, changePassword: manageOperator })
+  const accounts = siteAccounts({ s, c, auditFilter, logout: () => c.logout() })
+  const access = siteAccess({ s, c, changePassword: () => accounts.open(go) })
   siteNotifications({ s, c, curr })
   const oneClick = site => (site.container || site.type === 2) && !site.staging && !site.privateRecovery && site.rev > 0
   const deployment = (site, verb, ...rest) => ['restart', 'start'].includes(verb) && oneClick(site) ? updates.act(site, verb) : review(site, verb, ...rest)
@@ -586,18 +596,24 @@ function liveActions({ s, curr, cli, active, tabs, serverNav, serverTabs, open, 
   window.addEventListener('beforeunload', (e) => { if (parked) e.preventDefault() })
 
   watch(
-    () => [c.session.value, c.canLogin.value, c.busy.value, c.cooldown.value, c.notice.value, c.page.value, c.refused.value, c.twoFactor.value],
+    () => [c.session.value, c.canLogin.value, c.busy.value, c.cooldown.value, c.notice.value, c.page.value, c.refused.value, c.twoFactor.value, c.account.value, c.firstAccount.value, c.emailLogin.value, accounts.completing.value],
     () => {
-      s.login = !c.session.value
+      // The older account first gets its name and email. Until then nothing else opens.
+      s.completeAccount = c.session.value && accounts.unnamed()
+      s.register = c.firstAccount.value
+      s.legacyAccount = !c.emailLogin.value
+      s.login = !c.session.value || s.completeAccount
       // A locked view need not have a challenge. Never mount a password
       // form until the server has explicitly returned one.
-      s.sessionView = c.session.value ? 'workspace' : c.canLogin.value ? 'challenge'
+      // The form stays while it is sent, so a refusal leaves the name and email in it.
+      const entering = s.sessionView === 'challenge' && c.busy.value
+      s.sessionView = s.completeAccount ? 'challenge' : c.session.value ? 'workspace' : c.canLogin.value || entering ? 'challenge'
         : c.busy.value || !c.notice.value ? 'checking' : 'locked'
       s.retrySeconds = c.cooldown.value
-      s.authBusy = c.busy.value || c.cooldown.value > 0
+      s.authBusy = c.busy.value || c.cooldown.value > 0 || accounts.completing.value
       s.loading = c.busy.value && !c.page.value
       s.siteProblem = c.busy.value || c.cooldown.value ? '' : c.notice.value
-      s.authFailure = s.login ? access.signInProblem() : ''
+      if (!s.completeAccount) s.authFailure = s.login ? access.signInProblem() : ''
       if (!s.login && document.title === 'Keelstead · Operator console') sync()
       // A text that was not saved when the session ended is there again.
       if (!s.login && parked) {
@@ -663,6 +679,7 @@ function liveActions({ s, curr, cli, active, tabs, serverNav, serverTabs, open, 
       ...(job.committedRevision ? [['Committed revision', 'r' + job.committedRevision]] : []),
       ...(job.pendingFollowUps?.length ? [['Check next', job.pendingFollowUps.join(', ')]] : []),
       ['Site', jobTarget(job)],
+      ...(job.person ? [['Actor', personLabel(job.person)]] : []),
       ['Source', sourceName(job.source)],
       ...(job.push?.commit ? [['Commit', asText(job.push.commit, 40) + ' · reported by CI']] : []),
       ...(job.scope === 'site' && job.revision > 0 ? [['Requested revision', 'r' + job.revision]] : []),
@@ -924,7 +941,8 @@ function liveActions({ s, curr, cli, active, tabs, serverNav, serverTabs, open, 
   watch([c.audit, c.page], ([list, page]) => {
     if (!list) return
     const domains = Object.fromEntries((page?.items || []).map((x) => [x.id, x.domain]))
-    s.activity = list.items.map((e) => auditFrom(e, domains))
+    const people = auditPeople(list.people)
+    s.activity = list.items.map((e) => auditFrom(e, domains, people))
   })
   // The model's ranges match the API's: a pick loads that range.
   watch(
@@ -1200,7 +1218,7 @@ function liveActions({ s, curr, cli, active, tabs, serverNav, serverTabs, open, 
 
   function sync() {
     const [hash, part] = /^#deployments\/ci(\/commands)?$/.test(route.hash) ? ['deployments', route.hash] : [decodeURIComponent(route.hash.slice(1)), '']
-    s.ci.page = route.name === 'site' && !!part
+    s.ci.page = route.name === 'site' && !!part && s.rights?.manage !== false
     s.ci.focus = part.endsWith('/commands')
     s.ci.dialog = null
     s.sid = route.name === 'site' ? String(route.params.id) : 0
@@ -1234,8 +1252,15 @@ function liveActions({ s, curr, cli, active, tabs, serverNav, serverTabs, open, 
   // The first sync waits for start: the model's dimmed-button check is not
   // ready while the source's actions are being created.
   watch(() => route.fullPath, () => {
-    s.mobile = s.account = false
+    s.mobile = s.account = s.accountOpen = false
     sync()
+  })
+  // An address of a page that the role does not have.
+  watch(() => [s.login, s.area, s.rights], () => {
+    const r = s.rights
+    if (s.login || !r) return
+    if (s.area === 'add-site' && !r.add) void go()
+    else if (s.area === 'update' && r.readOnly || s.area === 'wordpress' && !r.manage) void go('Overview', { id: s.sid })
   })
   // A text that is not saved asks before another page opens. The question needs
   // the text on the screen. Anywhere else it only waits.
@@ -1249,6 +1274,7 @@ function liveActions({ s, curr, cli, active, tabs, serverNav, serverTabs, open, 
   watch(() => tabs.value.join('|'), () => s.area === 'site' && sync())
 
   function go(page = 'Sites', a = null, tab = '') {
+    s.accountOpen = false
     page = aliases[page] || (page === 'Backups' && !a ? 'Storage & backups' : page)
     if (a) tab ||= pageNamed(page).part
     if (a)
@@ -1259,7 +1285,8 @@ function liveActions({ s, curr, cli, active, tabs, serverNav, serverTabs, open, 
     if (page === 'Activity') return router.push({ path: '/server/activity', hash: tab ? '#' + sl(tab) : '' })
     return router.push({ path: '/server', hash: '#' + sl(page) + (tab ? '/' + sl(tab) : '') })
   }
-  const { submit: login, back: signInBack } = createSignIn({ c, s })
+  const { submit: signIn, back: signInBack } = createSignIn({ c, s })
+  const login = (form) => s.completeAccount ? accounts.complete(form) : s.register ? accounts.enter(form) : signIn(form)
   async function shortcut(summary, verb, release) {
     const power = verb !== 'launch'
     const flight = new AbortController()
@@ -1291,14 +1318,6 @@ function liveActions({ s, curr, cli, active, tabs, serverNav, serverTabs, open, 
     } catch (err) {
       if (!flight.signal.aborted) { panel.text = 'Could not verify this destination.'; c.lookupFailure(err) }
     } finally { reset() }
-  }
-  function manageOperator() {
-    cli(
-      'Operator account',
-      'Operator',
-      'keelstead operator reset\nkeelstead operator revoke',
-      'reset replaces the password and signs out every session. revoke signs out every session and keeps the password.'
-    )
   }
   function application(action, site) {
     open({
@@ -1332,6 +1351,7 @@ function liveActions({ s, curr, cli, active, tabs, serverNav, serverTabs, open, 
     rollback: site => application('rollback', site),
     go,
     login,
+    accountEdit: () => accounts.open(go),
     logout: () => fileShown() ? leaveFile(() => c.logout()) : c.logout(),
     loadMoreSites: c.moreSites,
     pageMigrations(a, n, size) {
@@ -1351,7 +1371,6 @@ function liveActions({ s, curr, cli, active, tabs, serverNav, serverTabs, open, 
     },
     logs: () => [],
     olderLogs: () => ops.olderLogs(),
-    manageOperator,
     ...data,
     setupDestination() {
       cli(
@@ -1408,6 +1427,8 @@ function liveActions({ s, curr, cli, active, tabs, serverNav, serverTabs, open, 
       get type() { return typeOf(curr.value) },
       get control() {
         const a = curr.value
+        // The saved folder comes with the settings, which this role cannot read.
+        if (s.rights?.manage === false) return { editable: false, value: '', note: denied, next: '', command: '' }
         return folderControl({ type: this.type, revision: a.rev, staging: !!a.staging, private: !!a.privateRecovery, stopped: a.stopped,
           copy: !!a.stage, candidate: a.staging ? a.stageFacts?.candidate || null : null,
           folder: a.stored?.folder || null, loading: c.busy.value })
@@ -1424,7 +1445,7 @@ function liveActions({ s, curr, cli, active, tabs, serverNav, serverTabs, open, 
       portError: '',
       portLocked: true,
       get browseReason() { return this.locked ? '' : disk.picker.reason },
-      get browseAttrs() { return disk.picker.ready ? {} : { disabled: true, title: 'Reading the folders…' } },
+      get browseAttrs() { return s.rights?.manage === false ? { disabled: true, title: denied } : disk.picker.ready ? {} : { disabled: true, title: 'Reading the folders…' } },
       get selected() { return this.at(disk.picker.folder, true) },
       get service() { return serviceSite(curr.value) },
       // Live sites leave php unset (no version to show); PHP is type 0.

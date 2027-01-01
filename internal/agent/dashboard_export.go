@@ -81,6 +81,10 @@ func (a *authenticator) exportRows(ctx context.Context, d [32]byte, w exportBoun
 	if !ok {
 		return nil, errAction
 	}
+	who, e := a.s.people(ctx)
+	if e != nil {
+		return nil, e
+	}
 	for n, query := range []string{
 		"SELECT seq,at,actor,event,target,revision,request,job,outcome,0 FROM audit WHERE seq>? AND seq<=? AND at>?-7776000 AND " + ownAudit("?4", "?5") + " ORDER BY seq LIMIT 64",
 		"SELECT rowid,minute*60,'anonymous','denial','',0,'','',reason,total FROM denials WHERE rowid>? AND rowid<=? AND minute>?/60-1440 AND ?4 AND ?5=?5 ORDER BY rowid LIMIT 64",
@@ -101,9 +105,10 @@ func (a *authenticator) exportRows(ctx context.Context, d [32]byte, w exportBoun
 				return nil, e
 			}
 			r.name()
+			r.names(who)
 			r.Time = time.Unix(at, 0).UTC().Format(time.RFC3339)
 			line, e := json.Marshal(r)
-			if e != nil || len(line) > 1024 {
+			if e != nil || len(line) > 2048 {
 				rows.Close()
 				return nil, errAction
 			}

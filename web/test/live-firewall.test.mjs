@@ -280,7 +280,7 @@ test('the checks of answers know the new fields, and every event has a name', ()
   assert(!validServices({ ...list, restarting: '<b>' }))
   assert(!validServices({ ...list, running: [{}] }))
   for (const event of ['firewall.on', 'firewall.off', 'firewall.add', 'firewall.edit', 'firewall.remove', 'firewall.keep', 'firewall.undo', 'service.agent', 'service.api', 'service.sftp']) {
-    assert(validAudit({ items: [{ time: '2027-01-01T10:00:00Z', event, actor: 'operator', target: '', revision: 0, job: '', outcome: 'success', count: 0 }] }), event)
+    assert(validAudit({ items: [{ time: '2027-01-01T10:00:00Z', event, actor: 'operator', target: '', revision: 0, job: '', outcome: 'success', count: 0 }], people: [] }), event)
     assert(auditAction({ event, outcome: 'success' }), event)
   }
 })

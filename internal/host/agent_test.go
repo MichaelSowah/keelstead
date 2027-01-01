@@ -105,6 +105,16 @@ func TestAgentPromotionDeploymentAndBackup(t *testing.T) {
 	db, err := sql.Open("sqlite", m.host.database())
 	must(t, err)
 	defer db.Close()
+	// Each published version names its job, which the agent needs for the person.
+	prod, err := m.recorded(stageSource)
+	must(t, err)
+	releases, err := m.ManagementReleases(t.Context(), prod.ID, 25)
+	must(t, err)
+	for n, want := range []string{deploy.ID, rb.ID, j.ID} {
+		if releases[n].Request != want {
+			t.Fatalf("version %d: %q, want %q", releases[n].Revision, releases[n].Request, want)
+		}
+	}
 	for _, item := range []agent.Job{j, rb, deploy} {
 		var n int
 		must(t, db.QueryRow("SELECT count(*) FROM jobs WHERE request_id=? AND finished_at IS NOT NULL", item.ID).Scan(&n))

@@ -1071,3 +1071,18 @@ test('an export is saved only when every byte arrived', async (t) => {
   await settled(() => stops() > before)
   assert.deepEqual([m.busy, m.error], [false, 'Not complete. No file was saved.'])
 })
+
+test('a part that the role cannot read is not asked for and does not wait', async (t) => {
+  const { allRights, setRights } = await vite.ssrLoadModule('/src/rights.ts')
+  t.after(() => setRights(null))
+  const pages = { Settings: ['cache', 'traffic', 'trafficRules'], Domains: ['routing'], 'Workers & Cron': ['cron'], 'Files & SSH': ['sftp'] }
+  for (const [page, parts] of Object.entries(pages)) {
+    setRights(allRights.slice(0, 1))
+    const { api, ops, s } = await openConsole(t, page)
+    assert.deepEqual([api.reads, parts.filter((p) => ops[p].loading)], [[], []], page)
+    s.login = true
+    await nextTick()
+    setRights(allRights)
+    assert((await openConsole(t, page)).api.reads.length, page + ' reads nothing at all')
+  }
+})
