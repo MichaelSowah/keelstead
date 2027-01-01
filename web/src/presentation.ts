@@ -96,6 +96,7 @@ export function jobResult(state: string, result: string, operation = '', { failu
     return 'The application password change did not finish. In Database users, choose Change password for the application and then Continue.'
   if (Object.hasOwn(dataMessages, result)) return dataMessages[result as keyof typeof dataMessages]
   if (result === 'transfer_failed') return 'The transfer failed. Check the local archive and send it again without taking a new backup.'
+  if (result === 'copy_failed') return 'The backup is saved on this server, but its copy did not reach the destination. Destinations says why. Send it again from Recovery points.'
   if (result === 'verification_failed') return 'Could not verify the local ciphertext. Check the archive before using it.'
   if (result === 'partial_backup') return 'Full server backup failed. Review the individual sets and skipped sites in Archives and attempts.'
   if (result === 'backup_failed') return 'Capture failed. Review the attempt history.'
@@ -281,6 +282,12 @@ const auditActions: Record<string, string> = {
   'ci.remove': 'CI key removed from the server',
   'ci.key': 'CI key made on the server',
   'backup.deleted': 'Old backup deleted by its schedule',
+  'destination.add': 'Destination added',
+  'destination.replace': 'Destination changed',
+  'destination.remove': 'Destination removed',
+  'destination.test': 'Destination tested',
+  'disk.limit': 'Disk limit changed',
+  'server.details': 'Server settings changed',
   'cache.purge': 'Cache purged',
   'sftp.edit': 'SFTP account changed',
   'sftp.off': 'SFTP account turned off',

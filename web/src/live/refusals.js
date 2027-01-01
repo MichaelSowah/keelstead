@@ -3,6 +3,7 @@ import { dataMessages } from '../dataMessages'
 import { fileMessages } from '../fileMessages'
 import { folderRefusals } from '../folders'
 import { sharedMessages, siteMessages } from '../siteMessages'
+import { limitText } from '../storage'
 
 // The sentence of the screen that asked, then the one for every screen, then
 // the general one of the answer.
@@ -10,6 +11,7 @@ export const refusal = (e, action) => {
   const own = siteMessages(action)
   if (e.variable && ['node_setting', 'node_setting_unclear', 'program_setting'].includes(e.code)) return e.variable + ': ' + errors[e.code]
   if (e.code === 'upgrade_required' && e.details?.command) return 'Upgrade the server’s inventory first: ' + e.details.command
+  if (e.code === 'site_limit' && e.details?.refusal?.limit) return limitText(e.details.refusal)
   return Object.hasOwn(own, e.code) ? own[e.code] : Object.hasOwn(errors, e.code) ? errors[e.code]
     : e.status === 429 && e.delay ? 'Please wait ' + e.delay + (e.delay === 1 ? ' second' : ' seconds') + ' before trying again.' : e.message
 }

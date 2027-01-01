@@ -2,6 +2,7 @@
 // site and from strangers who upload something, so they are only text.
 import { Failure, validID } from './api.ts'
 import { validRefusal } from './files.ts'
+import { limitText } from './storage.ts'
 
 const count = (n: unknown): n is number => Number.isSafeInteger(n) && (n as number) >= 0
 const text = (x: unknown): x is string => typeof x === 'string'
@@ -95,6 +96,7 @@ export const diskMessages: Record<string, string> = {
   too_large: 'This is too large.',
   too_many: 'Choose up to 500 items for this.',
   disk_full: 'The server does not have enough free disk space for this.',
+  site_limit: 'This site has reached its disk limit.',
   task_limit: 'Other copies or uploads still run. Try again when one has ended.',
   piece_order: 'The upload was interrupted. Try again.',
   wrong_size: 'The upload was interrupted. Try again.',
@@ -114,6 +116,7 @@ export function diskProblem(e: any): string {
   if (code === 'too_large' && r.limit) return r.reason === 'files' ? 'This has more than ' + r.limit.toLocaleString('en') + ' files.'
     : r.reason === 'levels' ? 'This has more than ' + r.limit + ' folders inside each other.' : 'This is larger than ' + size(r.limit) + '.'
   if (code === 'disk_full' && r.found) return 'This needs ' + size(r.found) + ' and only ' + size(r.limit || 0) + ' is free on the server.'
+  if (code === 'site_limit' && r.limit) return limitText(r)
   if (Object.hasOwn(diskMessages, code)) return diskMessages[code]!
   return e instanceof Failure ? e.message : new Failure().message
 }

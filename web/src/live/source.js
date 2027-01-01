@@ -25,6 +25,8 @@ import { siteAccess } from './access.js'
 import { createSignIn } from './signIn.js'
 import { siteData } from './data.js'
 import { siteDisk } from './disk.js'
+import { backupElsewhere, serverFacts, serverStorage } from './storage.js'
+import { backupPlaces, onlyHere, siteLimit } from '../storage'
 import { siteProjects } from './projects.js'
 import { siteSetup } from './setup.js'
 import { commandResult } from '../commandResults'
@@ -173,7 +175,6 @@ function auditFrom(e, domains) {
 // Storage & backups: whole-server recovery points share the site mapping.
 // The off-site address and token stay on the server.
 const fullServer = { name: 'Full server' }
-const offsiteStatus = { configured: 'Configured', missing: 'Not configured', invalid: 'Invalid' }
 const lineageOf = (r) => (r.purgePending ? 'Purge pending' : r.environment === 'staging' ? 'Staging copy' : 'Production')
 const diskLabels = {
   images: 'Release images',
@@ -518,6 +519,8 @@ function liveActions({ s, curr, cli, active, tabs, serverNav, serverTabs, open, 
   const data = siteData({ s, c, curr, act: updates.act })
   siteRuntime({ s, c, curr })
   const ops = siteOps({ s, c, curr })
+  serverStorage({ s, c, started: (id) => trackAction(id) })
+  s.backupPlaces = (a) => (a ? c.backupList.value : c.serverBackups.value)?.destinations || []
   const disk = siteDisk({ s, c, curr, fsUI, editing, note, confirm, form, modal, open, openFile, dismiss, inlineAt, Icon,
     publish: (site) => updates.open(site, 'Files & SSH', { working: true }) })
   ciPage({ s, router })
@@ -883,11 +886,18 @@ function liveActions({ s, curr, cli, active, tabs, serverNav, serverTabs, open, 
   watch(c.server, (facts) => {
     Object.assign(s, serverFrom(facts || null))
     if (facts) s.settings.Hostname = facts.hostname || 'Not a valid hostname'
+    describe()
   })
+  // What somebody saved about this server, and its addresses.
+  function describe() {
+    const x = c.serverSettings.value
+    if (x?.addresses) Object.assign(s.serverCard, { name: x.display || s.serverCard.name, facts: serverFacts(x) })
+  }
   // Each site has its own sources, so a source of one is not kept for another.
   watch(() => s.sid, () => { s.log = 'Application'; s.day = 'Today' })
   watch(c.serverSettings, (x) => {
     if (!x) return
+    describe()
     s.recovery = {
       state: x.recovery === 'mounted' ? 'On mounted storage' : 'Download confirmed',
       command: 'keelstead recovery status\nkeelstead recovery verify --help'
@@ -904,7 +914,6 @@ function liveActions({ s, curr, cli, active, tabs, serverNav, serverTabs, open, 
   watch(c.serverBackups, (x) => {
     if (!x) return
     s.backups = [...s.backups.filter((b) => b.site), ...x.items.map((b) => recoveryFrom(b, fullServer))]
-    s.destinations = [{ Name: 'Off-site collection', Provider: 'HTTPS', Region: '—', Status: offsiteStatus[x.offsite] }]
     s.retired = x.retired.map((r) => ({
       id: r.id,
       name: r.domain,
@@ -958,6 +967,7 @@ function liveActions({ s, curr, cli, active, tabs, serverNav, serverTabs, open, 
     if (c.settings.value) settingsInto(site, c.settings.value)
     stagingInto(site, c.staging.value)
     site.privateRecovery = !!detail.recovery?.private
+    Object.assign(site, siteLimit(detail.disk))
     site.detailLoaded = true
     delete site.workerHealth
     const at = s.sites.findIndex((a) => a.id === detail.id)
@@ -1019,7 +1029,7 @@ function liveActions({ s, curr, cli, active, tabs, serverNav, serverTabs, open, 
   function archiveAction(a, action, archiveId, changed, offsite=false) {
     if (a && (a.id!==curr.value?.id || a.privateRecovery)) return
     const site = a || { name: 'SERVER', id: '', rev: 0 }
-    open({kind:'deployment',action,site,offsite,archive:{archiveId,server:!a},title:jobName({operation:action}),
+    open({kind:'deployment',action,site,offsite,places:s.backupPlaces(a),archive:{archiveId,server:!a},title:jobName({operation:action}),
       send:c.applicationRequest, failure:c.lookupFailure, accepted:id=>trackAction(id, a, undefined, changed) })
   }
   provide('archiveAction', archiveAction)
@@ -1038,12 +1048,14 @@ function liveActions({ s, curr, cli, active, tabs, serverNav, serverTabs, open, 
     if (!asking || !a || asking !== d.id || s.sid !== d.id || c.busy.value) return
     asking = ''
     if ((a.capture && !a.capture.done) || s.error || c.backup.intent.value) return
+    const places = s.backupPlaces(a)
     confirm(
       'Back up ' + d.domain + '?',
       'This backup can delay later changes to this site. It runs in the background, even if you sign out.',
       'Start backup',
-      () => c.confirmBackup(d.id, d.revision),
+      ({ Destination }) => Destination === onlyHere ? c.confirmBackup(d.id, d.revision) : elsewhere(d, places, Destination),
       {
+        fields: [['Destination', backupPlaces(places)]], values: { Destination: onlyHere },
         facts: [
           ['Domain', d.domain],
           ['Environment ID', d.id],
@@ -1052,6 +1064,15 @@ function liveActions({ s, curr, cli, active, tabs, serverNav, serverTabs, open, 
         ]
       }
     )
+  }
+  // A backup that also goes to a destination has its own review.
+  async function elsewhere(d, places, name) {
+    try {
+      const jobId = await backupElsewhere(c, d, places, name)
+      if (!s.login) follow(d.id, jobId, d.revision)
+    } catch (e) {
+      if (!s.login) note(e.text)
+    }
   }
   // Follow an accepted job on its site's Backups tab until it finishes.
   let following, followed

@@ -191,6 +191,7 @@ const validKept = (k: KeptWarning) => !!k && typeof k.site === 'string' && typeo
 export interface BackupSchedule {
   daily: string
   offsite: boolean
+  destinationId?: string
   active: boolean
   installed: boolean
   enabled: boolean
@@ -205,7 +206,9 @@ export interface BackupSchedule {
 export interface ScheduleSettings { frequency: '' | 'Hourly' | 'Daily' | 'Weekly'; time: string; minute: number; weekday: string; retention: number; enabled: boolean }
 // The facts for the estimate. null if the server could not read them.
 export interface ScheduleStats { lastBytes: number | null; freeBytes: number; count: number; scheduled: number; capacity: number }
-export interface BackupList { items: RecoveryPoint[]; schedule: BackupSchedule | null; scheduleStats: ScheduleStats | null; scheduleUpgrade?: string }
+export interface BackupList { items: RecoveryPoint[]; schedule: BackupSchedule | null; scheduleStats: ScheduleStats | null; scheduleUpgrade?: string
+  // The places to choose for a copy.
+  destinations?: { id: string; name: string }[] }
 const clockText = /^([01][0-9]|2[0-3]):[0-5][0-9]$/
 const weekdays = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday']
 // A timer that cannot be read has no frequency.
@@ -218,20 +221,26 @@ export const validRecoveryPoint = (b: RecoveryPoint) => validID(b.id) &&
   Number.isSafeInteger(b.sizeBytes) && b.sizeBytes >= 0 && typeof b.offsite === 'boolean' &&
   ['passed', 'failed', 'unchecked'].includes(b.check) &&
   (b.kept === undefined || Array.isArray(b.kept) && b.kept.every(validKept)) && (b.keptMore === undefined || whole(b.keptMore))
+const validPlace = (d: { id: string; name: string }) => !!d && (validID(d.id) || d.id === 'offsite.json') && shortText(d.name)
 export const validBackupList = (l: BackupList) => Array.isArray(l.items) && l.items.length <= 50 &&
+  (l.destinations === undefined || Array.isArray(l.destinations) && l.destinations.every(validPlace)) &&
   l.items.every(validRecoveryPoint) && validStats(l.scheduleStats) && (l.scheduleUpgrade === undefined || rootCommand(l.scheduleUpgrade)) &&
   (l.schedule === null || typeof l.schedule === 'object' && validSchedule(l.schedule.settings, l.schedule.inconsistent) &&
   ['active', 'attention', 'failed', 'disabled'].includes(l.schedule.health) && typeof l.schedule.healthText === 'string' &&
   (l.schedule.next === undefined || typeof l.schedule.next === 'string') && (l.schedule.last === undefined || !Number.isNaN(Date.parse(l.schedule.last))) && typeof l.schedule.offsite === 'boolean' &&
+  (l.schedule.destinationId === undefined || typeof l.schedule.destinationId === 'string') &&
   typeof l.schedule.active === 'boolean' && typeof l.schedule.installed === 'boolean' &&
   typeof l.schedule.enabled === 'boolean' && typeof l.schedule.inconsistent === 'boolean' &&
   (l.schedule.lastFailed === undefined || typeof l.schedule.lastFailed === 'boolean'))
 // The running release and the recovery state.
-export interface ServerSettings { version: string; inventorySchema: number; queueSchema: number; recovery: 'confirmed' | 'mounted'; arch?: string }
+export interface ServerSettings { version: string; inventorySchema: number; queueSchema: number; recovery: 'confirmed' | 'mounted'; arch?: string
+  display?: string; region?: string; timeZone?: string; hostname?: string; system?: string; addresses?: string[]; hardware?: string }
 export const validServerSettings = (x: ServerSettings) => !!x && typeof x.version === 'string' &&
   /^v\d+\.\d+\.\d+(-[0-9a-z.]{1,32})?$/.test(x.version) && Number.isSafeInteger(x.inventorySchema) && x.inventorySchema > 0 &&
   Number.isSafeInteger(x.queueSchema) && x.queueSchema > 0 && ['confirmed', 'mounted'].includes(x.recovery) &&
-  [undefined, 'amd64', 'arm64'].includes(x.arch)
+  [undefined, 'amd64', 'arm64'].includes(x.arch) &&
+  [x.display, x.region, x.timeZone, x.hostname, x.system, x.hardware].every((v) => v === undefined || typeof v === 'string' && v.length <= 256) &&
+  (x.addresses === undefined || Array.isArray(x.addresses) && x.addresses.every((v) => shortText(v, 64)))
 // The newest audit events: fixed codes, times and IDs only.
 export interface AuditEvent {
   time: string; event: string; actor: 'operator' | 'server' | 'anonymous' | 'ci'; target: string
@@ -279,7 +288,7 @@ export function filePath(action: string, id: string, piece = 0) {
 }
 const diskEvents = ['edit', 'reset', 'create', 'rename', 'mode', 'move', 'copy', 'compress', 'extract', 'trash', 'restore', 'delete', 'empty', 'upload', 'open', 'download'].map((verb) => 'disk.' + verb)
 const logExports = ['all', 'application', 'access', 'errors', 'caddy', 'worker', 'cron'].map((source) => 'logs-export.' + source)
-export const auditEvents = ['stage-expiry.claimed', 'stage-expiry.blocked', 'reauth.verified', 'loopback.publish', 'preview.open', 'wordpress.login', 'cron.run', 'cron.stop', 'files.upload', 'files.cancel', 'files.check', 'files.stop', 'files.php', 'ci.key_add', 'ci.key_discard', 'ci.key_stop', 'ci.address', 'ci.commands_off', 'ci.install', 'ci.remove', 'ci.key', 'backup.deleted', 'cache.purge', 'sftp.edit', 'sftp.off', 'sftp.remove', ...diskEvents, ...logExports, ...deploymentActions.flatMap(a => [a + '.accepted', a + '.transition']), 'session.login', 'session.logout', 'register.accepted', 'register.transition', 'rollback.accepted', 'rollback.transition', 'backup.accepted', 'backup.transition', 'operator.create',
+export const auditEvents = ['stage-expiry.claimed', 'stage-expiry.blocked', 'reauth.verified', 'loopback.publish', 'preview.open', 'wordpress.login', 'cron.run', 'cron.stop', 'files.upload', 'files.cancel', 'files.check', 'files.stop', 'files.php', 'ci.key_add', 'ci.key_discard', 'ci.key_stop', 'ci.address', 'ci.commands_off', 'ci.install', 'ci.remove', 'ci.key', 'backup.deleted', 'destination.add', 'destination.replace', 'destination.remove', 'destination.test', 'disk.limit', 'server.details', 'cache.purge', 'sftp.edit', 'sftp.off', 'sftp.remove', ...diskEvents, ...logExports, ...deploymentActions.flatMap(a => [a + '.accepted', a + '.transition']), 'session.login', 'session.logout', 'register.accepted', 'register.transition', 'rollback.accepted', 'rollback.transition', 'backup.accepted', 'backup.transition', 'operator.create',
   'operator.reset', 'operator.revoke', 'sessions.revoke', 'api.enable', 'api.disable', 'two_factor.on', 'two_factor.off', 'two_factor.remove', 'denial']
 export const validAudit = (x: AuditList) => !!x && Array.isArray(x.items) && x.items.length <= 100 &&
   x.items.every((e) => !!e && typeof e.time === 'string' && !Number.isNaN(Date.parse(e.time)) &&
@@ -614,7 +623,8 @@ export function refusalDetails(data: any): Details {
 }
 const refusedFields = ['repository', 'branch', 'projectFolder', 'phpVersion', 'nodeVersion', 'pythonVersion', 'packageGroups', 'startCommand', 'writableFolders', 'kind', 'name', 'owner', 'databaseName', 'registry', 'username', 'token', 'port', 'healthPath', 'memoryMiB', 'graceSeconds',
   'schedule', 'command', 'commandSet', 'key', 'certificate', 'chain', 'names', 'publicKey', 'host',
-  'type', 'path', 'dest', 'code', 'value', 'redirect', 'compression', 'limit', 'format', 'keep', 'index', 'version', 'connect', 'read', 'write', 'wait', 'stream', 'buffer', 'preserve', 'cache', 'errors', 'passwords', 'paths', 'match', 'action', 'engine', 'lifetime', 'day', 'lines', 'search', 'source', 'label', 'home']
+  'type', 'path', 'dest', 'code', 'value', 'redirect', 'compression', 'limit', 'format', 'keep', 'index', 'version', 'connect', 'read', 'write', 'wait', 'stream', 'buffer', 'preserve', 'cache', 'errors', 'passwords', 'paths', 'match', 'action', 'engine', 'lifetime', 'day', 'lines', 'search', 'source', 'label', 'home',
+  'Name', 'Type', 'Provider', 'Endpoint', 'Region', 'Bucket', 'Folder', 'Server', 'Port', 'User', 'Address', 'Access key', 'Secret key', 'Password']
 
 export class Failure {
   constructor(readonly status = 0, readonly code = '', readonly delay = 0, readonly variable = '', readonly field = '', readonly details: Details = {}) {}
@@ -649,6 +659,7 @@ type Mutation = { proof: string; action: { body: object; key?: string }; passwor
   | { proof: string; password?: string; code?: string; backup?: never }
   | { proof: string; backup: { key: string; revision: number }; password?: never }
 
+const storageSaves = ['server/destinations/remove', 'server/disk-limits', 'server/settings']
 // The server waits 30 seconds for a piece of a ZIP. Its answer needs a moment.
 const pieceTime = 38000
 // Keep request bodies and server diagnostics out of errors.
@@ -668,7 +679,7 @@ export async function request<T>(path: string, signal: AbortSignal, auth?: Mutat
       ...(piece ? { 'Content-Type': 'application/octet-stream' } : {}) } : {},
     body: piece ? piece : action ? JSON.stringify(action.body) : auth?.backup ? JSON.stringify({ revision: auth.backup.revision }) : auth?.password !== undefined ? JSON.stringify({ password: auth.password, ...('code' in auth && auth.code ? { code: auth.code } : {}) }) : undefined
   })
-  if ((['logout', 'reauth', 'two-factor/confirm', 'two-factor/off'].includes(path) || path.endsWith('/cancel')) && response.status === 204) return undefined as T
+  if ((['logout', 'reauth', 'two-factor/confirm', 'two-factor/off'].includes(path) || path.endsWith('/cancel') || storageSaves.includes(path)) && response.status === 204) return undefined as T
   if (auth && 'bytes' in auth && response.ok) {
     if (!response.headers.get('Content-Type')?.startsWith('application/octet-stream')) throw new Failure()
     return await response.arrayBuffer() as T

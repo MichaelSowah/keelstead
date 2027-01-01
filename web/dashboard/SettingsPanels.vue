@@ -295,8 +295,8 @@ export default {
     <div v-if="title==='Variables'" id="variable-notes"></div>
     <VariablesPanel v-if="title==='Variables' && recs?.rows && !closed" :records="recs" @action="action => action.fn()" />
     <SystemServices v-if="title==='System services'" :model="s.tools" :rows="s.services" :code="s.access?.enabled"/>
-    <ServerSettings v-if="title==='General'" :model="s.tools" :settings="s.settings" :facts="s.live?s.serverCard?.facts||[]:serverCard.facts"/>
-    <BackupDestinations v-if="title==='Destinations'" :model="s.tools" :rows="s.destinations" :code="s.access?.enabled"/>
+    <ServerSettings v-if="title==='General'" :model="s.storage?.server||s.tools" :settings="s.storage?s.storage.server.settings:s.settings" :facts="s.storage?s.storage.server.facts:s.live?s.serverCard?.facts||[]:serverCard.facts"/>
+    <BackupDestinations v-if="title==='Destinations'" :model="s.storage?.places||s.tools" :rows="s.destinations" :code="s.access?.enabled"/>
     <FirewallRules v-if="title==='Firewall'" :model="s.tools" :code="s.access?.enabled"/>
     <PanelAccess v-if="title==='Panel access'" :model="s.panelAccess" :people="s.roles" :code="s.access?.enabled"/>
     <NotificationSettings v-if="title==='Notifications'" :model="s.notifications" :code="s.access?.enabled"/>
@@ -360,13 +360,13 @@ export default {
         </div>
       </form>
     </RecordTable>
-    <SiteDiskUsage v-if="title==='Disk usage'" :model="s.tools" :code="s.access?.enabled"/>
-    <div v-if="s.live && !s.tools && t==='Recovery points' && !curr?.privateRecovery" class="pad">
+    <SiteDiskUsage v-if="title==='Disk usage'" :model="s.storage?.disks||s.tools" :code="s.access?.enabled"/>
+    <div v-if="s.live && !s.tools && !s.storage && t==='Recovery points' && !curr?.privateRecovery" class="pad">
       <label class="taskField">Destination<select disabled class="taskInput"><option>Only on this server</option></select></label>
       <small>Not connected yet</small>
     </div>
     <CataloguePanel v-if="s.live && !curr?.privateRecovery && (t==='Recovery points' || t==='Disk usage')"
-      :site="curr" :disk="t==='Disk usage'"
+      :site="curr" :disk="t==='Disk usage'" :places="s.backupPlaces?.(curr)"
       @retention="go('Storage & backups', null, 'Server recovery points')" />
     <ListPager v-if="s.live && title === 'Migrations' && curr.migrationTotal" kind="Migration"
       :total="curr.migrationTotal" :number="curr.migrationPage" :size="curr.migrationSize"
