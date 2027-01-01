@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { openLogin, openPreview, openSite, previewName, privateName, reserveAddress } from '../src/preview.ts'
+import { openLogin, openPreview, openSite, previewName, privateName, reserveAddress, setPublicPreviews } from '../src/preview.ts'
 import { Failure } from '../src/api.ts'
 
 const id = '11111111-1111-4111-8111-111111111111'
@@ -172,4 +172,32 @@ test('the server names the temporary address', async () => {
   assert.equal(await reserveAddress(async (...x) => { assert.deepEqual(x, ['address', '', signal, {}]); return { address: name } }, signal), name + ':9443')
   for (const wrong of [undefined, {}, { address: 'shop.test' }, { address: name + ':9443' }])
     await assert.rejects(reserveAddress(async () => wrong, signal))
+})
+
+test('at the public address private sites open below it, or say why not', async (t) => {
+  globalThis.location = { hostname: 'panel.example.com' }
+  t.after(() => { setPublicPreviews(undefined); delete globalThis.location })
+  setPublicPreviews(true)
+  const own = 'https://site-3f9a1c20.panel.example.com'
+  const x = lab({ address: 'site-3f9a1c20.panel.example.com' })
+  const done = openPreview(x.send, a, x.page)
+  x.say({ challenge }, { origin: own })
+  assert.equal(await done, '')
+  assert.deepEqual(x.did, [['open', own + '/.well-known/keelstead-preview', '_blank'], ['send', 'open', id, { challenge }], ['open', own]])
+  for (const [code, text] of [['preview_tunnel', /\*\.panel\.example\.com/], ['preview_tunnel_wordpress', /WordPress/]]) {
+    const y = lab(new Failure(409, code))
+    const refused = openPreview(y.send, a, y.page)
+    y.say({ challenge }, { origin: own })
+    assert.match(await refused, text)
+    assert.deepEqual(y.did.at(-1), ['close', own])
+  }
+  setPublicPreviews(false)
+  const z = lab()
+  assert.match(await openSite(z.send, { ...a, privatePreview: true }, z.page), /only through the tunnel until \*\.panel\.example\.com/)
+  assert.deepEqual(z.did, [], 'no tab for a name that leads nowhere')
+  setPublicPreviews(undefined)
+  const back = lab()
+  back.tab.closed = true
+  openPreview(back.send, a, back.page)
+  assert.deepEqual(back.did[0], ['open', 'https://' + name + ':9443/.well-known/keelstead-preview', '_blank'])
 })

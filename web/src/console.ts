@@ -9,6 +9,7 @@ import { Failure, request, validID, validBackupList, validDatabase, validSetting
 import { pending } from './presentation'
 import { validAccount, type Account } from './accounts'
 import { may, setRights, type Right } from './rights'
+import { setPublicPreviews } from './preview'
 
 import { environment, useBackup } from './useBackup'
 import type { Intent } from './backups'
@@ -346,6 +347,7 @@ export function useConsole(options: { allSites?: boolean; accepted?: (id: string
     adopting &&= !who
     account.value = who
     setRights(who?.rights ?? null)
+    setPublicPreviews(data.previews)
     if (authenticated) warning.value = validWarning(data.warning) ? data.warning : undefined
     if (!authenticated) {
       backup.endSession()
@@ -753,9 +755,9 @@ export function useConsole(options: { allSites?: boolean; accepted?: (id: string
       throw error
     }
   }
-  // The firewall and the services of the server. The page that asked says what is
+  // The firewall, the services of the server and its public address. The page that asked says what is
   // wrong, also when only an administrator may do it.
-  async function toolRequest(path: 'firewall' | 'firewall/settle' | 'services/restart', signal: AbortSignal, body?: object) {
+  async function toolRequest(path: 'firewall' | 'firewall/settle' | 'services/restart' | 'panel' | 'panel/on' | 'panel/off' | 'panel/save', signal: AbortSignal, body?: object) {
     if (!session.value || !proof) throw new Failure(401)
     try {
       const result = await request<any>('server/' + path, signal, body && { proof, action: { body } })
