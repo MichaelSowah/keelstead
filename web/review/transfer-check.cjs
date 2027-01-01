@@ -125,7 +125,7 @@ async function exercise(browser, width) {
       await click('shop')
       await click('Check files')
       await see('Files checked')
-      await p.getByRole('button', { name: /^Only me for now/ }).click()
+      await p.getByRole('button', { name: /^Private for now/ }).click()
       await see('Add Laravel site')
       await choose('Database engine', 'MySQL 8.0')
       await see(/MySQL may keep table changes/)

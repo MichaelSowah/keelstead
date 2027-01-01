@@ -1007,7 +1007,7 @@ function liveActions({ s, curr, cli, active, tabs, serverNav, serverTabs, open, 
     const notes = []
     const steps = []
     // A private site has no public name to return to.
-    if (own && r.private) notes.push('Restored copy of ' + r.publicName + '. Only you can open it until you put it online.')
+    if (own && r.private) notes.push('Restored copy of ' + r.publicName + '. Private until you put it online.')
     else if (r.private) {
       notes.push('Private recovery copy of ' + r.publicName + '. Public traffic is unchanged until cutover.', cutoverNotes[r.cutover])
       if (r.cutover === 'stop_web') steps.push('keelstead site stop ' + name)

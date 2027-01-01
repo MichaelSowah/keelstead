@@ -16,7 +16,7 @@ const rollbackReason = computed(() => flow.rollbackReason(curr.value))
       <Icon :name="curr.privatePreview ? 'lock-keyhole' : 'git-branch'" :size="19" />
       <div>
         <strong>{{
-          curr.privatePreview ? 'Only you can open this site' : '2 changes ready to deploy'
+          curr.privatePreview ? 'This site is private' : '2 changes ready to deploy'
         }}</strong>
         <p>
           {{

@@ -381,7 +381,7 @@ async function submit(event) {
             <UButton
               v-for="[privateSite, icon, title, caption] in [
                 [false, 'globe', 'Everyone', 'Put it online after checks'],
-                [true, 'lock-keyhole', 'Only me for now', 'No domain needed']
+                [true, 'lock-keyhole', 'Private for now', 'No domain needed']
               ]"
               :key="title"
               variant="link"

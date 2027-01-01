@@ -117,7 +117,7 @@ async function exercise(browser, width) {
     await click('Check files')
     await see('Files checked')
     await page.locator('.flowSummary [name=password]').fill('sample')
-    await page.getByRole('button', { name: /^Only me for now/ }).click()
+    await page.getByRole('button', { name: /^Private for now/ }).click()
     assert.equal(await page.getByPlaceholder('shop.example.com').count(), 0)
     const temporary = await page.locator('.previewAddress strong').innerText()
     assert.match(temporary, /^site-[a-f0-9]{8}\.localhost:9443$/)

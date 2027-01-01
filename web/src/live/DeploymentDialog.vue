@@ -445,7 +445,7 @@ onUnmounted(() => { password.value = ''; controller.abort() })
       <ServingFields v-if="serves" :disabled="busy || !now.active" :note="now.note" :proxy="!site.container" :active="now.active || {}" :changes="serving" @change="serving = $event" />
       <label v-if="action === 'activate'">Visibility
         <USelect v-model="visibility" :disabled="stage || site.privatePreview || site.rev > 0" aria-label="Visibility" class="ksSelect" :items="choices" placeholder="Choose visibility" :ui="{content:'ksChoices'}" />
-        <small>{{ site.privatePreview ? 'Only you can open this private site.' : site.rev ? 'Keep the existing visibility.' : 'Local HTTPS requires a .test domain.' }}</small>
+        <small>{{ site.privatePreview ? 'This site stays private.' : site.rev ? 'Keep the existing visibility.' : 'Local HTTPS requires a .test domain.' }}</small>
       </label>
       <label v-if="action === 'memory'">New limit in MiB
         <UInput v-model="value" class="controlField" variant="none" type="number" :min="site.type === 0 ? 256 : 128" max="65536" required />

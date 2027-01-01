@@ -25,7 +25,7 @@ function tools({ p, base, report }) {
     await click('Docker image')
     await p.getByPlaceholder('ghcr.io/team/shop:1.0').fill(image)
     if (domain) await p.getByPlaceholder('shop.example.com').fill(domain)
-    else await draft.getByRole('button', { name: /^Only me for now/ }).click()
+    else await draft.getByRole('button', { name: /^Private for now/ }).click()
     await draft.getByText('Environment variables', { exact: true }).click()
     await click('Add variable')
     await field('Variable name').fill('MAIL_TOKEN')
@@ -388,7 +388,7 @@ async function publish({ p, report, sizes, name }) {
   assert.equal(await domain.inputValue(), '')
   await enter('failed.example.org')
   await result.filter({ hasText: 'The site is still private. HTTPS did not start for the domain' }).waitFor({ timeout: 12000 })
-  await p.locator('.flowBanner').getByText('Only you can open this site').waitFor()
+  await p.locator('.flowBanner').getByText('This site is private').waitFor()
   await sizes('publish-failed', async () => {})
   // A lost reply repeats the same request.
   const keys = []
@@ -445,7 +445,7 @@ async function privateSite({ p, ctx, base, report, sizes, signIn }) {
   await p.locator('.reviewResult').filter({ hasText: 'Your private preview is ready.' }).waitFor()
   await p.getByRole('heading', { name: second.split(':')[0] }).first().waitFor()
   const banner = p.locator('.flowBanner')
-  await banner.getByText('Only you can open this site').waitFor()
+  await banner.getByText('This site is private').waitFor()
   assert.equal(await p.getByRole('button', { name: 'Visit site', exact: true }).count(), 0)
   await sizes('private-site', async () => {})
   await publish({ p, report, sizes, name: second.split(':')[0] })

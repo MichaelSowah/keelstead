@@ -61,7 +61,7 @@ async function run(browser, width) {
     await see(/Write the program itself/)
     await click('Use this command')
     await narrow()
-    await p.getByRole('button',{name:/Only me for now/}).click()
+    await p.getByRole('button',{name:/Private for now/}).click()
     await click('Create private preview')
     await button('Open preview').waitFor({timeout:11000})
     const id = p.url().split('/site/')[1].split('/')[0]

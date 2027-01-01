@@ -31,7 +31,7 @@ async function run(b,width,colorScheme,screen) {
     await p.locator('.types button').filter({hasText:kind}).press('Enter')
   }
   const auth=async()=>field('Your password',dialog).fill('sample')
-  const privateSite=()=>p.getByRole('button',{name:/Only me for now/}).press('Enter')
+  const privateSite=()=>p.getByRole('button',{name:/Private for now/}).press('Enter')
   try{
     if(screen==='wordpress'){
       await add('PHP')
