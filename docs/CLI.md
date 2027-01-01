@@ -10,7 +10,8 @@ The [management setup guide](INSTALLATION.md#optional-management-probe) covers t
 
 | Local root command | Effect |
 |---|---|
-| `keelstead operator create` | Create the first account, an administrator, with hidden terminal input and confirmation. |
+| `keelstead operator create` | Create the first account, an administrator, with hidden terminal input and confirmation. From v0.8.1 you can also [create it in the browser](SECURITY.md#the-first-account). |
+| `keelstead operator setup-code` | **New in v0.8.1.** Print a new setup code for the first account and end the previous one. It works only while there is no account. |
 | `keelstead operator create EMAIL` | **New in v0.8.1.** Add one more account. It asks for the name, the [role](SECURITY.md#accounts-and-roles), whether the person gets all sites, and the password twice. Single sites are chosen in the dashboard. The first account needs a name and an email before this works. |
 | `keelstead operator list` | **New in v0.8.1.** List every account with its role, number of sites, status and two-factor login. |
 | `keelstead operator reset` | Replace the password and revoke all sessions of this account, even with the agent stopped. [Two-factor login](SECURITY.md#two-factor-login) stays on. |
@@ -18,7 +19,7 @@ The [management setup guide](INSTALLATION.md#optional-management-probe) covers t
 | `keelstead operator revoke` | Revoke all sessions of this account and retain the current password. |
 | `… reset EMAIL`, `… revoke EMAIL`, `… two-factor --remove EMAIL` | **New in v0.8.1.** The same for the account with this email. With only one account the email can be left out. With several it is needed. |
 | `keelstead audit export` | Write redacted JSON Lines to stdout. Store the export privately off-host. |
-| `keelstead api enable` | Check the account, directories, agent and port before enabling the loopback listener. Print the exact probe URL and CA fingerprint after an end-to-end check. Dashboard builds from v0.3.5-dev.1 onward also print the separate dashboard URL. After an upgrade to v0.4.8 run it once, which adds the preview addresses of existing copies. |
+| `keelstead api enable` | Check the account, directories, agent and port before enabling the loopback listener. Print the exact probe URL and CA fingerprint after an end-to-end check. Dashboard builds from v0.3.5-dev.1 onward also print the separate dashboard URL. After an upgrade to v0.4.8 run it once, which adds the preview addresses of existing copies. From v0.8.1 it also works without an account. It then prints a setup code for the browser. |
 | `keelstead api disable` | Stop the API socket and service before waiting for the writer, then remove the management route. Repeat after interruption. For a port clash, [recover Caddy first](INSTALLATION.md#optional-management-probe), then reconcile customer work. |
 | `keelstead doctor` | Warn about a clash, unfinished toggle, unavailable probe or missing optional components. A management warning alone exits 3. |
 
