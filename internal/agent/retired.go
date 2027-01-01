@@ -108,6 +108,7 @@ func retirementQueue(ctx context.Context, q inspect.Reader, v int, id string, hi
 		names = append(names, "operator", "second_factor")
 	case teamSchemaVersion:
 		names = append(names, "access", "accounts", "account_sites", "former_accounts", "unknown_logins", "finishing", "expiry_owners", "second_factor")
+		names = append(names, alertTableNames...)
 	}
 	for _, table := range names {
 		rules[table] = inspect.Rule{Disposition: "keep"}
