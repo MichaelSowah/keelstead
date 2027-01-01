@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -277,13 +278,25 @@ func TestStaticCopyStopped(t *testing.T) {
 
 // diesCopying ends the process while files are copied into the store of a site.
 // A panic still cleans up behind itself, and a real end does not, so it keeps a
-// copy of what was there.
+// copy of what was there. Only the copying counts: database/sql also asks, from
+// a goroutine of its own, and a panic there would end all tests.
 type diesCopying struct {
 	context.Context
 	dir string
 }
 
 func (c diesCopying) Err() error {
+	var pcs [8]uintptr
+	frames := runtime.CallersFrames(pcs[:runtime.Callers(2, pcs[:])])
+	copying := false
+	for more := true; more && !copying; {
+		var f runtime.Frame
+		f, more = frames.Next()
+		copying = strings.Contains(f.Function, "/internal/static.")
+	}
+	if !copying {
+		return c.Context.Err()
+	}
 	half, _ := filepath.Glob(filepath.Join(c.dir, ".publish-*", "public", "*"))
 	if len(half) > 0 {
 		from := filepath.Dir(filepath.Dir(half[0]))
