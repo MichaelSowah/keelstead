@@ -2,7 +2,7 @@
 // real console, router and sign-in. Only the API is a stand-in.
 import test, { after } from 'node:test'
 import assert from 'node:assert/strict'
-import { readFileSync } from 'node:fs'
+import { existsSync, readFileSync } from 'node:fs'
 import { createServer } from 'vite'
 import { createSSRApp, effectScope, nextTick, reactive, watch } from 'vue'
 import { createMemoryHistory, createRouter } from 'vue-router'
@@ -273,7 +273,8 @@ test('a part of a page that asks anyway is refused here, without a request', asy
   assert.equal(x.api.reads.length, before)
 })
 
-test('the names of the rights and the filters are those of the server', () => {
+const alone = !existsSync(new URL('../../go.mod', import.meta.url))
+test('the names of the rights and the filters are those of the server', { skip: alone && 'needs the server code' }, () => {
   const go = readFileSync(new URL('../../internal/agent/rights.go', import.meta.url), 'utf8')
   const names = [...go.matchAll(/^\tright[A-Z]\w+\s+= "([a-z.-]+)"/gm)].map((m) => m[1]).filter((n) => !['signed-in', 'everybody'].includes(n))
   assert.deepEqual([...allRights].sort(), names.sort())
