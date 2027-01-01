@@ -13,6 +13,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/keelstead/keelstead/internal/destination"
 	"github.com/keelstead/keelstead/internal/management"
+	"github.com/keelstead/keelstead/internal/site"
 )
 
 // The firewall, the services, the messages, the destinations and the accounts of
@@ -25,6 +26,7 @@ var _ interface {
 	keptHost
 	ownersHost
 	ownReleases
+	PanelHost
 } = demoHost{}
 
 var labServer = struct {
@@ -295,3 +297,62 @@ func (h demoHost) ManagementOwnReleases(ctx context.Context, sites []string, lim
 	all, err := h.ManagementRecentReleases(ctx, limit)
 	return slices.DeleteFunc(all, func(r management.SiteRelease) bool { return !slices.Contains(sites, r.EnvironmentID) }), err
 }
+
+// labPanel is the public address. "wrong.example.com" points to another server.
+var labPanel struct {
+	sync.Mutex
+	guard management.PanelGuard
+}
+
+func (h demoHost) PublicHost() string {
+	labPanel.Lock()
+	defer labPanel.Unlock()
+	return labPanel.guard.Domain
+}
+func (h demoHost) PanelName(name string) (string, error) { return site.Domain(name) }
+func (h demoHost) OpenPanel(_ context.Context, domain string, step func(string)) error {
+	step(management.PanelPoints)
+	time.Sleep(time.Second)
+	if strings.HasPrefix(domain, "wrong.") {
+		return Refusal("dns_elsewhere")
+	}
+	step(management.PanelCertificate)
+	time.Sleep(2 * time.Second)
+	step(management.PanelAnswers)
+	labPanel.Lock()
+	defer labPanel.Unlock()
+	labPanel.guard.Domain = domain
+	return nil
+}
+func (h demoHost) ClosePanel(context.Context) error {
+	labPanel.Lock()
+	defer labPanel.Unlock()
+	labPanel.guard.Domain = ""
+	return nil
+}
+func (h demoHost) SavePanel(_ context.Context, user string, hash []byte, networks []string) error {
+	labPanel.Lock()
+	defer labPanel.Unlock()
+	labPanel.guard.User, labPanel.guard.Networks = user, networks
+	if len(hash) > 0 || user == "" {
+		labPanel.guard.Hash = hash
+	}
+	return nil
+}
+func (h demoHost) PanelGuard(context.Context) (management.PanelGuard, error) {
+	labPanel.Lock()
+	defer labPanel.Unlock()
+	return labPanel.guard, nil
+}
+func (h demoHost) ManagementPanel(context.Context) (management.Panel, error) {
+	labPanel.Lock()
+	defer labPanel.Unlock()
+	g := labPanel.guard
+	out := management.Panel{On: g.Domain != "", Domain: g.Domain, Basic: g.User != "", User: g.User, Networks: append([]string{}, g.Networks...)}
+	if out.On {
+		out.ExpiresAt = time.Now().Add(80 * 24 * time.Hour).UTC().Format(time.RFC3339)
+	}
+	return out, nil
+}
+func (h demoHost) PanelPreviews(context.Context, string) bool { return true }
+func (h demoHost) PreviewMoves(context.Context, string) bool  { return true }

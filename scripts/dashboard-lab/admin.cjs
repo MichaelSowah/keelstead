@@ -194,6 +194,39 @@ module.exports = async function admin({p,base,site,report,sizes,launch}) {
   assert.equal(sent('services/restart'),1)
   report.routes.push('firewall')
 
+  // The public address. A name that leads elsewhere stops at its step, and the
+  // protection can be saved before and after.
+  await open('Security','Panel access')
+  const named = async name => {
+    await input('domain',name)
+    await input('password',words)
+    await press('Turn on')
+  }
+  await named('wrong.example.com')
+  await says(/The domain points to another server/)
+  assert.equal(await p.locator('[name=domain]').inputValue(),'wrong.example.com')
+  await named('panel.example.com')
+  await says(/HTTPS certificate valid until .* Renews automatically\./)
+  await sizes('panel-on',async () => {})
+  await p.getByRole('switch',{name:'Basic authentication'}).click()
+  await input('user','team')
+  await press('Generate')
+  const front = await p.locator('[name=basicPassword]').inputValue()
+  assert(front.length>=12)
+  await p.getByRole('switch',{name:'Only these networks'}).click()
+  // Through the tunnel the server does not see where somebody is.
+  assert(await button('Add my address').isDisabled())
+  await p.getByLabel('Only these networks',{exact:true}).last().fill('198.51.100.0/24')
+  await choose('Session timeout','15 minutes')
+  await input('password',words)
+  await press('Save')
+  await says('Saved.')
+  assert(!(await p.content()).includes(front))
+  await sizes('panel-protected',async () => {})
+  await press('Turn off')
+  await button('Turn on').waitFor()
+  report.routes.push('panel')
+
   // Destinations: a refusal names its step, and no secret stays in the page.
   await open('Storage & backups','Destinations')
   assert(await button('Edit',row('Off-site')).isDisabled())
