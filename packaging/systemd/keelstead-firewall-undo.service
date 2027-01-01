@@ -1,0 +1,21 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+# Takes back a change of the firewall that nobody confirmed. It only needs the
+# disk and UFW, so it also works while the agent is stopped. The timer starts it
+# after two minutes. Enabled, it also runs while the server starts: then the
+# change goes at once. Without a change that waits it does nothing.
+[Unit]
+Description=Keelstead undo of a firewall change
+ConditionPathExists=/var/lib/keelstead/firewall/undo.json
+After=ufw.service local-fs.target
+StartLimitIntervalSec=0
+[Service]
+Type=oneshot
+ExecStart=/usr/local/bin/keelstead-agent firewall-undo
+User=root
+UMask=0077
+LimitCORE=0
+Restart=on-failure
+RestartSec=5s
+TimeoutStartSec=2min
+[Install]
+WantedBy=multi-user.target

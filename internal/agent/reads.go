@@ -86,7 +86,7 @@ func (a *authenticator) read(ctx context.Context, r management.Request) (managem
 	list := r.Action == "environments" || r.Action == "jobs"
 	// The catalogue validates its own scope, keep count and cursor.
 	history := r.Action == "server_history"
-	bare := r.Action == "access" || r.Action == "credentials" || r.Action == "recent_releases" || r.Action == "server" || r.Action == "services" || r.Action == "server_backups" || r.Action == "storage" || r.Action == "audit" || r.Action == "server_settings" || r.Action == management.CIKeysRead || r.Action == management.CloudflareRead || history
+	bare := r.Action == "access" || r.Action == "credentials" || r.Action == "recent_releases" || r.Action == "server" || r.Action == "services" || r.Action == "server_backups" || r.Action == "storage" || r.Action == "audit" || r.Action == "server_settings" || r.Action == management.CIKeysRead || r.Action == management.CloudflareRead || r.Action == management.FirewallRead || history
 	logs := r.Action == "logs"
 	if len(r.Password) != 0 || !catalogue && (!list && !logs && r.Cursor != "" || (list || bare) && r.Target != "" ||
 		(r.Action != "staging" && r.Action != "processes" && r.Action != "settings" && (r.Action == "jobs" || history || logs || r.Action == "cron_runs") != (r.View != "")) ||
@@ -282,12 +282,16 @@ func (a *authenticator) read(ctx context.Context, r management.Request) (managem
 		res.Storage = &usage
 	case "services":
 		var list management.ServiceList
-		list, err = reader.ManagementServices(ctx)
+		if list, err = reader.ManagementServices(ctx); err == nil {
+			err = a.restarting(&list)
+		}
 		res.Services = &list
 	case "server":
 		var facts management.ServerFacts
 		facts, err = reader.ManagementServer(ctx)
 		res.Server = &facts
+	case management.FirewallRead:
+		res, err = a.firewallRead(ctx)
 	case "recent_releases":
 		var list management.RecentReleases
 		if v.administrator() {
@@ -763,7 +767,7 @@ func (q *Queue) queuedRead(ctx context.Context, reader managementReader, b Bindi
 		out.WaitCode = "writer"
 	case executor:
 		out.WaitCode = "backup_slot"
-	case q.stopping:
+	case q.stopping, q.resting && !q.paused:
 		out.WaitCode = "unknown"
 	case q.paused:
 		out.WaitCode = "paused"

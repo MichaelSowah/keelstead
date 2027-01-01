@@ -218,6 +218,7 @@ type Response struct {
 	SFTP           *SFTPAccess       `json:",omitempty"`
 	Messages       *Messages         `json:",omitempty"`
 	SiteCheck      *SiteCheck        `json:",omitempty"`
+	Firewall       *FirewallState    `json:",omitempty"`
 	Code           string
 
 	Routing        *RoutingState         `json:",omitempty"`

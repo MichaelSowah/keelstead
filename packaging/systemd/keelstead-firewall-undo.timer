@@ -1,0 +1,8 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+# Not enabled: the agent starts it before a change that could close SSH, and
+# stops it with Keep. internal/firewall has the same two minutes.
+[Unit]
+Description=Two minutes to keep a firewall change
+[Timer]
+OnActiveSec=120
+AccuracySec=1s

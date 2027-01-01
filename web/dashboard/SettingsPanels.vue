@@ -49,6 +49,8 @@ export default {
   setup: useDashboard,
   computed:{scheduleModel(){return this.curr ? this.curr.ops?.schedule : this.s.schedule}},
   methods: {
+    // The server connects these panels one after the other.
+    tools(title) { return this.s.tools?.panels?.includes(title) === false ? undefined : this.s.tools },
     programFor,
     wordpressRow,
     staticClosed,
@@ -294,10 +296,10 @@ export default {
     <!-- What the variables wait for. Above the list, which can be long. -->
     <div v-if="title==='Variables'" id="variable-notes"></div>
     <VariablesPanel v-if="title==='Variables' && recs?.rows && !closed" :records="recs" @action="action => action.fn()" />
-    <SystemServices v-if="title==='System services'" :model="s.tools" :rows="s.services" :code="s.access?.enabled"/>
-    <ServerSettings v-if="title==='General'" :model="s.tools" :settings="s.settings" :facts="s.live?s.serverCard?.facts||[]:serverCard.facts"/>
-    <BackupDestinations v-if="title==='Destinations'" :model="s.tools" :rows="s.destinations" :code="s.access?.enabled"/>
-    <FirewallRules v-if="title==='Firewall'" :model="s.tools" :code="s.access?.enabled"/>
+    <SystemServices v-if="title==='System services'" :model="tools('System services')" :rows="s.services" :code="s.access?.enabled"/>
+    <ServerSettings v-if="title==='General'" :model="tools('General')" :settings="s.settings" :facts="s.live?s.serverCard?.facts||[]:serverCard.facts"/>
+    <BackupDestinations v-if="title==='Destinations'" :model="tools('Destinations')" :rows="s.destinations" :code="s.access?.enabled"/>
+    <FirewallRules v-if="title==='Firewall'" :model="tools('Firewall')" :code="s.access?.enabled"/>
     <PanelAccess v-if="title==='Panel access'" :model="s.panelAccess" :people="s.roles" :code="s.access?.enabled"/>
     <NotificationSettings v-if="title==='Notifications'" :model="s.notifications" :code="s.access?.enabled"/>
     <MetricAlerts v-if="title==='Alerts'" :model="s.notifications" :code="s.access?.enabled" @notifications="go('Settings',null,'Notifications')"/>
@@ -360,8 +362,8 @@ export default {
         </div>
       </form>
     </RecordTable>
-    <SiteDiskUsage v-if="title==='Disk usage'" :model="s.tools" :code="s.access?.enabled"/>
-    <div v-if="s.live && !s.tools && t==='Recovery points' && !curr?.privateRecovery" class="pad">
+    <SiteDiskUsage v-if="title==='Disk usage'" :model="tools('Disk usage')" :code="s.access?.enabled"/>
+    <div v-if="s.live && !tools('Destinations') && t==='Recovery points' && !curr?.privateRecovery" class="pad">
       <label class="taskField">Destination<select disabled class="taskInput"><option>Only on this server</option></select></label>
       <small>Not connected yet</small>
     </div>

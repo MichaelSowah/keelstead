@@ -176,9 +176,9 @@ func init() {
 	allow(rightSource, whole, true, management.UpstreamCheckAction)
 
 	allow(rightServer, whole, false, "server", "server_history", "services", "server_backups", "storage", "server_settings", "host_catalogue", "retention", "backup_capacity",
-		"credentials", "access", management.CloudflareRead, management.MessagesRead)
+		"credentials", "access", management.CloudflareRead, management.MessagesRead, management.FirewallRead)
 	// Every site shows the one address of CI and SFTP.
-	allow(rightServer, whole, true, management.PHPInstall, management.CISetAddress)
+	allow(rightServer, whole, true, management.PHPInstall, management.CISetAddress, management.FirewallChange, management.FirewallSettle, management.ServiceRestart)
 	// Where messages go, and what they are about.
 	allow(rightServer, whole, true, management.EmailTest, management.EmailSave, management.EmailRemove, management.SlackConnect, management.SlackRemove, management.SlackTest,
 		management.AlertSave, management.AlertRemove, management.EventSave)
