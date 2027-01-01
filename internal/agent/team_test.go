@@ -158,6 +158,17 @@ func TestTeamRefusals(t *testing.T) {
 	}
 }
 
+// What a copy has is shown with its site, because the copy belongs to the site.
+func TestTeamResourcesNameTheSite(t *testing.T) {
+	l := newTeam(t)
+	r := l.ask(l.signIn(l.first.id), management.TeamResources, "")
+	r.Origin = ""
+	got := l.check(r, "team_resources").KeptAccess.Items
+	if len(got) != 1 || got[0].EnvironmentID != l.ownCopy || got[0].SiteID != l.own || got[0].CIKeys[0] != "GitHub" {
+		t.Fatalf("resources = %+v", got)
+	}
+}
+
 // The password and the code are judged together, and one code opens one change.
 func TestTeamNeedsPasswordAndCode(t *testing.T) {
 	l := newTeam(t)

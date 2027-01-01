@@ -133,6 +133,8 @@ func init() {
 	allow(rightOperate, either, true, management.CheckBegin)
 	allow(rightOperate, checked, false, "check")
 	allow(rightOperate, checked, true, management.CheckStop)
+	// The version of the server says what the pages for a deployment can do.
+	allow(rightOperate, whole, false, "server_settings")
 	allow(rightOperate, whole, true, management.UploadBegin)
 	allow(rightOperate, uploaded, false, "upload")
 	allow(rightOperate, uploaded, true, management.UploadPiece, management.UploadFinish, management.UploadCancel)
@@ -179,7 +181,7 @@ func init() {
 	// An address on this server or in its network, which only a proxy needs.
 	allow(rightSource, whole, true, management.UpstreamCheckAction)
 
-	allow(rightServer, whole, false, "server", "server_history", "services", "server_backups", "storage", "server_settings", "host_catalogue", "retention", "backup_capacity",
+	allow(rightServer, whole, false, "server", "server_history", "services", "server_backups", "storage", "host_catalogue", "retention", "backup_capacity",
 		"credentials", "access", management.CloudflareRead)
 	allow(rightServer, whole, false, management.TeamRead, management.TeamResources)
 	allow(rightServer, whole, true, management.TeamAdd, management.TeamChange, management.TeamPassword, management.TeamDisable, management.TeamEnable,

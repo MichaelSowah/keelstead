@@ -420,7 +420,20 @@ func (a *authenticator) accountsRead(ctx context.Context, r management.Request, 
 	switch r.Action {
 	case management.TeamResources:
 		list := management.KeptAccessList{Items: []management.KeptAccess{}}
-		list.Items, err = host.ManagementKeptAccess(ctx)
+		if list.Items, err = host.ManagementKeptAccess(ctx); err != nil {
+			return res, err
+		}
+		owners, ok := a.queue.host.(ownersHost)
+		if !ok {
+			return res, errors.New("the owners of the sites are unknown")
+		}
+		of, err := owners.ManagementOwners(ctx)
+		if err != nil {
+			return res, err
+		}
+		for i, k := range list.Items {
+			list.Items[i].SiteID = of[k.EnvironmentID]
+		}
 		res.KeptAccess = &list
 	case management.TeamRead:
 		all, err := a.s.accounts(ctx)

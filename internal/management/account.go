@@ -180,7 +180,9 @@ type Team struct {
 // KeptAccess is what still works after somebody has lost the account, because it
 // belongs to a site and not to a person.
 type KeptAccess struct {
-	EnvironmentID string   `json:"environmentId"`
+	EnvironmentID string `json:"environmentId"`
+	// SiteID is the production site, which a copy belongs to.
+	SiteID        string   `json:"siteId"`
 	CIKeys        []string `json:"ciKeys"`
 	SFTP          []string `json:"sftpAccounts"`
 	DatabaseUsers []string `json:"databaseUsers"`
