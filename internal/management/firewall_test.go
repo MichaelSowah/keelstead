@@ -34,6 +34,7 @@ func TestToolRequests(t *testing.T) {
 	const rule = `"rule":{"name":"x","port":"81","protocol":"TCP","family":"Both","source":"","action":"Allow"}`
 	for _, c := range []struct{ path, body, action, sent string }{
 		{fw, `{"action":"on","allowed":["3000"],"password":"pw","code":"123456"}`, FirewallChange, `{"action":"on","allowed":["3000"]}`},
+		{fw, `{"action":"on","allowed":[],"password":"pw"}`, FirewallChange, `{"action":"on","allowed":[]}`},
 		{fw, `{"action":"off","password":"pw"}`, FirewallChange, `{"action":"off"}`},
 		{fw, `{"action":"add",` + rule + `,"password":"pw"}`, FirewallChange, `{"action":"add",` + rule + `}`},
 		{fw, `{"action":"edit","id":"a",` + rule + `,"password":"pw"}`, FirewallChange, `{"action":"edit","id":"a",` + rule + `}`},
@@ -44,6 +45,9 @@ func TestToolRequests(t *testing.T) {
 	} {
 		if w := send("POST", c.path, c.body); got.Action != c.action || string(got.Body) != c.sent || w.Code != 200 {
 			t.Errorf("%s: %s %s %d", c.body, got.Action, got.Body, w.Code)
+		}
+		if _, ok := ParseFirewall(got.Body); c.path == fw && !ok {
+			t.Errorf("the agent refuses %s", got.Body)
 		}
 		if want := strings.Contains(c.body, "password"); want != (string(got.Password) == "pw") || strings.Contains(c.body, "code") != (string(got.Code) == "123456") {
 			t.Errorf("%s: %q %q", c.body, got.Password, got.Code)

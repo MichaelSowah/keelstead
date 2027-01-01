@@ -2,6 +2,7 @@
 // Two-factor login, registry credentials and private images. The codes come
 // from the key on the screen, as an authenticator would make them.
 const assert = require('node:assert/strict')
+const session = require('./session.cjs')
 const { createHmac, randomBytes } = require('node:crypto')
 
 module.exports = async function access({p,base,site,report,check,sizes,dialog}) {
@@ -82,8 +83,8 @@ module.exports = async function access({p,base,site,report,check,sizes,dialog}) 
   }
 
   // Turning it on: the password first, then the key once.
-  await p.locator('aside').getByRole('button',{name:'Security',exact:true}).click()
-  await p.getByRole('tab',{name:'Panel access',exact:true}).click()
+  await button('Account').click()
+  await button('Account settings').click()
   await button('Turn on').click()
   await dialog().getByText('Confirm your password, then connect an authenticator app.').waitFor()
   await fill({'Operator password':'not the fixture'})
@@ -93,7 +94,7 @@ module.exports = async function access({p,base,site,report,check,sizes,dialog}) 
   await sizes('two-factor-password',async () => {})
   // The server waits a second after a wrong password, and says so.
   await fill({'Operator password':words})
-  await p.waitForTimeout(1100)
+  await session.rest()
   await refuse('two-factor/enroll',409,{code:'upgrade_required',command:'keelstead inventory upgrade --to=31'})
   await fill({'Operator password':words})
   await button('Continue',dialog()).click()
@@ -152,17 +153,21 @@ module.exports = async function access({p,base,site,report,check,sizes,dialog}) 
   }
   const signIn = async (password,value) => {
     if (password) {
+      await session.email(p)
+      await session.rest()
       await p.locator('#auth-password').fill(password)
       await button('Sign in').click()
     }
-    // The last digit signs in.
+    // The last digit signs in, as soon as the wait of the step before is over.
     await digit(0).waitFor()
+    await session.rest()
     await digit(0).focus()
     await p.keyboard.type(value)
   }
   const gate = text => p.locator('.authError').filter({hasText:text}).waitFor()
   await signOut()
   assert.equal(await digit(0).count(),0)
+  await session.email(p)
   await p.locator('#auth-password').fill(words)
   // A digit that comes in the same moment as the screen stays, and the next one follows it.
   await p.evaluate(() => new MutationObserver((_,seen) => {
@@ -184,6 +189,7 @@ module.exports = async function access({p,base,site,report,check,sizes,dialog}) 
   await p.keyboard.press('Backspace')
   assert.equal(await digit(0).inputValue()+await digit(1).inputValue(),'')
   await sizes('login-code',async () => {})
+  await session.rest()
   await button('Sign in').click()
   await gate('Enter six digits.')
   await button('Lost your phone?').click()
@@ -192,17 +198,16 @@ module.exports = async function access({p,base,site,report,check,sizes,dialog}) 
   // A page that is loaded again kept no password.
   await p.reload()
   await p.locator('#auth-password').waitFor()
-  await signIn(words,wrong())
-  await gate('The password or code is not correct. Enter a new code, or go back and check your password.')
-  assert.equal(await digit(0).inputValue(),'')
-  // Back asks for the password again and keeps nothing.
-  await button('Back').click()
-  assert.equal(await p.locator('#auth-password').inputValue(),'')
-  assert.equal(await p.locator('.authError').filter({hasText:'not correct'}).count(),0)
-  await p.waitForFunction(() => !document.querySelector('.authPanel .primary').disabled)
   await signIn(words,codeAt(last))
   await gate('This code was already used. Wait for the next one:')
   await check('login-used-code')
+  // Back asks for the password again and keeps nothing.
+  await button('Back').click()
+  assert.equal(await p.locator('#auth-password').inputValue(),'')
+  assert.equal(await p.locator('.authError').filter({hasText:'already used'}).count(),0)
+  await signIn(words,wrong())
+  await gate('The password or code is not correct. Enter a new code, or go back and check your password.')
+  assert.equal(await digit(0).inputValue(),'')
   // The next code is complete before the wait ends. It is sent by itself.
   await digit(0).focus()
   last = Math.max(last+1,now())

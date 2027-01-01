@@ -3,6 +3,7 @@ const assert = require('node:assert/strict')
 const { readFileSync, unlinkSync, writeFileSync } = require('node:fs')
 const base = 'https://ks-388c207f-cc9b-4f8b-8ed4-b724185e6612.localhost:9443'
 const job = '/jobs/' + readFileSync('/tmp/job', 'utf8')
+const session = require('./session.cjs')
 const version = readFileSync('/lab/version', 'utf8').trim()
 const site = '/environments/11111111-1111-4111-8111-000000000000'
 async function run(engine) {
@@ -18,6 +19,13 @@ async function run(engine) {
     if(url.pathname.endsWith('/sources')) sourceReads.push(url.pathname)
     if(url.origin !== base) report.external.push(url.origin)
     if(r.method() !== 'GET') report.writes.push(url.pathname)
+  })
+  // The last refused answers say why a page stayed empty.
+  const refused = []
+  ctx.on('response', async r => {
+    if (r.status()<400) return
+    refused.push(r.status()+' '+new URL(r.url()).pathname)
+    session.wait(await r.json().catch(() => ({})))
   })
   ctx.on('weberror', issue => report.errors.push(issue.error().message))
   const p = ctx.pages()[0]
@@ -151,8 +159,10 @@ async function run(engine) {
       await wait('.workSpace,#auth-password')
       if (await p.locator('.workSpace').count()) return
     }
+    await session.email(p)
     await password().fill('fixture long password')
     await click('Sign in')
+    await session.complete(p,check)
     await wait('.workSpace')
   }
   const signedOut = async text => {
@@ -225,6 +235,11 @@ async function run(engine) {
     if (process.env.KS_ONLY === 'session') {
       await require('./session.cjs')({ctx,base,site,report})
       return console.log(name,'session passed')
+    }
+    if (process.env.KS_ONLY === 'admin') {
+      await require('./admin.cjs')({p,base,site,report,sizes,launch})
+      assert.deepEqual([report.errors,report.external,report.violations],[[],[],[]])
+      return console.log(name,'admin passed')
     }
     if (process.env.KS_ONLY === 'states') {
       await require('./states.cjs')({p,base,site,report,check,dialog,signIn})
@@ -1547,7 +1562,7 @@ async function run(engine) {
     await actionButton('Approve origin').click()
     await dialog().getByText(/Password incorrect/).waitFor()
     assert.equal(await reenter.inputValue(),'')
-    await p.waitForTimeout(1100)
+    await require('./session.cjs').rest()
     await asks('proxy.foundry.studio',true)
     await finishAction('Approve origin')
     await actionButton('Done').click()
@@ -1809,7 +1824,7 @@ async function run(engine) {
     assert(report.writes.every(path=>/^\/api\/v1\/environments\/[a-f0-9-]{36}\/(files\/(check|commits)|source-save|folders-save|folder-delete|rollback|stage-(copy-uploads|expire-14|prepare|create|seed|launch|root|activate|discard|approve-origin|approve-repository|memory|runtime|promote|retire)|worker-(enable|save|scale|disable)|domain-(add|edit|remove|main)|certificate-(install|automatic)|routing\/draft|routing-apply|commands-save|cron-(save|remove|pause|resume)|cron\/(run|stop)|scheduler-(enable|disable)|site-(un)?schedule|site-verify|site-push|site-backup-offsite|database-(create|user-add|user-remove|user-password|app-password)|uploads-enable|env-set(\/cancel|\/lookup)?|env-unset|protection-save|cache-save|retire|launch|discard|activate|approve-origin|approve-repository|stop|start|restart|update|memory|runtime|open|publish|setup\/continue|sftp-(add|key|on)|ci-(allow|commands-on))(\/preview)?$/.test(path) || /^\/api\/v1\/environments\/[a-f0-9-]{36}\/(ci\/(add|discard|stop|address|commands-off)|cache\/purge|sftp\/(edit|off|remove)|disk\/([a-z-]+|pieces\/[a-f0-9-]{36}\/\d+)|logs\/(search|export(\/(page|stop))?))$/.test(path) || ['/upload','/api/v1/two-factor/enroll','/api/v1/two-factor/confirm','/api/v1/two-factor/off','/api/v1/images/lookup','/api/v1/environments/address','/api/v1/environments/setup','/api/v1/environments/setup/preview','/api/v1/audit/export','/api/v1/audit/export/preview','/api/v1/audit/export/page','/api/v1/server/host-schedule','/api/v1/server/host-schedule/preview','/api/v1/server/host-unschedule/preview','/api/v1/server/host-push/preview','/api/v1/server/host-backup/preview','/api/v1/reauth','/api/v1/login','/api/v1/logout','/api/v1'+site+'/rollback'].includes(path) || /^\/api\/v1\/(server\/(credential|access)-(add|replace|remove)(\/preview)?|files\/(uploads|checks|php)|files\/uploads\/[a-f0-9-]{36}\/(finish|cancel|pieces\/\d+)|files\/checks\/[a-f0-9-]{36}\/stop|server\/cloudflare-accept(\/preview)?|environments\/[a-f0-9-]{36}\/backups|jobs\/[a-f0-9-]{36}\/cancel)$/.test(path)))
     console.log(name,report.routes.join(' '),'passed')
   } catch(e) {
-    console.log((await p.locator('body').innerText()).slice(0,280), report.errors.slice(0,3), report.violations.slice(0,2))
+    console.log((await p.locator('body').innerText()).slice(0,280), report.errors.slice(0,3), report.violations.slice(0,2), refused.slice(-4))
     await p.screenshot({path:'/results/'+name+'-failure.png'}).catch(()=>{})
     throw e
   } finally {

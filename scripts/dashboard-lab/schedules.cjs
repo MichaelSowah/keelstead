@@ -24,14 +24,14 @@ module.exports = async function schedules({p,base,site,report,check,sizes,dialog
   await panel().locator('.panel-toggle').waitFor()
   const openPanel = async () => { if (await panel().locator('.panel-toggle').getAttribute('aria-expanded') !== 'true') await panel().locator('.panel-toggle').click() }
   await openPanel()
-  await says('Daily · 03:30 UTC · Local + off-site · Manual · Enabled')
+  await says('Daily · 03:30 UTC · 03:30 your time · Off-site · Manual · Enabled')
   await says(/Next run .* Last run 2026-12-19 02:15 UTC/)
   await check('schedule-saved')
 
   // Every field starts with what is saved, and the next run is shown while typing.
   await button('Edit').click()
   assert.equal(await form().getByLabel('Time',{exact:true}).inputValue(),'03:30')
-  await says(/^Next run \d{4}-\d\d-\d\d 03:30 UTC · in \d/)
+  await says(/^Next run \d{4}-\d\d-\d\d 03:30 UTC · 03:30 your time · in \d/)
   await says(/Last backup .*Free: /)
   await says('Copies there are not deleted. Set an expiry rule at your provider.')
   assert.equal(await password().count(),0)
@@ -47,7 +47,7 @@ module.exports = async function schedules({p,base,site,report,check,sizes,dialog
   assert.equal(await password().count(),0)
   await save()
   assert.equal(sent('site-schedule'),1)
-  await says('Hourly · minute 5 UTC · Local + off-site · Manual · Enabled')
+  await says('Hourly · minute 5 · Off-site · Manual · Enabled')
 
   // Deleting backups and ending off-site copies need the password. A wrong one keeps the form.
   await button('Edit').click()
@@ -56,16 +56,16 @@ module.exports = async function schedules({p,base,site,report,check,sizes,dialog
   await form().getByLabel('Day').selectOption('Sunday')
   await form().getByLabel('Time',{exact:true}).fill('04:10')
   await form().getByLabel('Retention').selectOption('30')
-  await choose('Destination','Local')
+  await choose('Destination','Only on this server')
   await password().fill('not the password')
   await button('Save changes').click()
   await form().getByRole('alert').filter({hasText:/password/i}).waitFor({timeout:12000})
   assert.equal(await form().getByLabel('Time',{exact:true}).inputValue(),'04:10')
   await check('schedule-wrong-password')
-  await p.waitForTimeout(1500) // A wrong password makes the next one wait.
+  await require('./session.cjs').rest() // A wrong password makes the next one wait.
   await password().fill(words)
   await save()
-  await says('Weekly · Sunday 04:10 UTC · Local · 30 days · Enabled')
+  await says('Weekly · Sunday 04:10 UTC · 04:10 your time · Only on this server · 30 days · Enabled')
   assert(!(await p.content()).includes(words))
 
   // The server checks the space again. Its refusal stays beside the form.
@@ -102,9 +102,9 @@ module.exports = async function schedules({p,base,site,report,check,sizes,dialog
   assert.equal(report.writes.length,unsent)
   await check('schedule-new')
   await form().getByLabel('Time',{exact:true}).fill('03:30')
-  await choose('Destination','Local + off-site')
+  await choose('Destination','Off-site')
   await save()
-  await says('Daily · 03:30 UTC · Local + off-site · Manual · Enabled')
+  await says('Daily · 03:30 UTC · 03:30 your time · Off-site · Manual · Enabled')
 
   // Without the free space nothing can be saved.
   fs.writeFileSync('/tmp/no-space-facts','')
@@ -121,7 +121,7 @@ module.exports = async function schedules({p,base,site,report,check,sizes,dialog
   await p.locator('aside').getByRole('button',{name:'Storage & backups',exact:true}).click()
   await p.getByRole('tab',{name:'Schedules',exact:true}).click()
   const whole = p.locator('main')
-  await says('Daily · 02:15 UTC · Local + off-site · Manual · Enabled',whole)
+  await says('Daily · 02:15 UTC · 02:15 your time · Off-site · Manual · Enabled',whole)
   await says('The last run ended with an error.',whole)
   await check('server-schedule')
   await button('Edit',whole).click()
@@ -129,11 +129,11 @@ module.exports = async function schedules({p,base,site,report,check,sizes,dialog
   await whole.getByLabel('Operator password').fill(words)
   await button('Save changes',whole).click()
   await says('Schedule saved.',whole)
-  await says('Daily · 02:15 UTC · Local + off-site · 14 days · Enabled',whole)
+  await says('Daily · 02:15 UTC · 02:15 your time · Off-site · 14 days · Enabled',whole)
   assert.equal(sent('host-schedule'),1)
   await button('Edit',whole).click()
   await whole.getByLabel('Retention').selectOption('0')
   assert.equal(await whole.getByLabel('Operator password').count(),0)
   await button('Save changes',whole).click()
-  await says('Daily · 02:15 UTC · Local + off-site · Manual · Enabled',whole)
+  await says('Daily · 02:15 UTC · 02:15 your time · Off-site · Manual · Enabled',whole)
 }

@@ -230,7 +230,7 @@ module.exports = async function data({ p, base, site, report, check, sizes, dial
   await dialog().getByRole('alert').filter({ hasText: /Password incorrect/ }).waitFor()
   assert.equal(await field('Value').inputValue(), 'eu-north')
   // The server asks for a short pause after a wrong password.
-  await p.waitForTimeout(1500)
+  await require('./session.cjs').rest()
   await asks('', true)
   await inside('Save for later').click()
   await closed()

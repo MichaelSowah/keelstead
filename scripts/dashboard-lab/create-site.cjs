@@ -231,6 +231,7 @@ async function reopened({ base, report, launch }) {
     ctx.on('request', (r) => { if (r.method() !== 'GET') seen.writes.push(new URL(r.url()).pathname) })
     ctx.on('weberror', (issue) => report.errors.push(issue.error().message))
     await p.goto(base + '/')
+    await require('./session.cjs').email(p)
     await p.getByLabel('Password', { exact: true }).fill('fixture long password')
     await p.getByRole('button', { name: 'Sign in', exact: true }).click()
     await p.locator('.workSpace').waitFor()

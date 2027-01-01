@@ -255,7 +255,7 @@ async function commands(lab, path) {
   await button('Turn on', dialog).click()
   await dialog.getByRole('alert').filter({ hasText: /password/i }).waitFor()
   await sizes('ci-commands-wrong-password', async () => {})
-  await p.waitForTimeout(2000) // The server limits how fast passwords can be tried.
+  await require('./session.cjs').rest() // The server limits how fast passwords can be tried.
   await password()
   await button('Turn on', dialog).click()
   await done('CI can run saved commands.')

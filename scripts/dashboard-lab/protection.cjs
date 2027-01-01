@@ -52,7 +52,7 @@ module.exports = async function protection({p,base,site,report,check,sizes,dialo
   await button('Confirm changes',traffic).click()
   await traffic.getByRole('alert').filter({hasText:/password/i}).waitFor({timeout:12000})
   assert.equal(await traffic.getByLabel('IP exceptions').inputValue(),'203.0.113.8')
-  await p.waitForTimeout(1500) // A wrong password makes the next one wait.
+  await require('./session.cjs').rest() // A wrong password makes the next one wait.
   await operator(traffic).fill(words)
   await button('Confirm changes',traffic).click()
   await says('Traffic restrictions saved.',traffic)

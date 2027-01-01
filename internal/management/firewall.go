@@ -83,7 +83,7 @@ type FirewallInput struct {
 	Action  string        `json:"action"`
 	ID      string        `json:"id,omitempty"`
 	Rule    *FirewallRule `json:"rule,omitempty"`
-	Allowed []string      `json:"allowed,omitempty"`
+	Allowed []string      `json:"allowed,omitzero"`
 }
 
 // RestartServices are the services of Keelstead itself. No other one can be

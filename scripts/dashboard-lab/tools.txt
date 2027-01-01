@@ -1,0 +1,297 @@
+// Copyright (c) 2026 Michael Tawiah Sowah and Keelstead contributors
+// SPDX-License-Identifier: AGPL-3.0-only
+
+package agent
+
+import (
+	"context"
+	"slices"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/google/uuid"
+	"github.com/keelstead/keelstead/internal/destination"
+	"github.com/keelstead/keelstead/internal/management"
+)
+
+// The firewall, the services, the messages, the destinations and the accounts of
+// the lab server. Sessions, roles, passwords and the parsing are the real ones.
+var _ interface {
+	firewallHost
+	restartHost
+	MessagesHost
+	StorageHost
+	keptHost
+	ownersHost
+	ownReleases
+} = demoHost{}
+
+var labServer = struct {
+	sync.Mutex
+	on       bool
+	rules    []management.FirewallRule
+	kept     []management.FirewallRule
+	wasOn    bool
+	until    time.Time
+	messages management.Messages
+	checks   map[string]int
+	places   []management.Destination
+	limits   map[string]int64
+	settings management.ServerSettings
+}{
+	checks: map[string]int{}, limits: map[string]int64{}, rules: []management.FirewallRule{},
+	messages: management.Messages{Muted: []string{}, Alerts: []management.MetricAlert{}, Now: map[string]float64{"cpu": 23.8, "memory": 42.7, "disk": 30.4, "load": 0.82}},
+	places:   []management.Destination{{ID: management.FileDestination, Name: management.FileDestinationName, Type: "WebDAV", Address: "https://copies.example.test", Schedules: []string{}, Fixed: true}},
+	settings: management.ServerSettings{InventorySchema: 40, Recovery: "confirmed", Arch: "arm64", Hostname: "keelstead-lab", System: "Ubuntu 24.04", Addresses: []string{"192.0.2.10"}, Hardware: "4 CPUs · 8 GB memory · 160 GB disk"},
+}
+
+func (h demoHost) ManagementFirewall(context.Context) (management.FirewallState, error) {
+	labServer.Lock()
+	defer labServer.Unlock()
+	out := management.FirewallState{Enabled: labServer.on, SSH: []int{22}, Transfer: 2222, Listeners: []management.FirewallListener{{Name: "node", Port: "3000/tcp"}}, Rules: slices.Clone(labServer.rules)}
+	if left := time.Until(labServer.until); left > 0 {
+		out.Pending = &management.FirewallWait{Seconds: int(left.Seconds())}
+	}
+	return out, nil
+}
+func (h demoHost) ManagementFirewallCheck(context.Context, management.FirewallInput) error {
+	return nil
+}
+func (h demoHost) ManagementFirewallChange(_ context.Context, in management.FirewallInput) error {
+	labServer.Lock()
+	defer labServer.Unlock()
+	labServer.kept, labServer.wasOn = slices.Clone(labServer.rules), labServer.on
+	rule := func(name, port string) management.FirewallRule {
+		return management.FirewallRule{ID: uuid.NewString(), Name: name, Port: port, Protocol: "TCP", Family: "Both", Action: "Allow"}
+	}
+	same := func(r management.FirewallRule) bool { return r.ID == in.ID }
+	risky := false
+	switch in.Action {
+	case "on":
+		labServer.on, risky = true, true
+		labServer.rules = append([]management.FirewallRule{rule("SSH", "22"), rule("Web", "80"), rule("Web", "443"), rule("File transfer", "2222")}, labServer.rules...)
+		for _, port := range in.Allowed {
+			labServer.rules = append(labServer.rules, rule("node", strings.TrimSuffix(port, "/tcp")))
+		}
+	case "off":
+		labServer.on = false
+	case "add":
+		r := *in.Rule
+		r.ID = uuid.NewString()
+		labServer.rules = append(labServer.rules, r)
+		risky = r.Port == "22"
+	case "edit":
+		for i, r := range labServer.rules {
+			if same(r) {
+				labServer.rules[i] = *in.Rule
+				labServer.rules[i].ID = in.ID
+			}
+		}
+	case "remove":
+		risky = slices.ContainsFunc(labServer.rules, func(r management.FirewallRule) bool { return same(r) && r.Port == "22" })
+		labServer.rules = slices.DeleteFunc(labServer.rules, same)
+	}
+	if risky && labServer.on {
+		labServer.until = time.Now().Add(2 * time.Minute)
+	}
+	return nil
+}
+func (h demoHost) ManagementFirewallSettle(_ context.Context, keep bool) error {
+	labServer.Lock()
+	defer labServer.Unlock()
+	if !keep {
+		labServer.rules, labServer.on = labServer.kept, labServer.wasOn
+	}
+	labServer.until = time.Time{}
+	return nil
+}
+func (h demoHost) ManagementFirewallUndone() (time.Time, bool)          { return time.Time{}, false }
+func (h demoHost) ManagementRestartCheck(context.Context, string) error { return nil }
+func (h demoHost) ManagementRestart(context.Context, string) error {
+	time.Sleep(time.Second)
+	return nil
+}
+
+func (h demoHost) ManagementMessages(context.Context) (management.Messages, error) {
+	labServer.Lock()
+	defer labServer.Unlock()
+	out := labServer.messages
+	out.Muted, out.Alerts = slices.Clone(out.Muted), slices.Clone(out.Alerts)
+	return out, nil
+}
+func (h demoHost) TryMessage(_ context.Context, channel string, in *management.MessageInput, _ string) string {
+	if in != nil && in.Secret == "a-refused-key" {
+		return "key_refused"
+	}
+	return ""
+}
+func (h demoHost) SaveMessageService(_ context.Context, channel string, in management.MessageInput) error {
+	labServer.Lock()
+	defer labServer.Unlock()
+	if channel == "slack" {
+		labServer.messages.Slack = true
+	} else {
+		labServer.messages.Email = &management.EmailService{Service: in.Service, From: in.From, Server: in.Server, Port: in.Port, User: in.User}
+	}
+	return nil
+}
+func (h demoHost) RemoveMessageService(_ context.Context, channel string) error {
+	labServer.Lock()
+	defer labServer.Unlock()
+	if channel == "slack" {
+		labServer.messages.Slack = false
+	} else {
+		labServer.messages.Email = nil
+	}
+	return nil
+}
+func (h demoHost) ChangeAlerts(_ context.Context, action string, in management.MessageInput) error {
+	labServer.Lock()
+	defer labServer.Unlock()
+	m := &labServer.messages
+	m.Muted = slices.DeleteFunc(m.Muted, func(e string) bool { return in.Event != "" && e == in.Event })
+	m.Alerts = slices.DeleteFunc(m.Alerts, func(a management.MetricAlert) bool { return a.ID == in.ID })
+	switch action {
+	case management.AlertSave:
+		if in.ID == "" {
+			in.ID = uuid.NewString()
+		}
+		m.Alerts = append(m.Alerts, management.MetricAlert{ID: in.ID, Metric: in.Metric, Threshold: in.Threshold, Email: *in.Email, Slack: *in.Slack, Enabled: *in.Enabled})
+	case management.EventSave:
+		if !*in.On {
+			m.Muted = append(m.Muted, in.Event)
+		}
+	}
+	return nil
+}
+func (h demoHost) SiteCheck(_ context.Context, id string) (management.SiteCheck, error) {
+	labServer.Lock()
+	defer labServer.Unlock()
+	if n, ok := labServer.checks[id]; ok {
+		return management.SiteCheck{Minutes: n}, nil
+	}
+	return management.SiteCheck{Minutes: 5}, nil
+}
+func (h demoHost) SetSiteCheck(_ context.Context, id string, minutes int) error {
+	labServer.Lock()
+	defer labServer.Unlock()
+	labServer.checks[id] = minutes
+	return nil
+}
+
+func (h demoHost) ManagementDestinations(context.Context) (management.DestinationList, error) {
+	labServer.Lock()
+	defer labServer.Unlock()
+	return management.DestinationList{Items: slices.Clone(labServer.places), PublicKey: "ssh-ed25519 AAAALAB keelstead"}, nil
+}
+
+// labPlaces is the choice for a backup or a schedule.
+func labPlaces() []management.DestinationName {
+	labServer.Lock()
+	defer labServer.Unlock()
+	out := []management.DestinationName{}
+	for _, d := range labServer.places {
+		out = append(out, management.DestinationName{ID: d.ID, Name: d.Name})
+	}
+	return out
+}
+func (h demoHost) ManagementDestinationKey(context.Context, string, int) (string, error) {
+	return "SHA256:" + strings.Repeat("k", 43), nil
+}
+func (h demoHost) ManagementDestinationCheck(context.Context, management.DestinationInput) error {
+	return nil
+}
+func (h demoHost) ManagementDestinationSave(_ context.Context, in management.DestinationInput, step func(string), allow func() error) (bool, error) {
+	step("Write")
+	if in.SecretKey == "a-refused-key" {
+		return false, destination.Denied
+	}
+	step("Read back")
+	time.Sleep(300 * time.Millisecond)
+	step("Compare")
+	if err := allow(); err != nil {
+		return false, err
+	}
+	labServer.Lock()
+	defer labServer.Unlock()
+	row := management.Destination{ID: in.ID, Name: in.Name, Type: in.Type, Address: in.Address, Keep: in.Keep, Schedules: []string{}, Provider: in.Provider, Endpoint: in.Endpoint,
+		Region: in.Region, Bucket: in.Bucket, Folder: in.Folder, Server: in.Server, Port: in.Port, User: in.User, Auth: in.Auth}
+	if in.Type == "SFTP" {
+		row.Address = in.Server
+	} else if in.Type == "S3" {
+		row.Address = in.Endpoint
+	}
+	if row.ID == "" {
+		row.ID = uuid.NewString()
+	}
+	labServer.places = append(slices.DeleteFunc(labServer.places, func(d management.Destination) bool { return d.ID == row.ID }), row)
+	return false, nil
+}
+func (h demoHost) ManagementDestinationTest(_ context.Context, _ string, step func(string)) (bool, error) {
+	step("Write")
+	return false, nil
+}
+func (h demoHost) ManagementDestinationRemove(_ context.Context, id string) error {
+	labServer.Lock()
+	defer labServer.Unlock()
+	labServer.places = slices.DeleteFunc(labServer.places, func(d management.Destination) bool { return d.ID == id })
+	return nil
+}
+func (h demoHost) ManagementDiskLimits(context.Context) (management.SiteDisks, error) {
+	labServer.Lock()
+	defer labServer.Unlock()
+	size := func(n int64) *int64 { n *= 1e8; return &n }
+	out := management.SiteDisks{MeasuredAt: labTime(time.Minute), Items: []management.SiteDisk{}}
+	for i := range 4 {
+		v := sample(i)
+		out.Items = append(out.Items, management.SiteDisk{ID: v.ID, Domain: v.Domain, Versions: size(3), Files: size(9), Backups: size(4), Images: size(5), Total: 21e8, Limit: labServer.limits[v.ID]})
+	}
+	return out, nil
+}
+func (h demoHost) ManagementSetDiskLimit(_ context.Context, id string, bytes int64) error {
+	labServer.Lock()
+	defer labServer.Unlock()
+	labServer.limits[id] = bytes
+	return nil
+}
+func (h demoHost) ManagementSaveServerDetails(_ context.Context, display, region, zone string) error {
+	labServer.Lock()
+	defer labServer.Unlock()
+	labServer.settings.Display, labServer.settings.Region, labServer.settings.TimeZone = display, region, zone
+	return nil
+}
+func (h demoHost) ManagementServerSettings(context.Context) (management.ServerSettings, error) {
+	labServer.Lock()
+	defer labServer.Unlock()
+	return labServer.settings, nil
+}
+
+// A staging copy belongs to its production site.
+func (h demoHost) ManagementOwners(ctx context.Context) (map[string]string, error) {
+	out := map[string]string{}
+	for i := range 27 {
+		id := sample(i).ID
+		out[id] = id
+	}
+	out[sample(6).ID] = sample(0).ID
+	for id := range created {
+		out[id] = id
+		if v := h.labStaging(id); v != nil && v.Production != nil {
+			out[id] = v.Production.ID
+		}
+	}
+	return out, nil
+}
+func (h demoHost) ManagementEmailReady(context.Context) (bool, error) {
+	labServer.Lock()
+	defer labServer.Unlock()
+	return labServer.messages.Email != nil, nil
+}
+func (h demoHost) ManagementKeptAccess(context.Context) ([]management.KeptAccess, error) {
+	return []management.KeptAccess{{EnvironmentID: sample(0).ID, CIKeys: []string{"github"}, SFTP: []string{"northline"}, DatabaseUsers: []string{}}}, nil
+}
+func (h demoHost) ManagementOwnReleases(ctx context.Context, sites []string, limit int) ([]management.SiteRelease, error) {
+	all, err := h.ManagementRecentReleases(ctx, limit)
+	return slices.DeleteFunc(all, func(r management.SiteRelease) bool { return !slices.Contains(sites, r.EnvironmentID) }), err
+}
