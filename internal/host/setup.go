@@ -24,6 +24,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/keelstead/keelstead/internal/agent"
 	"github.com/keelstead/keelstead/internal/engine"
+	"github.com/keelstead/keelstead/internal/firewall"
 	"github.com/keelstead/keelstead/internal/helper"
 	"github.com/keelstead/keelstead/internal/inventory"
 	"github.com/keelstead/keelstead/internal/management"
@@ -50,6 +51,7 @@ type siteTools struct {
 	reaches  ownPorts
 	clock    func() time.Time
 	ssh      func() sshkeys.Service
+	firewall func() firewall.Service
 	address  func() string
 	// additions replaces phpAddition in a test.
 	additions func(site.Site, site.Candidate) (site.Addition, error)

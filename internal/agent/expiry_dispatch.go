@@ -142,7 +142,7 @@ func (q *Queue) claimExpiry(ctx context.Context, policy string, p management.Dep
 		return errAction
 	}
 	defer q.mu.Unlock()
-	if q.stopping || q.paused || q.reason != "" {
+	if q.halted() || q.reason != "" {
 		return errAction
 	}
 	s := q.store
@@ -231,7 +231,7 @@ func (q *Queue) expiryIntent(j Job, r Request, at int64, commit func() error) er
 		return errAction
 	}
 	defer q.mu.Unlock()
-	if q.stopping || q.paused || q.reason != "" || q.active == nil || q.active.ID != j.ID || q.intentID == j.ID {
+	if q.halted() || q.reason != "" || q.active == nil || q.active.ID != j.ID || q.intentID == j.ID {
 		return errAction
 	}
 	s := q.store

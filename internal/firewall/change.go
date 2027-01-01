@@ -34,17 +34,7 @@ func (s Service) Change(ctx context.Context, e Edit) (waits bool, err error) {
 	} else if p != nil {
 		return false, Waiting
 	}
-	now, ipv6, err := s.read(ctx)
-	if err != nil {
-		return false, err
-	}
-	if !now.On && s.other(ctx) {
-		return false, Other
-	}
-	if !s.hasIPv6() && e.Rule.Family == "Both" {
-		e.Rule.Family = "IPv4"
-	}
-	next, err := s.next(ctx, now, ipv6, e)
+	now, next, err := s.prepare(ctx, e)
 	if err != nil {
 		return false, err
 	}
@@ -64,6 +54,33 @@ func (s Service) Change(ctx context.Context, e Edit) (waits bool, err error) {
 		return false, nil
 	}
 	return true, s.guarded(ctx, now, next, ssh)
+}
+
+// Check finds the refusal of a change without making it.
+func (s Service) Check(ctx context.Context, e Edit) error {
+	if p, err := s.waiting(); err != nil {
+		return err
+	} else if p != nil {
+		return Waiting
+	}
+	_, _, err := s.prepare(ctx, e)
+	return err
+}
+
+// prepare reads the server and works out what a change leads to.
+func (s Service) prepare(ctx context.Context, e Edit) (now, next state, err error) {
+	now, ipv6, err := s.read(ctx)
+	if err != nil {
+		return now, next, err
+	}
+	if !now.On && s.other(ctx) {
+		return now, next, Other
+	}
+	if !s.hasIPv6() && e.Rule.Family == "Both" {
+		e.Rule.Family = "IPv4"
+	}
+	next, err = s.next(ctx, now, ipv6, e)
+	return now, next, err
 }
 
 // back restores a state after an error. The request may have ended already.

@@ -31,6 +31,7 @@ type Queue struct {
 	parkedID          string
 	cancel            context.CancelFunc
 	paused, stopping  bool
+	resting           bool
 	blockedID, reason string
 	wake              chan struct{}
 	keys              enteredKeys
@@ -441,6 +442,8 @@ func (q *Queue) waits(state blockers, id string) ([]JobWait, error) {
 			w.WaitReason = "agent stopping"
 		case q.paused:
 			w.WaitReason = "agent paused"
+		case q.resting:
+			w.WaitReason = "agent restarts after the running jobs"
 		case q.reason != "":
 			w.WaitReason = q.reason
 		default:
@@ -571,7 +574,7 @@ func (q *Queue) runOne() (bool, error) {
 			q.reason, q.blockedID = "", ""
 		}
 	}
-	if q.stopping || q.paused || q.reason != "" {
+	if q.halted() || q.reason != "" {
 		q.mu.Unlock()
 		return false, nil
 	}
@@ -641,7 +644,7 @@ func (q *Queue) runOne() (bool, error) {
 	ctx = context.WithValue(ctx, parkKey{}, func(ticket RollbackTicket) bool {
 		q.mu.Lock()
 		defer q.mu.Unlock()
-		if q.priority == nil || j.Operation == "backup" || j.Priority != 0 || j.State != "waiting" || q.paused || q.stopping {
+		if q.priority == nil || j.Operation == "backup" || j.Priority != 0 || j.State != "waiting" || q.halted() {
 			return false
 		}
 		current, err := s.lookup(j.ID)
@@ -705,7 +708,7 @@ func (q *Queue) runOne() (bool, error) {
 	result := q.host.Execute(ctx, j, req, func() bool {
 		q.mu.Lock()
 		defer q.mu.Unlock()
-		if ctx.Err() != nil || q.stopping || q.paused || j.State != "waiting" {
+		if ctx.Err() != nil || q.halted() || j.State != "waiting" {
 			return false
 		}
 		j.Started = now()

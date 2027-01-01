@@ -6,6 +6,7 @@ package firewall
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
@@ -26,7 +27,8 @@ func newLab(t testing.TB) *lab {
 	l.s = Service{Root: l.Root, Run: l.Run, SSH: func(context.Context) ([]int, error) { return []int{22}, nil }}
 	return l
 }
-func (l *lab) undo() error { return l.s.Undo(context.Background()) }
+func (l *lab) undone() bool { _, ok := l.s.Undone(); return ok }
+func (l *lab) undo() error  { return l.s.Undo(context.Background()) }
 func (l *lab) change(e Edit, want error) bool {
 	l.t.Helper()
 	waits, err := l.s.Change(context.Background(), e)
@@ -422,7 +424,7 @@ func TestChangeOverItsOwnConnection(t *testing.T) {
 	}
 	l.Wait(1, l.undo)
 	l.lets(home, "tcp", 22, true)
-	if after := l.UFW("show", "added"); after != before || l.look().Waiting || !l.s.Undone() || l.s.Undone() {
+	if after := l.UFW("show", "added"); after != before || l.look().Waiting || !l.undone() || l.undone() {
 		t.Fatalf("%s\n%s", before, after)
 	}
 	l.settle(true, Gone)
@@ -430,7 +432,7 @@ func TestChangeOverItsOwnConnection(t *testing.T) {
 	closeSSH()
 	l.settle(false, nil)
 	l.lets(home, "tcp", 22, true)
-	if l.s.Undone() || l.UFW("show", "added") != before {
+	if l.undone() || l.UFW("show", "added") != before {
 		t.Fatal("not as before")
 	}
 	// A narrower rule that still has this address can be kept.
@@ -475,7 +477,7 @@ func TestServerRestartsWhileWaiting(t *testing.T) {
 	l.Wait(10, l.undo)
 	l.Restart(l.undo)
 	l.lets(home, "tcp", 3000, true)
-	if v := l.look(); v.On || v.Waiting || len(v.Rules) != 0 || !l.s.Undone() {
+	if v := l.look(); v.On || v.Waiting || len(v.Rules) != 0 || !l.undone() {
 		t.Fatalf("%+v", v)
 	}
 	// Twice, and after the work is done.
@@ -595,5 +597,23 @@ func TestTwoChangesAtOnce(t *testing.T) {
 	a, b := <-results, <-results
 	if (a == nil) == (b == nil) || !errors.Is(errors.Join(a, b), Exists) {
 		t.Fatal(a, b)
+	}
+}
+
+// The units on the disk fit to what the agent expects of them.
+func TestUnits(t *testing.T) {
+	read := func(name string) string {
+		b, err := os.ReadFile("../../packaging/systemd/" + name)
+		must(t, err)
+		return string(b)
+	}
+	service, timer := read(undoUnit), read(undoTimer)
+	for _, line := range []string{"ConditionPathExists=" + undoFile, "ExecStart=/usr/local/bin/keelstead-agent firewall-undo", "Restart=on-failure", "StartLimitIntervalSec=0", "WantedBy=multi-user.target"} {
+		if !strings.Contains(service, "\n"+line+"\n") {
+			t.Errorf("no %s", line)
+		}
+	}
+	if !strings.Contains(timer, fmt.Sprintf("\nOnActiveSec=%d\n", int(Wait.Seconds()))) || strings.Contains(timer, "WantedBy") {
+		t.Error(timer)
 	}
 }

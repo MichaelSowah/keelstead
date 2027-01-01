@@ -344,10 +344,14 @@ func (s Service) Undo(ctx context.Context) error {
 	return s.restore(ctx, *p)
 }
 
-// Undone reports once that the server took a change back by itself.
-func (s Service) Undone() bool {
+// Undone reports once that the server took a change back by itself, and when.
+func (s Service) Undone() (at time.Time, ok bool) {
 	if p, err := s.waiting(); err != nil || p != nil {
-		return false
+		return at, false
 	}
-	return os.Remove(s.path(undone)) == nil
+	info, err := os.Stat(s.path(undone))
+	if err != nil {
+		return at, false
+	}
+	return info.ModTime(), os.Remove(s.path(undone)) == nil
 }

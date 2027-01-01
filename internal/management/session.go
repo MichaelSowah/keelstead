@@ -151,6 +151,7 @@ func sessionHTTP(call func(*Request) Response) http.Handler {
 				if req.Action == "" {
 					refused = parseAction(r, &req)
 					defer clear(req.Body)
+					defer clear(req.Password)
 				}
 			} else {
 				parseRead(r, &req)
@@ -188,7 +189,7 @@ func sessionHTTP(call func(*Request) Response) http.Handler {
 		expiry := rfc(res.Expiry)
 		enc := json.NewEncoder(w)
 		switch res.Code {
-		case "verified", UploadCancel, "job_cancelled", "two_factor_saved":
+		case "verified", UploadCancel, "job_cancelled", "two_factor_saved", ServiceRestart:
 			w.WriteHeader(http.StatusNoContent)
 		case "audit_chunk":
 			_ = enc.Encode(res.Export)
@@ -311,6 +312,8 @@ func sessionHTTP(call func(*Request) Response) http.Handler {
 			_ = enc.Encode(res.CIKeys)
 		case SFTPRead:
 			_ = enc.Encode(res.SFTP)
+		case FirewallRead:
+			_ = enc.Encode(res.Firewall)
 		case "job":
 			_ = enc.Encode(res.Job)
 		case "jobs", "activity":
@@ -350,7 +353,7 @@ func sessionHTTP(call func(*Request) Response) http.Handler {
 		default:
 			status := http.StatusServiceUnavailable
 			code := res.Code
-			if site.FolderCode(code) || DiskRefusal(code) {
+			if site.FolderCode(code) || DiskRefusal(code) || ToolRefusal(code) {
 				code = "conflict"
 			}
 			switch code {

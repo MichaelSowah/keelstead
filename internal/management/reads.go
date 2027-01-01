@@ -517,6 +517,8 @@ var AuditEvents = map[string]bool{
 	"sftp-key.accepted": true, "sftp-key.transition": true,
 	"sftp-on.accepted": true, "sftp-on.transition": true,
 	"sftp.edit": true, "sftp.off": true, "sftp.remove": true,
+	"firewall.on": true, "firewall.off": true, "firewall.add": true, "firewall.edit": true, "firewall.remove": true, "firewall.keep": true, "firewall.undo": true,
+	"service.agent": true, "service.api": true, "service.sftp": true,
 	"uploads-enable.accepted": true, "uploads-enable.transition": true,
 	"routing-apply.accepted": true, "routing-apply.transition": true,
 	"protection-save.accepted": true, "protection-save.transition": true,
@@ -608,8 +610,8 @@ type DiskCategory struct {
 }
 
 // ServiceList is the services Keelstead installs, the runtimes its sites use and
-// the versions of PHP, Node.js and Python for sites from files. Name is caddy, postgresql, mysql once it is installed, docker, agent, api
-// or network. State is
+// the versions of PHP, Node.js and Python for sites from files. Name is caddy, postgresql, mysql once it is installed, docker, agent, api,
+// sftp while somebody uses file transfer, or network. State is
 // running, stopped, failed or unknown; for network, active or missing.
 // Version is digits and dots, or "" when it could not be read.
 type ServiceList struct {
@@ -619,6 +621,12 @@ type ServiceList struct {
 	NodeVersions    []PHPImage       `json:"nodeVersions"`
 	PythonVersions  []PHPImage       `json:"pythonVersions"`
 	DatabaseEngines []DatabaseEngine `json:"databaseEngines"`
+	// Restarting is the service that a restart was asked for, until it is back.
+	// Running are the jobs that end first, and RestartFailed says why the last
+	// restart did not happen.
+	Restarting    string       `json:"restarting,omitempty"`
+	RestartFailed string       `json:"restartFailed,omitempty"`
+	Running       []RunningJob `json:"running,omitempty"`
 }
 
 // DatabaseEngine is a server that a new database can be on. Name is what a
@@ -898,6 +906,10 @@ func parseRead(r *http.Request, req *Request) {
 	}
 	if r.URL.Path == "/api/v1/server/cloudflare" {
 		req.Action = CloudflareRead
+		return
+	}
+	if r.URL.Path == "/api/v1/server/firewall" {
+		req.Action = FirewallRead
 		return
 	}
 	if r.URL.Path == "/api/v1/server/ci" {
