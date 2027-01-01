@@ -178,7 +178,7 @@ Future candidates include Rust, Java and .NET build presets, MariaDB and a previ
 
 | Release | Work |
 |---|---|
-| **[v0.8.1 · Accounts and team](milestones/v0.8.1-plan.md)** · Proposed | Create the first account with a setup code. Email sign-in, profiles, invitations, roles for each site and team audit history. |
+| **[v0.8.1 · Accounts and team](milestones/v0.8.1-plan.md)** · Proposed | Create the first account with a setup code. Email sign-in, profiles, users with a role for chosen sites and team audit history. |
 | **[v0.8.2 · Alerts and server](milestones/v0.8.2-plan.md)** · Proposed, to be released with v0.8.1 | Email and Slack alerts, service health and restarts, disk use and limits, firewall presets, panel access, backup destinations and seven-day charts. |
 | **v0.9.1 · Updates** | Signed releases, Keelstead upgrades, automated rebuilds and affected-site reports. |
 | **v0.9.2 · Docker Compose** | Multi-service deployments, service dependencies, storage and recovery rules. Publish the tested compatibility matrix. |
