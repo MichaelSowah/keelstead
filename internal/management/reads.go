@@ -71,6 +71,8 @@ type Environment struct {
 	Recovery     *Recovery `json:"recovery"`
 	// The version online came from CI, which did not run the saved commands.
 	CISkipped bool `json:"ci_skipped_commands,omitempty"`
+	// Disk is nil without a limit.
+	Disk *DiskLimit `json:"disk,omitempty"`
 }
 
 // Recovery is what a restore left for an operator to do. It is nil for a
@@ -432,7 +434,8 @@ type ServerSettings struct {
 	// Arch is what a program for this server is built for: amd64 or arm64.
 	Arch string `json:"arch,omitempty"`
 	// Display, Region and TimeZone are what somebody saved about this server, and
-	// empty before. Address is null if it has no public one of its own.
+	// empty before. The others are read from the server each time. Addresses are
+	// the public ones, or those that it has if none is public.
 	Display   string   `json:"display"`
 	Region    string   `json:"region"`
 	TimeZone  string   `json:"timeZone"`

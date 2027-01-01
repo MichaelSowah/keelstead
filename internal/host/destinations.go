@@ -30,6 +30,8 @@ import (
 
 var copyReasons = destination.Reasons()
 
+var _ agent.StorageHost = SiteManager{}
+
 // place is a destination as it is now. ID is empty for the one of offsite.json,
 // which only root changes, in its file.
 type place struct {

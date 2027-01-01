@@ -57,6 +57,20 @@ func (d *Docker) ImageBytes(ctx context.Context) (int64, error) {
 	return r.Images.TotalSize, nil
 }
 
+// ImageSizes has the size of each image by its ID. Images can share layers, so the
+// sum can be more than ImageBytes.
+func (d *Docker) ImageSizes(ctx context.Context) (map[string]int64, error) {
+	r, err := d.api.ImageList(ctx, client.ImageListOptions{All: true})
+	if err != nil {
+		return nil, err
+	}
+	sizes := make(map[string]int64, len(r.Items))
+	for _, image := range r.Items {
+		sizes[image.ID] = image.Size
+	}
+	return sizes, nil
+}
+
 var target = ocispec.Platform{OS: "linux", Architecture: runtime.GOARCH}
 var loopback = netip.MustParseAddr("127.0.0.1")
 

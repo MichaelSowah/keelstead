@@ -521,6 +521,10 @@ func (m SiteManager) openCheck(ctx context.Context, o checkOrder) (*checkRun, er
 	if err := m.cleanFiles(ctx); err != nil && ctx.Err() != nil {
 		return nil, err
 	}
+	r := &checkRun{checkOrder: o, m: m}
+	if err := r.room(ctx, 0); err != nil {
+		return nil, errors.Join(err, r.dropZip(ctx))
+	}
 	l := m.host
 	done, err := l.openIncoming(ctx)
 	if err != nil {
@@ -559,7 +563,7 @@ func (m SiteManager) openCheck(ctx context.Context, o checkOrder) (*checkRun, er
 	if v.Source != "git" {
 		v.Repository, v.Branch = "", ""
 	}
-	r := &checkRun{checkOrder: o, m: m}
+	r.checkOrder = o
 	if r.dir, err = l.makeWaiting(checkPrefix + v.ID); err != nil {
 		return nil, err
 	}
@@ -577,6 +581,23 @@ func (m SiteManager) openCheck(ctx context.Context, o checkOrder) (*checkRun, er
 		return nil, errors.Join(err, os.RemoveAll(r.dir))
 	}
 	return r, nil
+}
+
+// room refuses another version of a site whose disk limit is reached, or would be
+// with it. Somebody at the terminal can do what they want.
+func (r *checkRun) room(ctx context.Context, bytes int64) error {
+	if r.site.ID == "" || !r.background && !r.rec.ci() {
+		return nil
+	}
+	return r.m.siteRoom(ctx, r.site.ID, bytes)
+}
+
+// dropZip removes the upload of a check that was refused for that.
+func (r *checkRun) dropZip(ctx context.Context) error {
+	if r.upload == "" {
+		return nil
+	}
+	return r.m.UploadCancel(context.WithoutCancel(ctx), r.upload)
 }
 
 func (r *checkRun) spool() string   { return filepath.Join(r.dir, "archive") }
@@ -644,7 +665,9 @@ func (r *checkRun) run(ctx context.Context) error {
 	// A full disk can also refuse this record. The next read then finds what
 	// happened by itself.
 	saved := r.save()
-	if r.upload != "" && v.State != "stopped" {
+	if resultCode(err) == management.SiteLimit {
+		gone = errors.Join(gone, r.dropZip(ctx))
+	} else if r.upload != "" && v.State != "stopped" {
 		// The ZIP stays, because it can be checked again with other choices. A new
 		// one may take its place from now on.
 		gone = errors.Join(gone, r.m.uploadChecked(context.WithoutCancel(ctx), r.upload))

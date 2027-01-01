@@ -21,9 +21,9 @@ import (
 // A test sends a small file and reads it back. A slow provider gets this long.
 const trialLimit = 2 * time.Minute
 
-// storageHost has the destinations, the space of each site and the details of the
+// StorageHost has the destinations, the space of each site and the details of the
 // server.
-type storageHost interface {
+type StorageHost interface {
 	ManagementDestinations(context.Context) (management.DestinationList, error)
 	ManagementDestinationKey(ctx context.Context, server string, port int) (string, error)
 	// ManagementDestinationCheck finds what is wrong with a form without asking
@@ -73,8 +73,8 @@ func (t *trials) of(owner string) *management.DestinationTask {
 	return &copied
 }
 
-func (a *authenticator) storageHost() (storageHost, error) {
-	host, ok := a.queue.host.(storageHost)
+func (a *authenticator) storageHost() (StorageHost, error) {
+	host, ok := a.queue.host.(StorageHost)
 	if !ok {
 		return nil, errors.New("destinations unavailable")
 	}
@@ -214,7 +214,7 @@ func (a *authenticator) noteStorage(ctx context.Context, actor, event, target st
 }
 
 // try runs after the request. It ends by itself, and only the result stays.
-func (a *authenticator) try(ctx context.Context, host storageHost, action, actor string, in management.DestinationInput, allow func() error) {
+func (a *authenticator) try(ctx context.Context, host StorageHost, action, actor string, in management.DestinationInput, allow func() error) {
 	ctx, cancel := context.WithTimeout(ctx, trialLimit)
 	defer cancel()
 	step := func(name string) {

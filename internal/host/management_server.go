@@ -56,8 +56,9 @@ func (m SiteManager) ManagementServer(ctx context.Context) (out management.Serve
 	return out, err
 }
 
-// ManagementServerSettings reads the inventory schema and whether the
-// off-host recovery export went to a confirmed download or mounted storage.
+// ManagementServerSettings reads the inventory schema, whether the off-host
+// recovery export went to a confirmed download or mounted storage, and the
+// details of the server.
 func (m SiteManager) ManagementServerSettings(ctx context.Context) (out management.ServerSettings, err error) {
 	err = m.inventoryContext(ctx, false, func(db *inventory.Store, h inventory.Server) error {
 		out.Recovery = "confirmed"
@@ -65,9 +66,14 @@ func (m SiteManager) ManagementServerSettings(ctx context.Context) (out manageme
 			out.Recovery = "mounted"
 		}
 		out.Arch = runtime.GOARCH
-		out.InventorySchema, err = db.BackupSchema()
+		if out.InventorySchema, err = db.BackupSchema(); err != nil {
+			return err
+		}
+		d, err := db.ServerDetails()
+		out.Display, out.Region, out.TimeZone = d.Display, d.Region, d.TimeZone
 		return err
 	})
+	m.readServer(&out)
 	return out, err
 }
 

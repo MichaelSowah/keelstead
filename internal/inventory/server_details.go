@@ -74,3 +74,27 @@ func (s *Store) SetDiskLimit(ctx context.Context, id string, bytes int64) error 
 		return err
 	})
 }
+
+// SiteImages are the images of all versions of each site in use. Keelstead keeps
+// them for a rollback.
+func (s *Store) SiteImages(ctx context.Context) (map[string][]string, error) {
+	images := map[string][]string{}
+	if v, err := s.schemaVersion(); err != nil || v < deploymentVersion {
+		return images, err
+	}
+	rows, err := s.db.QueryContext(ctx, `SELECT DISTINCT c.site_id,coalesce(l.image_id,r.image_id) FROM candidates c JOIN sites s ON s.id=c.site_id
+ LEFT JOIN local_images l ON l.job_id=c.job_id LEFT JOIN releases r ON r.id=c.release_id
+ WHERE s.domain NOT LIKE '@%' AND coalesce(l.image_id,r.image_id,'')<>'' ORDER BY 1,2`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var id, image string
+		if err = rows.Scan(&id, &image); err != nil {
+			return nil, err
+		}
+		images[id] = append(images[id], image)
+	}
+	return images, rows.Err()
+}

@@ -583,7 +583,7 @@ func TestCIReasons(t *testing.T) {
 			t.Error(code, text)
 		}
 	}
-	if len(ciSentences) != 17 {
+	if len(ciSentences) != 18 {
 		t.Fatal(len(ciSentences))
 	}
 	for want, codes := range map[CIReason][]string{

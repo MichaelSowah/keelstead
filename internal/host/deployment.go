@@ -20,6 +20,9 @@ import (
 )
 
 func (m SiteManager) ManagementDeployment(ctx context.Context, id, op string, in management.Selection) (management.DeploymentPlan, agent.Binding, error) {
+	if err := m.deploymentRoom(ctx, id, op); err != nil {
+		return management.DeploymentPlan{}, agent.Binding{}, err
+	}
 	p, b, err := m.managementDeployment(ctx, id, op, in)
 	if errors.Is(err, errRemoving) && m.clearedNow(ctx) {
 		return m.managementDeployment(ctx, id, op, in)

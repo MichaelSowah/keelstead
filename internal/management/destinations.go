@@ -160,10 +160,11 @@ type StorageInput struct {
 	TimeZone string   `json:"timeZone"`
 }
 
-// SiteDisk is the space of one site in bytes. A part that could not be measured
-// is null. Images has only those that no other site uses.
+// SiteDisk is the space of one site in bytes. A part that nobody could measure yet
+// is null. Images has only those that no other site uses. Limit is 0 without one.
 type SiteDisk struct {
 	ID       string `json:"id"`
+	Domain   string `json:"domain"`
 	Versions *int64 `json:"versions"`
 	Files    *int64 `json:"files"`
 	Database *int64 `json:"database"`
@@ -173,12 +174,19 @@ type SiteDisk struct {
 	Limit    int64  `json:"limit,omitempty"`
 }
 
-// SiteDisks is the table. MeasuredAt is empty while the first look still runs.
-// Images are those of all sites, each counted once.
+// SiteDisks is the table. MeasuredAt is empty before the first look ended, and
+// Measuring says that one runs.
 type SiteDisks struct {
 	Items      []SiteDisk `json:"items"`
-	Images     *int64     `json:"images"`
 	MeasuredAt string     `json:"measuredAt,omitempty"`
+	Measuring  bool       `json:"measuring"`
+	Upgrade    string     `json:"upgradeCommand,omitempty"`
+}
+
+// DiskLimit is for the pages of a site that has one.
+type DiskLimit struct {
+	UsedBytes  int64 `json:"usedBytes"`
+	LimitBytes int64 `json:"limitBytes"`
 }
 
 // CopyProblem reports the codes of this page that are neither a wrong form nor a
